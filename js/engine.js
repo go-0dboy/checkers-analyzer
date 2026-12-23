@@ -297,18 +297,14 @@ export function makeMove(state, move) {
 /**
  * Статус партии: окончена ли, победитель/ничья, причина.
  * Победа — когда у стороны нет легальных ходов (шашечный «мат»).
- * Ничья — эвристика «ровно две дамки на доске» (тривиальный случай).
+ * Даже две дамки могут иметь немедленное обязательное взятие;
+ * оценка окончания принадлежит поиску/проверенной базе, а не счётчику фигур.
  * NOTE: ничья по трёхкратному повторению и по правилу N ходов дамками
  *       НЕ реализована (см. docs/TECHNICAL.md, «Известные ограничения»).
  */
 export function getGameStatus(state) {
   if (getLegalMoves(state).length === 0) {
     return { over: true, winner: opposite(state.turn), reason: 'сторона, которой ходить, не имеет легальных ходов' };
-  }
-  let total = 0, kings = 0;
-  for (const p of state.board) if (p) { total++; if (isKingPiece(p)) kings++; }
-  if (total === 2 && kings === 2) {
-    return { over: true, winner: null, reason: 'ничья: дамка против дамки, взятие недостижимо' };
   }
   return { over: false, winner: null, reason: null };
 }

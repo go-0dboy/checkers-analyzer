@@ -455,7 +455,7 @@
 <section class="set-section">
   <h4>Анализ</h4>
   <label class="set-check"><input type="checkbox" data-pref="analysisOn"> Включить анализ позиции</label>
-  <label class="set-check"><input type="checkbox" data-pref="aiKnowledge"> Использовать дебютную книгу и базу партий</label>
+  <label class="set-check"><input type="checkbox" data-pref="aiKnowledge"> Показывать статистику дебютов и партий (не менять оценку)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiArrow"> Стрелка лучшего хода на доске</label>
   
   <div class="set-row">
@@ -484,11 +484,12 @@
     <button type="button" class="set-opt" id="train-export">В файл</button>
     <label class="set-opt">Импорт<input type="file" id="train-import" accept=".json" hidden></label>
   </div>
-  <div class="set-hint" id="train-status">веса: стандартные</div>
+  <div class="set-hint" id="train-status">веса: JS 0.4.1 (после обучения — пользовательские)</div>
 </section>
 
         <section class="set-section">
           <h4>Эндшпильная база</h4>
+          <div class="set-hint">Анализ: проверенная база 1–3 фигур; импорт 4 фигур из релиза JS 0.4.1 (.jstb2). Расчёт RTB2 экспериментальный и не влияет на поиск.</div>
           <div class="set-row">
             <span class="set-speed-label">Фигур</span>
 <select id="tb-k" class="gdb-base-select">
@@ -503,7 +504,7 @@
             <button type="button" class="set-opt" id="tb-run">Рассчитать</button>
             <button type="button" class="set-opt" id="tb-pause">Пауза</button>
             <button type="button" class="set-opt" id="tb-export">В файл</button>
-            <label class="set-opt">Импорт<input type="file" id="tb-import" accept=".bin" hidden></label>
+            <label class="set-opt">Импорт<input type="file" id="tb-import" accept=".bin,.jstb2" hidden></label>
           </div>
           <div class="set-hint" id="tb-status">база пуста</div>
         </section>
