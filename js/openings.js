@@ -9,7 +9,7 @@
 import { idbAll, idbSeedOpenings} from './idb.js';
 import { nameToIdx, findMoves, initialState, makeMove, stateToFEN } from './rules.js';
 
-let bookMap = null;
+let bookMap = null, bookReady=Promise.resolve();
 
 const ADMIN_KEY = 'ru-checkers-analyzer:admin';
 let openings = [];
@@ -20,7 +20,7 @@ let adminMode = false;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 export function initOpeningsUI({ history }) {
-  load().then(() => {
+  bookReady=load().then(() => {
     document.addEventListener('app:sync', () => { hideTip(); render(history); });
     render(history);
     wireHelp();
@@ -127,6 +127,8 @@ function showTip(btn, text, key) {
   if (top < 8) top = 8;
   tip.style.left = left + 'px'; tip.style.top = top + 'px';
 }
+
+export function whenOpeningBookReady(){return bookReady;}
 
 /** Книга: FEN(позиция) → ходы, которые дебютные линии играют из неё (учитывает транспозиции). */
 export function getOpeningBook() {

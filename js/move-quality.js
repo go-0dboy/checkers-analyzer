@@ -24,8 +24,19 @@ export function classifyMove({best,actual,second=null,count,exact=false,forced=f
  else type='blunder';
  return {type,loss,...QUALITY[type],best,actual,exact,decisive};
 }
-export function isError(g){return !!g&&['inaccuracy','mistake','blunder','miss'].includes(g.type);}
+export function isError(g){return !!g&&['mistake','blunder','miss'].includes(g.type);}
 export function displayScore(score){
  return score>90000?'В+':score< -90000?'Ч+':(score>0?'+':'')+(score/100).toFixed(2);
 }
 export function whiteShare(score){return Math.abs(score)>90000?(score>0?100:0):50+50*Math.tanh(score/340);}
+
+// Four educational categories; neutral moves remain unmarked.
+export const REVIEW_QUALITY={
+ bad:{label:'Плохой',cls:'bad'}, excellent:{label:'Отличный',cls:'excellent'},
+ best:{label:'Лучший',cls:'best'}, book:{label:'Теоретический',cls:'book'}
+};
+export function visibleGrade(g){
+ if(!g)return null;
+ const type=['mistake','blunder','miss'].includes(g.type)?'bad':['brilliant','great'].includes(g.type)?'excellent':['best','book'].includes(g.type)?g.type:null;
+ return type?{...g,...REVIEW_QUALITY[type],category:type}:null;
+}

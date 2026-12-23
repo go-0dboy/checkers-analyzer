@@ -49,3 +49,15 @@ test('numeric PDN and algebraic PDN describe the same legal position',()=>{
  assert.equal(n.skipped.length,0);assert.equal(stateToFEN(n.tree[0].state),stateToFEN(a.tree[0].state));
  assert.equal(stateToFEN(n.tree[0].children[0].state),stateToFEN(a.tree[0].children[0].state));
 });
+
+test('R6 displays exactly four categories and leaves neutral notation untouched',async()=>{
+ const {visibleGrade,isError}=await import('../js/move-quality.js');
+ for(const [t,c] of Object.entries({brilliant:'excellent',great:'excellent',best:'best',book:'book',mistake:'bad',blunder:'bad',miss:'bad',forced:null,good:null,inaccuracy:null})){
+  assert.equal(visibleGrade({type:t})?.category??null,c);
+  assert.equal(isError({type:t}),c==='bad');
+ }
+ const {libraryPDN}=await import('../js/library.js');
+ const source={white:'Иванов',black:'Петров',result:'1-0',startPly:0,plies:[{fen:stateToFEN(initialState()),m:'a3-b4'},{m:'b6-a5'}]};
+ const parsed=parsePDN(libraryPDN(source));
+ assert.equal(parsed.skipped.length,0);assert.equal(parsed.headers.White,'Иванов');assert.equal(parsed.tree[0].children[0].state.plies,2);
+});

@@ -25,11 +25,11 @@ import { showToast } from './toast.js';
 import { saveSetupSVG } from './export.js';
 import { initLibraryUI, getLibraryStats } from './library.js';
 import { initSettings, getPanelPrefs, getSidePrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
-import { initOpeningsUI, getOpeningBook } from './openings.js';
+import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey } from './analysis-cache.js';
-import { displayScore, whiteShare, QUALITY } from './move-quality.js';
+import { displayScore, whiteShare, QUALITY, visibleGrade } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
 import { initGameReview } from './game-review.js';
 import { initMasterUI } from './master-ui.js';
@@ -51,7 +51,7 @@ const history = new GameHistory({ container: $('#movelist') });
 
 /* ── мутабельное состояние UI ── */
 let mode = 'analyze';
-let reviewUI=null,masterUI=null;
+let reviewUI=null,masterUI=null,libraryUI=null;
 let selected = null;
 let activeHints = null;
 let pending = null;
@@ -129,11 +129,12 @@ const SIDE_FOR = {
   'library-panel': 'library',
   'gamesdb-panel': 'gamesdb',
   'analysis-panel': 'analysis',
+  'review-panel': 'review',
 };
 
-const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 'Библиотека', openings: 'Дебюты', gamesdb: 'База', analysis: 'Анализ', setupTags: 'Теги' };
+const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 'Библиотека', openings: 'Дебюты', gamesdb: 'База', analysis: 'Анализ', review: 'Разбор', setupTags: 'Теги' };
 
-const TAB_ICON = { meta: 'П', notation: 'Н', library: 'Б', openings: 'Д', gamesdb: 'БЗ', analysis: 'А', setupTags: 'Т' };
+const TAB_ICON = { meta: 'П', notation: 'Н', library: 'Б', openings: 'Д', gamesdb: 'БЗ', analysis: 'А', review: 'Р', setupTags: 'Т' };
 
 function applyModeVisibility() {
   const setup = mode === 'setup';
@@ -146,6 +147,7 @@ function applyModeVisibility() {
     'openings-panel': !setup && show.openings,
     'gamesdb-panel': !setup && show.gamesdb,
     'analysis-panel': !setup && show.analysis !== false,
+    'review-panel': !setup && show.review !== false,
   };
   for (const [id, v] of Object.entries(vis)) {
     const el = document.getElementById(id); if (!el) continue;
@@ -213,12 +215,20 @@ function applyLayout() {
   app.classList.toggle('rail-right', right.classList.contains('collapsed'));
 }
 
+function openPanel(id){
+ const key=SIDE_FOR[id],prefs=loadPrefs();
+ if(getPanelPrefs()[key]===false){savePrefs({panels:{...prefs.panels,[key]:true}});applyModeVisibility();}
+ const panel=document.getElementById(id),col=panel.closest('.side-panel');
+ col.classList.remove('collapsed');col.dataset.activeTab=id;applyLayout();
+ document.dispatchEvent(new CustomEvent('app:sync'));scheduleAnalysis();
+ col.querySelector(`[data-tab="${id}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
+}
 function wireColumnTabs() {
   for (const col of [$('#side-left'), $('#side-right')]) {
     col?.addEventListener('click', (e) => {
       if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); return; }
       const t = e.target.closest('.col-tab');
-      if (t) { col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); }
+      if (t) { col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); if(t.dataset.tab==='review-panel')reviewUI?.open(); }
     });
   }
 }
@@ -907,6 +917,10 @@ function scheduleAnalysis(force=false){
   const fen=stateToFEN(state),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
   const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parent.state,state,gradeOpts):null;
   if(force){positionCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
+  // A fresh standard initial position is idle until a move or explicit request.
+  if(!force&&!parent&&fen===stateToFEN(initialState())&&!positionCache.has(pkey)&&!reviewUI?.lookup(history.current)?.result){
+    $('#analysis-body').innerHTML='<div class="lib-empty">Сделайте первый ход или нажмите «Анализировать».</div>';return;
+  }
   if(opts.knowledge){
     try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[];}catch(e){console.warn('Статистика:',e);}
     const statsId=aiSeq;
@@ -953,7 +967,7 @@ function doAnalysis(id,job){
 const fmtScore=displayScore;
 function renderAnalysis() {
   const body=$('#analysis-body');if(!body)return;
-  const r=lastAi.result,g=lastAi.grade;
+  const r=lastAi.result,g=visibleGrade(lastAi.grade);
   if(!r){drawAiArrow();return;}
   const p=r.scoreWhite/100;
   const who=r.over?('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья')):r.scoreWhite>90000?'выигрыш белых':r.scoreWhite<-90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
@@ -961,14 +975,14 @@ function renderAnalysis() {
    <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="position-black-label">Ч</span></div>`;
   if(g){
     const loss=g.decisive?(g.loss?'исход потерян':'исход сохранён'):'−'+(g.loss/100).toFixed(2);
-    html+=`<div class="ai-grade ${esc(g.cls)}"><span class="move-quality ${esc(g.cls)}">${esc(g.symbol)}</span><strong>${esc(g.playedSan)} · ${esc(g.label)}</strong><span class="ai-grade-loss">${loss}</span><small>Лучший: ${esc(g.bestSan)} · ${fmtScore(g.bestWhite)}; сыграно: ${fmtScore(g.playedWhite)} · ${g.exact?'точно':'гл. '+g.depth}</small><details class="ai-grade-detail"><summary>Варианты</summary><div>Лучший: ${esc(g.bestPV||g.bestSan)}</div><div>Сыгранный: ${esc(g.playedPV||g.playedSan)}</div></details><button class="set-opt ai-best-prev">К предыдущей позиции</button></div>`;
+    html+=`<div class="ai-grade ${esc(g.cls)}" data-quality="${esc(g.category)}"><strong>${esc(g.playedSan)} · ${esc(g.label)}</strong><span class="ai-grade-loss">${loss}</span><small>Лучший: ${esc(g.bestSan)} · ${fmtScore(g.bestWhite)}; сыграно: ${fmtScore(g.playedWhite)} · ${g.exact?'точно':'гл. '+g.depth}</small><details class="ai-grade-detail"><summary>Варианты</summary><div>Лучший: ${esc(g.bestPV||g.bestSan)}</div><div>Сыгранный: ${esc(g.playedPV||g.playedSan)}</div></details><button class="set-opt ai-best-prev">К предыдущей позиции</button></div>`;
   }
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
   const mb = (lastAi.book || []).find((b) => b.from === l.move.from && b.to === l.move.to);
   const ms = (lastAi.stats || []).find((s) => normalizedMove(s.mv||'')===normalizedMove(l.san));
   const master=lastAi.masters.find(x=>x.move===normalizedMove(l.san));
-  const masterBadge=master?`<button class="ai-badge stat ai-master-link" data-master-move="${esc(l.san)}" title="Мастерские партии">${master.total} мастер.</button>`:'';
+  const masterBadge=master?`<button class="ai-badge stat ai-master-link" data-master-move="${esc(l.san)}" title="Партии в библиотеке">${master.total} парт.</button>`:'';
   const known=ms?ms.w+ms.d+ms.l:0;
   const badges = masterBadge+(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
     (ms ? `<span class="ai-badge stat" title="В базах: ${ms.total} партий (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown||0})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
@@ -982,7 +996,7 @@ function renderAnalysis() {
 }
 
 $('#analysis-body')?.addEventListener('click',(e)=>{
-  const masterLink=e.target.closest('[data-master-move]');if(masterLink){masterUI?.search(masterLink.dataset.masterMove);return;}
+  const masterLink=e.target.closest('[data-master-move]');if(masterLink){openPanel('library-panel');libraryUI?.showMove(masterLink.dataset.masterMove);return;}
   if(e.target.closest('.ai-best-prev')&&history.current.parent&&lastAi.grade){
     const g=lastAi.grade,parent=history.current.parent;
     history.goToNode(parent);
@@ -1044,10 +1058,9 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   if (THEME_IDS.includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
-  masterUI=initMasterUI({history,openGame:(pdn,ply)=>{if(mode==='setup')exitSetup();loadPDNText(pdn);let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];history.goToNode(node);},onUpdate:()=>scheduleAnalysis()});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n)});
+  masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n),onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   $('#analysis-refine').addEventListener('click',()=>scheduleAnalysis(true));
-  $('#review-next-main').addEventListener('click',()=>reviewUI.nextError());
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
@@ -1059,13 +1072,16 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   syncMetaPanel();
   updateThemeMenu();
   updateBoardMenu();
-  initLibraryUI({ history });
+  libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>{if(mode==='setup')exitSetup();loadPDNText(pdn);let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];history.goToNode(node);openPanel('notation-panel');}});
   initGamesDBUI({ history, loadPdn: (text) => { if (mode === 'setup') exitSetup(); loadPDNText(text); } });
   const native=globalThis.CheckersAndroid;
   if(native?.isFullscreen&&native?.setFullscreen){
     const cb=$('#native-fullscreen');$('#native-fullscreen-row').hidden=false;cb.checked=native.isFullscreen();
     cb.addEventListener('change',()=>native.setFullscreen(cb.checked));
   }
-  window.__checkersBootReady=true;
-  native?.ready?.();
+  // Paint only after final layout, no detached panels or delayed fade-in.
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    document.documentElement.removeAttribute('data-booting');
+    window.__checkersBootReady=true;native?.ready?.();
+  }));
 })();

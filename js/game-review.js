@@ -1,11 +1,11 @@
 import {mainLine,reviewKey,positionKey} from './analysis-cache.js';
 import {idbGet,idbPut} from './idb.js';
-import {isError,displayScore,whiteShare,QUALITY} from './move-quality.js';
+import {isError,displayScore,whiteShare,visibleGrade,REVIEW_QUALITY} from './move-quality.js';
 import {moveToString} from './rules.js';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect}){
- const modal=$('#review-modal'),list=$('#review-list'),progress=$('#review-progress'),summary=$('#review-summary');
+export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect,onExamples,beforeRun}){
+ const panel=$('#review-panel'),list=$('#review-list'),progress=$('#review-progress'),summary=$('#review-summary');
  let report=null,nodes=[],running=false,worker=null,request=0,generation=0,persistKey=null,active=false;
  let pendingReject=null,stage=null,loading=false;
  const optsFor=mode=>({...getOptions(),lines:Math.max(3,getOptions().lines),timeMs:mode==='quick'?Math.min(700,getOptions().timeMs):getOptions().timeMs});
@@ -29,25 +29,27 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    const errors=rows.filter(x=>isError(x?.grade)).length;
    const w=rows.filter((x,i)=>nodes[i]?.state.turn==='w'&&isError(x?.grade)).length;
    const b=rows.filter((x,i)=>nodes[i]?.state.turn==='b'&&isError(x?.grade)).length;
-   summary.textContent=report?('Позиций: '+done+' · ошибок и неточностей: '+errors+' (белые '+w+', чёрные '+b+')'):'';
+   summary.textContent=report?('Позиций: '+done+' · плохих ходов: '+errors+' (белые '+w+', чёрные '+b+')'):'';
    if(report){
-     const counts=Object.keys(QUALITY).map(type=>({type,w:rows.filter((r,i)=>r?.grade?.type===type&&nodes[i].state.turn==='w').length,b:rows.filter((r,i)=>r?.grade?.type===type&&nodes[i].state.turn==='b').length})).filter(x=>x.w||x.b);
-     summary.insertAdjacentHTML('beforeend','<div class="review-counts">'+counts.map(c=>'<span><b class="move-quality '+QUALITY[c.type].cls+'">'+QUALITY[c.type].symbol+'</b> '+QUALITY[c.type].label+' <em>'+c.w+' / '+c.b+'</em></span>').join('')+'</div>');
+     const counts=Object.keys(REVIEW_QUALITY).map(type=>({type,w:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='w').length,b:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='b').length}));
+     summary.insertAdjacentHTML('beforeend','<div class="review-counts">'+counts.map(c=>'<span class="review-category" data-quality="'+c.type+'">'+REVIEW_QUALITY[c.type].label+' <em>'+c.w+' / '+c.b+'</em></span>').join('')+'</div>');
    }
    const points=rows.map((r,i)=>r?.result?[(i/Math.max(1,nodes.length-1))*320,80-whiteShare(r.result.scoreWhite)*.8]:null).filter(Boolean);
    $('#review-graph').innerHTML='<path d="M0 40H320" class="review-axis"/>'+ (points.length?'<polyline points="'+points.map(p=>p.join(',')).join(' ')+'" class="review-curve"/>':'');
    list.innerHTML=rows.map((r,i)=>{
-     if(!r?.grade||!nodes[i+1])return '';
-     const g=r.grade;
-     return '<button class="review-row '+esc(g.cls)+'" data-review-index="'+i+'"><span>'+Math.floor((nodes[i].state.plies||0)/2+1)+(nodes[i].state.turn==='w'?'.':'…')+' '+esc(moveToString(nodes[i+1].move))+'</span><span>'+esc(g.symbol)+' '+esc(g.label)+'</span><small>Лучше: '+esc(g.bestSan)+' · '+displayScore(g.playedWhite)+' → '+displayScore(g.bestWhite)+'</small></button>';
+     const g=visibleGrade(r?.grade);if(!g||!nodes[i+1])return '';
+     const move=moveToString(nodes[i+1].move),title=Math.floor((nodes[i].state.plies||0)/2+1)+(nodes[i].state.turn==='w'?'.':'…')+' '+move;
+     return '<div class="review-entry" data-quality="'+g.category+'"><button class="review-detail" data-review-index="'+i+'"><span>'+esc(title)+'</span><span>'+esc(g.label)+'</span><small>Лучший: '+esc(g.bestSan)+' · '+displayScore(g.playedWhite)+' → '+displayScore(g.bestWhite)+' · '+(g.exact?'точно':'гл. '+g.depth)+'</small></button><button class="icon-btn review-examples" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div><details class="review-variants"><summary>Продолжения</summary><div>Лучший: '+esc(g.bestPV||g.bestSan)+'</div><div>Сыгранный: '+esc(g.playedPV||move)+'</div></details>';
+
    }).join('');
-   $('#review-pause').disabled=!running;$('#review-run').disabled=running||loading;
-   $('#review-deep').disabled=running||loading;
-   $('#review-next-error').disabled=!errors;
+   if(report?.complete&&!list.children.length)list.innerHTML='<div class="lib-empty">Нет ходов отмечаемых категорий</div>';
+   $('#review-pause').disabled=!running;$('#review-run').disabled=running||loading||history.isEmpty;
+   $('#review-deep').disabled=running||loading||history.isEmpty;
+   $('#review-next-error').disabled=!errors;$('#review-next-error').hidden=!errors;
  }
  async function load(mode){
    const token=++generation;
-   resetMarks();nodes=mainLine(history.root);
+   resetMarks();nodes=mainLine(history.root);report=null;
    const opts=optsFor(mode);
    const key=await reviewKey(nodes,opts,mode);
    let saved=await idbGet('kv',key).catch(()=>null);
@@ -87,7 +89,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  async function run(mode){
    if(running||loading||history.isEmpty)return;
    loading=true;draw();let loaded=false;
-   try{loaded=await load(mode);}finally{loading=false;draw();}
+   try{await beforeRun?.();loaded=await load(mode);}catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}finally{loading=false;draw();}
    if(!loaded)return;
    if(!belongs())return;
    stopLive();running=true;draw();const token=++generation;
@@ -101,7 +103,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
        setProgress(i+1,nodes.length);
      }
      if(mode==='deep'&&token===generation){
-       const candidates=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>row&&(isError(row.grade)||!row.grade&&i<nodes.length-1||row.result.depth<2&&!row.result.exact&&!row.result.over)&&!report.deepDone.includes(i));
+       const candidates=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>row&&!row.result.exact&&!row.result.over&&!report.deepDone.includes(i)&&row.result.depth<report.opts.depth);
        stage={done:0,total:candidates.length};
        for(const {i} of candidates){
          if(token!==generation)break;
@@ -119,7 +121,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  function select(i){
    if(!belongs()||!nodes[i+1])return;
-   active=true;modal.hidden=true;onSelect(nodes[i+1]);
+   active=true;onSelect(nodes[i+1]);list.querySelectorAll('[data-review-index]').forEach(el=>el.setAttribute('aria-current',String(Number(el.dataset.reviewIndex)===i)));
  }
  function nextError(){
    if(!belongs()||!report){open();return;}
@@ -128,7 +130,6 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    const next=errors.find(i=>i>=start)??errors[0];if(next!==undefined)select(next);else open();
  }
  async function open(){
-   modal.hidden=false;
    if(running||loading){draw();return;}
    if(!belongs()||!report){
      loading=true;draw();
@@ -140,16 +141,14 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    }
    draw();
  }
- $('#review-open').addEventListener('click',open);
  $('#review-run').addEventListener('click',()=>run('quick'));
  $('#review-deep').addEventListener('click',()=>run('deep'));
  $('#review-pause').addEventListener('click',pause);
  $('#review-next-error').addEventListener('click',nextError);
- list.addEventListener('click',e=>{const el=e.target.closest('[data-review-index]');if(el)select(Number(el.dataset.reviewIndex));});
- modal.addEventListener('click',e=>{if(e.target===modal||e.target.closest('[data-close]'))modal.hidden=true;});
+ list.addEventListener('click',e=>{const ref=e.target.closest('[data-review-examples]');if(ref){const i=Number(ref.dataset.reviewExamples);if(belongs()&&nodes[i])onExamples?.(nodes[i],report.rows[i].grade.bestSan);return;}const el=e.target.closest('[data-review-index]');if(el)select(Number(el.dataset.reviewIndex));});
  return {
    open, nextError, get running(){return running;},
-   navigate(){if(report&&!belongs()){pause();active=false;report=null;nodes=[];persistKey=null;}else if(report)mark();},
+   navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)mark();if(!panel.hidden&&!report&&!loading)open();},
    lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;return {result:report.rows[i]?.result,grade:i>0?report.rows[i-1]?.grade:null};},
    deactivate(){active=false;},
  };

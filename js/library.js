@@ -7,8 +7,8 @@
  * Админ (?admin=1): пакетная загрузка PDN (дубликаты — с вопросом о перезаписи),
  * экспорт games.json, удаление, перезагрузка из IndexedDB.
  */
-import { nameToIdx, getLegalMoves, stateToFEN } from './rules.js';
-import { normalizedMove, resultFor } from './master-index.js';
+import { nameToIdx, getLegalMoves, stateToFEN, initialState } from './rules.js';
+import { normalizedMove, resultFor, lookupMaster, masterGame, masterExamples } from './master-index.js';
 import { parsePDNBatch } from './pdn.js';
 import { downloadText, saveFileWithPicker } from './storage.js';
 import { showToast } from './toast.js';
@@ -23,8 +23,8 @@ let adminLoaded=false;
 function invalidate(){queryToken++;lookupCache.clear();pendingQuery=null;}
 
 let adminMode = false, historyRef = null;
-let currentList = [];
-let tipEl = null;
+let currentList = [], currentExamples=[];
+let tipEl = null, libraryFilter=null, openGameRef=null, rootRequested=false;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const real = (v) => typeof v === 'string' && v.trim() !== '' && v.trim() !== '?';
@@ -32,8 +32,8 @@ const real = (v) => typeof v === 'string' && v.trim() !== '' && v.trim() !== '?'
 function classify(side,result){return resultFor(side,result);}
 const orderRes = (side, r) => ({ w: 0, d: 1, l: 2, unknown:3 }[classify(side, r)]);
 
-export function initLibraryUI({ history }) {
-  historyRef = history;
+export function initLibraryUI({ history, openGame }) {
+  historyRef = history;openGameRef=openGame;
   const q = new URLSearchParams(location.search);
   try {
     if (q.get('admin') === '1') localStorage.setItem(ADMIN_KEY, '1');
@@ -45,7 +45,11 @@ export function initLibraryUI({ history }) {
   wireAdmin();
 
   const body = document.getElementById('library-body');
-  body?.addEventListener('click', (e) => {
+  body?.addEventListener('click', async (e) => {
+    if(e.target.closest('[data-library-reset]')){libraryFilter=null;renderLibrary();return;}
+    const examples=e.target.closest('[data-library-examples]');if(examples){await showExamples(examples);return;}
+    const builtin=e.target.closest('[data-library-game]');if(builtin){const item=currentExamples[Number(builtin.dataset.libraryGame)];if(item&&(historyRef.isEmpty||confirm('Открыть партию из библиотеки? Сохраните текущую партию перед заменой.'))){try{openGameRef?.(libraryPDN(item.g),item.p);}catch(err){showToast(err.message,'error');}}return;}
+    const game=e.target.closest('[data-master-game]');if(game){const g=await masterGame(game.dataset.masterGame);if(g&&(historyRef.isEmpty||confirm('Открыть партию из библиотеки? Сохраните текущую партию перед заменой.')))openGameRef?.(g.pdn,Number(game.dataset.masterPly));return;}
     const h = e.target.closest('.open-help');
     if (h) {
       e.stopPropagation();
@@ -64,8 +68,10 @@ export function initLibraryUI({ history }) {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
   window.addEventListener('resize', hideTip);
 
+  document.addEventListener('click',e=>{if(e.target.closest('[data-tab="library-panel"]')){rootRequested=true;renderLibrary();}});
   document.addEventListener('app:sync',()=>renderLibrary());
   renderLibrary();
+  return {showMove(move){rootRequested=true;libraryFilter={fen:stateToFEN(historyRef.currentState),move:normalizedMove(move)};renderLibrary();},refresh(){invalidate();renderLibrary();}};
 }
 async function loadAdminDB(){
  await idbSeedIfEmpty();
@@ -128,40 +134,33 @@ async function renderLibrary() {
   const token=++renderToken;
   hideTip();
 
-  const played = [];
-  let n = historyRef.current;
-  while (n && n.move) { played.unshift(n.move); n = n.parent; }
-
-  currentList = [];
-  if (!played.length) {
-    if (cnt) cnt.textContent = '0';
-    body.innerHTML = '<div class="lib-empty">Сделайте ход — покажу ходы из базы</div>';
-    return;
-  }
-
+  currentList = [];currentExamples=[];
   const state = historyRef.currentState;
   const fen = stateToFEN(state);
-  const side=state.turn;
+  if(libraryFilter?.fen!==fen)libraryFilter=null;
+  if(!rootRequested&&!libraryFilter&&historyRef.isEmpty&&fen===stateToFEN(initialState())){if(cnt)cnt.textContent='0';body.innerHTML='<div class="lib-empty">Выберите вкладку или сделайте ход — покажу партии из библиотеки</div>';return;}
   body.innerHTML='<div class="lib-empty">Читаем библиотеку…</div>';
   let arr;
-  try{arr=await lookup(fen);}catch(e){if(token===renderToken)body.textContent='Ошибка библиотеки: '+e.message;return;}
+  try{const [base,imported]=await Promise.all([lookup(fen),lookupMaster(fen,0)]);const merged=new Map(base.map(g=>[g.mv,{...g}]));for(const g of imported){const old=merged.get(g.move)||{mv:g.move,total:0,w:0,d:0,l:0,unknown:0,best:null};old.imported=g;merged.set(g.move,old);}arr=[...merged.values()];}catch(e){if(token===renderToken)body.textContent='Ошибка библиотеки: '+e.message;return;}
   if(token!==renderToken||stateToFEN(historyRef.currentState)!==fen)return;
-  arr=arr.slice().sort((a,b)=>(b.w-a.w)||(b.total-a.total));
+  if(libraryFilter)arr=arr.filter(g=>g.mv===libraryFilter.move);
+  arr=arr.slice().sort((a,b)=>(b.w+(b.imported?.w||0)-a.w-(a.imported?.w||0))||(b.total+(b.imported?.total||0)-a.total-(a.imported?.total||0)));
+  const filter=libraryFilter?'<div class="lib-filter"><span>Ход: '+esc(libraryFilter.move)+'</span><button class="set-opt" data-library-reset>Все ходы</button></div>':'';
 
   if (cnt) cnt.textContent = String(arr.length);
-  if (!arr.length) { body.innerHTML = '<div class="lib-empty">В базе нет ходов из этой позиции</div>'; return; }
+  if (!arr.length) { body.innerHTML = filter+'<div class="lib-empty">В библиотеке нет партий с этим ходом из позиции</div>'; return; }
 
   const curPly = state.plies;
   const hn = Math.floor(curPly / 2) + 1;
   const headNum = curPly % 2 === 0 ? `${hn}.` : `${hn}…`;
 
-  body.innerHTML = arr.map((g, i) => {
+  body.innerHTML = filter+arr.map((g, i) => {
     const best=g.best;
-    currentList[i] = best.g;
-    const startPly = best.g.startPly ?? 0;
+    if(best){currentList[i]=best.g;currentExamples[i]=best;}
+    const startPly = best?.g.startPly ?? 0;
     const parts = [];
-    const upto = Math.min(best.g.plies.length, best.p + 1 + 8);
-    for (let k = best.p + 1; k < upto; k++) {
+    const upto = best?Math.min(best.g.plies.length, best.p + 1 + 8):0;
+    for (let k = (best?.p??0) + 1; k < upto; k++) {
       const ply = startPly + k;
       const num = Math.floor(ply / 2) + 1;
       const first = k === best.p + 1;
@@ -173,13 +172,37 @@ async function renderLibrary() {
       <div class="lib-head">
         <span class="lib-move" data-move="${esc(g.mv)}" title="Сыграть этот ход">${headNum} ${esc(g.mv)}</span>
         <span class="lib-head-right">
-          <span class="lib-stat">${g.total} · ${g.w}–${g.d}–${g.l}${g.unknown?' · ? '+g.unknown:''}</span>
-          <button class="open-help" data-i="${i}" title="Данные партии" aria-label="Данные партии">?</button>
+          ${best?`<span class="lib-stat">${g.total} · ${g.w}–${g.d}–${g.l}${g.unknown?' · ? '+g.unknown:''}</span><button class="open-help" data-i="${i}" title="Данные партии" aria-label="Данные партии">?</button>`:''}
         </span>
       </div>
-      <div class="open-line">${esc(seq)}</div>
+      ${best?`<div class="open-line">${esc(seq)}</div><button class="set-opt lib-game" data-library-game="${i}"><span>${esc(best.g.white)} — ${esc(best.g.black)}</span><span>${esc(best.g.result)}</span><small>${esc(best.g.event)} · ${esc(best.g.date)}</small></button>`:''}
+      ${g.imported?`<button class="set-opt lib-imported" data-library-examples="${esc(g.mv)}" data-offset="0" data-total="${g.imported.total}">Добавленные: ${g.imported.total} · ${g.imported.w}–${g.imported.d}–${g.imported.l}${g.imported.unknown?' · ? '+g.imported.unknown:''}</button><div class="lib-examples"></div>`:''}
     </div>`;
   }).join('');
+}
+
+// Built-in records contain validated mainline moves and starting FEN.
+export function libraryPDN(game){
+ const headers={Event:game.event,Site:game.site,Date:game.date,Round:game.round,White:game.white,Black:game.black,Result:game.result||'*',GameType:game.gameType||'25',SetUp:'1',FEN:game.plies[0].fen};
+ const tags=Object.entries(headers).map(([k,v])=>'['+k+' "'+String(v??'?').replace(/["\r\n]/g,' ')+'"]').join('\n');
+ const plies=game.plies.map((r,i)=>{const p=(game.startPly||0)+i;return (p%2===0?(Math.floor(p/2)+1)+'. ':i===0?(Math.floor(p/2)+1)+'... ':'')+r.m;});
+ return tags+'\n\n'+plies.join(' ')+' '+headers.Result;
+}
+
+async function showExamples(btn){
+ const group=btn.closest('.lib-group'),target=group.querySelector('.lib-examples');
+ const move=btn.dataset.libraryExamples,offset=Number(btn.dataset.offset),total=Number(btn.dataset.total);
+ if(!offset&&target.childElementCount){target.replaceChildren();return;}
+ btn.disabled=true;
+ try{
+  const fen=stateToFEN(historyRef.currentState),refs=await masterExamples(fen,move,offset,20);
+  const records=await Promise.all(refs.map(r=>masterGame(r.gameId)));
+  if(!target.isConnected||stateToFEN(historyRef.currentState)!==fen)return;
+  target.querySelector('[data-library-examples]')?.remove();
+  target.insertAdjacentHTML('beforeend',records.map((g,i)=>g?'<button class="lib-game set-opt" data-master-game="'+esc(g.id)+'" data-master-ply="'+refs[i].ply+'"><span>'+esc(g.white)+' — '+esc(g.black)+'</span><span>'+esc(g.result)+'</span><small>'+esc(g.event)+' · '+esc(g.date)+'</small></button>':'').join(''));
+  const next=offset+refs.length;
+  if(next<total)target.insertAdjacentHTML('beforeend','<button class="set-opt" data-library-examples="'+esc(move)+'" data-offset="'+next+'" data-total="'+total+'">Ещё '+(total-next)+'</button>');
+ }catch(e){showToast('Библиотека: '+e.message,'error');}finally{btn.disabled=false;}
 }
 
 function playLibraryMove(moveStr) {

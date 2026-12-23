@@ -1,6 +1,6 @@
 import {stateToFEN,moveToString} from './rules.js';
 import {normalizeAnalysisOptions} from './analysis-options.js';
-export const ANALYSIS_REV='rd041-r4';
+export const ANALYSIS_REV='rd041-r6';
 export function positionKey(s){return stateToFEN(s)+'|'+(s.reversiblePly||0);}
 export function optionKey(o){const n=normalizeAnalysisOptions(o);return [ANALYSIS_REV,n.depth,n.timeMs,n.lines,n.hashMb].join(':');}
 export function analysisKey(s,o){return positionKey(s)+'|'+optionKey(o);}

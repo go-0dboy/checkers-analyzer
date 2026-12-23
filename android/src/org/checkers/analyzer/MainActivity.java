@@ -70,6 +70,8 @@ public final class MainActivity extends Activity {
         try {
             stage("webview-init");
             web = new WebView(this);
+            web.setBackgroundColor(Color.rgb(23,16,9));
+            web.setAlpha(0f);
             setContentView(web);
             configureWeb();
         } catch (RuntimeException | LinkageError failure) {
@@ -161,7 +163,7 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R5 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        return "R6 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 
@@ -266,7 +268,25 @@ public final class MainActivity extends Activity {
                 if (web == null || recoveryShown) return;
                 pageReady=true;stage("ready");
                 startup.edit().putBoolean("boot_pending",false).putBoolean("fullscreen",fullScreen).apply();
-                web.post(MainActivity.this::applySystemBars);
+                final WebView readyView=web;
+                web.post(() -> {
+                    applySystemBars();
+                    // Let Android apply insets before exposing the first complete frame.
+                    readyView.postDelayed(() -> {
+                        if(web!=readyView||recoveryShown)return;
+                        try {
+                            readyView.postVisualStateCallback(1L,new WebView.VisualStateCallback(){
+                                @Override public void onComplete(long id){
+                                    if(web==readyView&&!recoveryShown)readyView.setAlpha(1f);
+                                }
+                            });
+                        } catch (RuntimeException | LinkageError failure) {
+                            Log.w(TAG, "Visual-state callback unavailable", failure);
+                        }
+                        // Some providers skip callbacks while fully transparent.
+                        readyView.postDelayed(()->{if(web==readyView&&!recoveryShown)readyView.setAlpha(1f);},1200);
+                    },180);
+                });
             });
         }
         @JavascriptInterface public void startupError(String message) {

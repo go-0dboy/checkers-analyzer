@@ -16,7 +16,7 @@ export function legalMoveMap(state){
 function legalPairs(state){
   return Array.from(legalMoveMap(state),([k,move])=>{const [lo,hi]=k.split(':').map(Number);return {lo,hi,move};});
 }
-function pvText(state,pv,max=8){
+function pvText(state,pv,max=32){
   let s=state;const out=[];
   for(const {lo,hi} of pv.slice(0,max)){
     const m=legalMoveMap(s).get(key(lo,hi));if(!m)break;

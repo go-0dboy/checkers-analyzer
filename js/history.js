@@ -16,6 +16,8 @@
 
 import { initialState, makeMove, moveToString } from './rules.js';
 
+import {visibleGrade} from './move-quality.js';
+
 let NEXT_NID = 1;
 
 /** Узел дерева ходов. */
@@ -180,12 +182,11 @@ export class GameHistory {
     s.className = 'move' + (node.move.isCapture ? ' capture-move' : '');
     s.dataset.nid = node.nid;
     const ann = node.annotation || '';
-    s.innerHTML = moveToString(node.move) + (ann ? `<i class="mv-ann">${ann}</i>` : '');
-    if(node.reviewGrade){
-      const b=document.createElement('i');b.className='move-quality '+node.reviewGrade.cls;
-      b.textContent=node.reviewGrade.symbol;b.title=node.reviewGrade.label;s.appendChild(b);
-    }
-    s.title = 'Перейти к позиции после этого хода';
+    s.textContent = moveToString(node.move);
+    if(ann){const i=document.createElement('i');i.className='mv-ann';i.textContent=ann;s.appendChild(i);}
+    const grade=visibleGrade(node.reviewGrade);
+    if(grade)s.dataset.quality=grade.category;
+    s.title=grade?grade.label+' · Перейти к позиции после хода':'Перейти к позиции после этого хода';
     return s;
   }
 
