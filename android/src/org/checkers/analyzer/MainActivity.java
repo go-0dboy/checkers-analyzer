@@ -8,15 +8,22 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.util.Log;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Button;
+import android.view.WindowManager;
 import android.view.View;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebResourceError;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -37,12 +44,41 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private final NativeFiles files = new NativeFiles();
+    private SharedPreferences startup;
+    private boolean pageReady, fullScreen, recoveryShown;
+    private String bootStage = "activity";
+    private static final String TAG = "CheckersAnalyzer";
+
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        immersive();
-        web = new WebView(this);
-        setContentView(web);
+        startup = getSharedPreferences("launch_recovery", MODE_PRIVATE);
+        fullScreen = startup.getBoolean("fullscreen", true) && !startup.getBoolean("boot_pending", false);
+        // Never change system insets before the content view is attached.
+        startWeb();
+    }
+
+    private void stage(String value) {
+        bootStage = value;
+        if (startup != null) startup.edit().putString("stage", value).apply();
+        Log.i(TAG, value);
+    }
+
+    private void startWeb() {
+        recoveryShown = false; pageReady = false;
+        startup.edit().putBoolean("boot_pending", true).putString("stage", "webview-init").commit();
+        try {
+            stage("webview-init");
+            web = new WebView(this);
+            setContentView(web);
+            configureWeb();
+        } catch (RuntimeException | LinkageError failure) {
+            Log.e(TAG, "WebView initialization failed", failure);
+            showRecovery("Не удалось открыть WebView", failure.toString());
+        }
+    }
+
+    private void configureWeb() {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -64,6 +100,18 @@ public final class MainActivity extends Activity {
                 Uri u = r.getUrl();
                 return !local(u) || !"/index.html".equals(u.getPath());
             }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                Log.e(TAG, "Renderer exited; crash=" + detail.didCrash());
+                if (v == web) showRecovery("Процесс WebView остановлен", "rendererGone, crash=" + detail.didCrash() +
+                    ", priority=" + detail.rendererPriorityAtExit());
+                else { try { v.destroy(); } catch (RuntimeException ignored) {} }
+                // Android otherwise terminates the entire Activity process.
+                return true;
+            }
+            @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError error) {
+                if (req.isForMainFrame() && v == web)
+                    showRecovery("Не удалось загрузить приложение", "WebView error " + error.getErrorCode() + ": " + error.getDescription());
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -79,27 +127,77 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
+        stage("loading-local-page");
+        final WebView launching = web;
         web.loadUrl(START);
+        web.postDelayed(() -> {
+            if (web == launching && !pageReady && !recoveryShown)
+                showRecovery("Интерфейс не завершил запуск", "startup timeout at " + bootStage);
+        }, 45000);
     }
 
-    /** Immersive fullscreen; edge swipe temporarily restores system bars. */
-    private void immersive() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
-                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                controller.hide(WindowInsets.Type.systemBars());
-            }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    /** The legacy immersive path is supported on the whole min/target SDK range.
+     * Apply only after a successful JS launch, on an attached focused view. */
+    private void applySystemBars() {
+        if (!pageReady || web == null || recoveryShown) return;
+        try {
+            int flags = fullScreen ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0;
+            getWindow().getDecorView().setSystemUiVisibility(flags | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        } catch (RuntimeException | LinkageError failure) {
+            fullScreen = false; startup.edit().putBoolean("fullscreen", false).apply();
+            Log.w(TAG, "Fullscreen unavailable", failure);
         }
     }
+
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) immersive();
+        if (focused && pageReady && web != null) web.post(this::applySystemBars);
+    }
+
+    private String diagnostic(String description) {
+        String provider = "unknown";
+        try {
+            android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
+            if (info != null) provider = info.packageName + " " + info.versionName;
+        } catch (RuntimeException | LinkageError ignored) {}
+        return "R5 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+            "\nЭтап: " + bootStage + "\n" + description;
+    }
+
+    private void releaseWeb() {
+        if (fileCallback != null) { try { fileCallback.onReceiveValue(null); } catch (RuntimeException ignored) {} fileCallback = null; }
+        files.abort();
+        WebView old=web; web=null;
+        if (old != null) {
+            try { if (old.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)old.getParent()).removeView(old); } catch (RuntimeException ignored) {}
+            try { old.removeJavascriptInterface("CheckersAndroid"); } catch (RuntimeException ignored) {}
+            try { old.destroy(); } catch (RuntimeException ignored) {}
+        }
+    }
+
+    private void showRecovery(String title,String description) {
+        if (recoveryShown || isFinishing() || isDestroyed()) return;
+        recoveryShown=true; pageReady=false; fullScreen=false;
+        String log=diagnostic(description);
+        startup.edit().putBoolean("boot_pending",false).putBoolean("fullscreen",false)
+            .putString("last_error",log).commit();
+        releaseWeb();
+        try { getWindow().getDecorView().setSystemUiVisibility(0); } catch (RuntimeException ignored) {}
+        LinearLayout layout=new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(24*getResources().getDisplayMetrics().density);layout.setPadding(pad,pad,pad,pad);
+        layout.setBackgroundColor(Color.rgb(35,24,16));
+        TextView heading=new TextView(this);heading.setText(title);heading.setTextColor(Color.rgb(245,199,101));heading.setTextSize(20);
+        layout.addView(heading);
+        TextView body=new TextView(this);body.setText("Данные партий не удалены. Можно повторить запуск без полноэкранного режима.\n\n"+log);body.setTextColor(Color.rgb(242,231,211));body.setTextSize(14);
+        layout.addView(body);
+        Button retry=new Button(this);retry.setText("Повторить запуск");retry.setOnClickListener(v->startWeb());layout.addView(retry);
+        Button copy=new Button(this);copy.setText("Скопировать диагностику");
+        copy.setOnClickListener(v->{ClipboardManager cm=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+            if(cm!=null)cm.setPrimaryClip(ClipData.newPlainText("Checkers Analyzer",log));});
+        layout.addView(copy);
+        setContentView(layout);
     }
 
     private static boolean local(Uri u) {
@@ -151,9 +249,7 @@ public final class MainActivity extends Activity {
         super.onBackPressed();
     }
     @Override protected void onDestroy() {
-        files.abort();
-        if (fileCallback != null) fileCallback.onReceiveValue(null);
-        if (web != null) { web.removeJavascriptInterface("CheckersAndroid"); web.destroy(); web = null; }
+        releaseWeb();
         super.onDestroy();
     }
 
@@ -165,6 +261,24 @@ public final class MainActivity extends Activity {
         private String filename, mime;
         private boolean pending;
 
+        @JavascriptInterface public void ready() {
+            runOnUiThread(() -> {
+                if (web == null || recoveryShown) return;
+                pageReady=true;stage("ready");
+                startup.edit().putBoolean("boot_pending",false).putBoolean("fullscreen",fullScreen).apply();
+                web.post(MainActivity.this::applySystemBars);
+            });
+        }
+        @JavascriptInterface public void startupError(String message) {
+            final String brief=message==null?"unknown JavaScript error":message.substring(0,Math.min(400,message.length()));
+            runOnUiThread(()->{if(!pageReady)showRecovery("Ошибка запуска интерфейса",brief);});
+        }
+        @JavascriptInterface public boolean isFullscreen() { return fullScreen; }
+        @JavascriptInterface public void setFullscreen(boolean enabled) {
+            runOnUiThread(()->{
+                fullScreen=enabled;startup.edit().putBoolean("fullscreen",enabled).apply();applySystemBars();
+            });
+        }
         @JavascriptInterface public boolean copy(String value) {
             if (value == null || value.length() > 1024 * 1024) return false;
             ClipboardManager clips = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);

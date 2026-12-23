@@ -27,7 +27,6 @@ import { initLibraryUI, getLibraryStats } from './library.js';
 import { initSettings, getPanelPrefs, getSidePrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
 import { initOpeningsUI, getOpeningBook } from './openings.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
-import { idbSeedIfEmpty } from './idb.js';
 import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey } from './analysis-cache.js';
 import { displayScore, whiteShare, QUALITY } from './move-quality.js';
@@ -217,9 +216,9 @@ function applyLayout() {
 function wireColumnTabs() {
   for (const col of [$('#side-left'), $('#side-right')]) {
     col?.addEventListener('click', (e) => {
-      if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); scheduleAnalysis(); return; }
+      if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); return; }
       const t = e.target.closest('.col-tab');
-      if (t) { col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); scheduleAnalysis(); }
+      if (t) { col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); }
     });
   }
 }
@@ -719,6 +718,7 @@ $('#btn-delete-move').addEventListener('click', () => {
 /* ── загрузка/сохранение PDN ── */
 function loadPDNText(text) {
   const parsed = parsePDN(text);
+  setCaptureSep(parsed.headers.GameType?sepForGameType(parsed.headers.GameType):':');
   gameHeaders = {};
   for (const key of ['Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result', 'GameType']) if (parsed.headers[key]) gameHeaders[key] = parsed.headers[key];
   history.loadFromTree(parsed.rootState, parsed.tree);
@@ -908,7 +908,10 @@ function scheduleAnalysis(force=false){
   const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parent.state,state,gradeOpts):null;
   if(force){positionCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
   if(opts.knowledge){
-    try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[...(getLibraryStats(fen)||[]),...(getGamesDbStats(fen)||[])];}catch(e){console.warn('Статистика:',e);}
+    try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[];}catch(e){console.warn('Статистика:',e);}
+    const statsId=aiSeq;
+    getLibraryStats(fen).then(rows=>{if(statsId!==aiSeq)return;lastAi.stats=[...rows,...lastAi.stats];if(lastAi.result)renderAnalysis();}).catch(e=>console.warn('Библиотека:',e));
+    getGamesDbStats(fen).then(rows=>{if(statsId!==aiSeq)return;lastAi.stats=[...lastAi.stats,...rows];if(lastAi.result)renderAnalysis();}).catch(e=>console.warn('База партий:',e));
   }
   if(opts.knowledge){
     const requestId=aiSeq;
@@ -1037,7 +1040,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
 /* ── запуск ── */
 (function boot() {
   let prefs = loadPrefs();
-  if (prefs.orientFix !== 2) prefs = savePrefs({ flipped: false, orientFix: 3 });
+  if (!prefs.orientFix) prefs = savePrefs({ flipped: false, orientFix: 3 });
   if (THEME_IDS.includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
@@ -1045,10 +1048,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n)});
   $('#analysis-refine').addEventListener('click',()=>scheduleAnalysis(true));
   $('#review-next-main').addEventListener('click',()=>reviewUI.nextError());
-  // Start only the selected engine; no preloading incompatible databases.
-  ensureAi();
-
-  idbSeedIfEmpty();
+  // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
   wireColumnTabs();
@@ -1061,4 +1061,11 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   updateBoardMenu();
   initLibraryUI({ history });
   initGamesDBUI({ history, loadPdn: (text) => { if (mode === 'setup') exitSetup(); loadPDNText(text); } });
+  const native=globalThis.CheckersAndroid;
+  if(native?.isFullscreen&&native?.setFullscreen){
+    const cb=$('#native-fullscreen');$('#native-fullscreen-row').hidden=false;cb.checked=native.isFullscreen();
+    cb.addEventListener('change',()=>native.setFullscreen(cb.checked));
+  }
+  window.__checkersBootReady=true;
+  native?.ready?.();
 })();

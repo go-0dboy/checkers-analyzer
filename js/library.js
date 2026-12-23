@@ -12,11 +12,16 @@ import { normalizedMove, resultFor } from './master-index.js';
 import { parsePDNBatch } from './pdn.js';
 import { downloadText, saveFileWithPicker } from './storage.js';
 import { showToast } from './toast.js';
-import { idbAll, idbPut, idbDel, idbBulkPut, idbSeedIfEmpty } from './idb.js';
+import { idbAll, idbPut, idbDel, idbBulkPut, idbSeedIfEmpty, idbPage } from './idb.js';
 
 const ADMIN_KEY = 'ru-checkers-analyzer:admin';
 
-let games = [], index = new Map();
+let games = [];
+const lookupCache=new Map();
+let queryToken=0,pendingQuery=null,renderToken=0;
+let adminLoaded=false;
+function invalidate(){queryToken++;lookupCache.clear();pendingQuery=null;}
+
 let adminMode = false, historyRef = null;
 let currentList = [];
 let tipEl = null;
@@ -59,26 +64,45 @@ export function initLibraryUI({ history }) {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
   window.addEventListener('resize', hideTip);
 
-  loadDB().then(() => {
-    if (adminMode) renderAdmin();
-    document.addEventListener('app:sync', () => renderLibrary());
-    renderLibrary();
-  });
+  document.addEventListener('app:sync',()=>renderLibrary());
+  renderLibrary();
 }
-
-async function loadDB() {
-  await idbSeedIfEmpty();
-  games = await idbAll('libraryGames');
-  buildIndex();
+async function loadAdminDB(){
+ await idbSeedIfEmpty();
+ games=await idbAll('libraryGames');adminLoaded=true;
 }
-
-function buildIndex() {
-  index = new Map();
-  games.forEach((g, gi) => (g.plies || []).forEach((p, pi) => {
-    const a = index.get(p.fen) || []; a.push({ g: gi, p: pi }); index.set(p.fen, a);
-  }));
+// Read bounded IndexedDB pages. Do not hold 48 MB of JSON + all FEN strings
+// and a 500k-entry in-memory index alongside the engine in the renderer.
+function lookup(fen){
+ if(lookupCache.has(fen)){const r=lookupCache.get(fen);lookupCache.delete(fen);lookupCache.set(fen,r);return Promise.resolve(r);}
+ if(pendingQuery?.fen===fen)return pendingQuery.promise;
+ const token=++queryToken;
+ const promise=(async()=>{
+   await idbSeedIfEmpty();
+   let after=null;const groups=new Map(),side=fen[0].toLowerCase();
+   while(token===queryToken){
+     const batch=await idbPage('libraryGames',after,64);
+     if(token!==queryToken)return [];
+     if(!batch.length)break;
+     for(const game of batch){
+       for(let p=0;p<(game.plies||[]).length;p++){
+         const row=game.plies[p];if(row.fen!==fen)continue;
+         const mv=normalizedMove(row.m),sq=mv.split(/[:-]/);
+         const g=groups.get(mv)||{mv,from:nameToIdx(sq[0]),to:nameToIdx(sq[sq.length-1]),w:0,d:0,l:0,unknown:0,total:0,best:null};
+         const c=classify(side,game.result);g[c]++;g.total++;
+         if(!g.best||orderRes(side,game.result)<orderRes(side,g.best.g.result))g.best={g:game,p};
+         groups.set(mv,g);
+       }
+     }
+     after=batch[batch.length-1].id;
+   }
+   if(token!==queryToken)return [];
+   const result=[...groups.values()];
+   lookupCache.set(fen,result);while(lookupCache.size>64)lookupCache.delete(lookupCache.keys().next().value);
+   return result;
+ })().finally(()=>{if(pendingQuery?.token===token)pendingQuery=null;});
+ pendingQuery={fen,token,promise};return promise;
 }
-
 function gameMetaHTML(g) {
   const pr = { white: false, black: false, draw: false };
   if (g.result === '1-0' || g.result === '2-0') pr.white = true;
@@ -97,10 +121,11 @@ function gameMetaHTML(g) {
   return html;
 }
 
-function renderLibrary() {
+async function renderLibrary() {
   const body = document.getElementById('library-body');
   const cnt = document.getElementById('library-count');
-  if (!body) return;
+  if (!body || document.getElementById('library-panel')?.hidden) return;
+  const token=++renderToken;
   hideTip();
 
   const played = [];
@@ -116,18 +141,12 @@ function renderLibrary() {
 
   const state = historyRef.currentState;
   const fen = stateToFEN(state);
-  const side = state.turn;
-  const rows = (index.get(fen) || []).map((e) => ({ g: games[e.g], p: e.p }));
-
-  const groups = new Map();
-  for (const r of rows) {
-    const mv = r.g.plies[r.p].m;
-    const g = groups.get(mv) || { mv, rows: [], w: 0, d: 0, l: 0 };
-    const c = classify(side, r.g.result);
-    if(c==='w')g.w++;else if(c==='d')g.d++;else if(c==='l')g.l++;else g.unknown=(g.unknown||0)+1;
-    g.rows.push(r); groups.set(mv, g);
-  }
-  const arr = [...groups.values()].sort((a, b) => (b.w - a.w) || (b.rows.length - a.rows.length));
+  const side=state.turn;
+  body.innerHTML='<div class="lib-empty">Читаем библиотеку…</div>';
+  let arr;
+  try{arr=await lookup(fen);}catch(e){if(token===renderToken)body.textContent='Ошибка библиотеки: '+e.message;return;}
+  if(token!==renderToken||stateToFEN(historyRef.currentState)!==fen)return;
+  arr=arr.slice().sort((a,b)=>(b.w-a.w)||(b.total-a.total));
 
   if (cnt) cnt.textContent = String(arr.length);
   if (!arr.length) { body.innerHTML = '<div class="lib-empty">В базе нет ходов из этой позиции</div>'; return; }
@@ -137,7 +156,7 @@ function renderLibrary() {
   const headNum = curPly % 2 === 0 ? `${hn}.` : `${hn}…`;
 
   body.innerHTML = arr.map((g, i) => {
-    const best = g.rows.slice().sort((a, b) => orderRes(side, a.g.result) - orderRes(side, b.g.result))[0];
+    const best=g.best;
     currentList[i] = best.g;
     const startPly = best.g.startPly ?? 0;
     const parts = [];
@@ -154,7 +173,7 @@ function renderLibrary() {
       <div class="lib-head">
         <span class="lib-move" data-move="${esc(g.mv)}" title="Сыграть этот ход">${headNum} ${esc(g.mv)}</span>
         <span class="lib-head-right">
-          <span class="lib-stat">${g.rows.length} · ${g.w}–${g.d}–${g.l}</span>
+          <span class="lib-stat">${g.total} · ${g.w}–${g.d}–${g.l}${g.unknown?' · ? '+g.unknown:''}</span>
           <button class="open-help" data-i="${i}" title="Данные партии" aria-label="Данные партии">?</button>
         </span>
       </div>
@@ -174,7 +193,8 @@ function playLibraryMove(moveStr) {
   const path = squares.map(nameToIdx);
   const candidates = getLegalMoves(state).filter((m) => m.from === from && m.to === to);
   if (!candidates.length) { showToast('Этот ход недоступен в текущей позиции', 'error'); return; }
-  const move = candidates.find((m) => m.path.length === path.length && m.path.every((s, i) => s === path[i])) || candidates[0];
+  const move=candidates.find(m=>m.path.length===path.length&&m.path.every((s,i)=>s===path[i]));
+  if(!move){showToast('Неоднозначный маршрут из библиотеки','error');return;}
   historyRef.addMove(move);
 }
 
@@ -208,6 +228,7 @@ function moveStrOf(n) {
 }
 
 async function validateAndAddBatch(text) {
+  if(!adminLoaded)await loadAdminDB();
   const parsed = parsePDNBatch(text);
   const newGames = [], dups = [];
   let skipped = 0; const errors = [];
@@ -232,7 +253,7 @@ async function validateAndAddBatch(text) {
   }
   if (newGames.length) await idbBulkPut('libraryGames', newGames);
   games = await idbAll('libraryGames');
-  buildIndex(); renderAdmin(); renderLibrary();
+  invalidate(); renderAdmin(); renderLibrary();
   const added = newGames.length;
   if (added && !skipped) showToast(`Загружено партий: ${added}`);
   else if (added) showToast(`Загружено: ${added}, пропущено: ${skipped}`, 'error', 5000);
@@ -248,8 +269,8 @@ function renderAdmin() {
 }
 
 function wireAdmin() {
-  document.getElementById('menu-db')?.addEventListener('click', () => { document.getElementById('db-modal').hidden = false; renderAdmin(); });
-  document.getElementById('db-modal')?.addEventListener('click', (e) => { if (e.target.id === 'db-modal' || e.target.closest('[data-close]')) document.getElementById('db-modal').hidden = true; });
+  document.getElementById('menu-db')?.addEventListener('click',async()=>{document.getElementById('db-modal').hidden=false;try{await loadAdminDB();renderAdmin();}catch(e){showToast(e.message,'error');}});
+  document.getElementById('db-modal')?.addEventListener('click', (e) => { if(e.target.id==='db-modal'||e.target.closest('[data-close]')){document.getElementById('db-modal').hidden=true;games=[];adminLoaded=false;} });
   document.getElementById('db-add-file')?.addEventListener('click', () => document.getElementById('db-file-input').click());
   document.getElementById('db-file-input')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
@@ -261,30 +282,19 @@ function wireAdmin() {
     try { await validateAndAddBatch(t); document.getElementById('db-paste').value = ''; } catch (err) { showToast(err.message, 'error', 4200); }
   });
   document.getElementById('db-export')?.addEventListener('click', async () => {
-    let res; try { res = await saveFileWithPicker('games.json', JSON.stringify({ version: 1, games }, null, 1), 'application/json', { description: 'Библиотека партий', extensions: ['.json'] }); } catch (err) { showToast(err.message, 'error'); return; }
+    let res; try { if(!adminLoaded)await loadAdminDB();res = await saveFileWithPicker('games.json', JSON.stringify({ version: 1, games }, null, 1), 'application/json', { description: 'Библиотека партий', extensions: ['.json'] }); } catch (err) { showToast(err.message, 'error'); return; }
     if (res) showToast('games.json выгружен — положите файл в data/ и добавьте в manifest.json');
   });
-  document.getElementById('db-reload')?.addEventListener('click', async () => { games = await idbAll('libraryGames'); buildIndex(); renderAdmin(); renderLibrary(); showToast('Библиотека перечитана из IndexedDB'); });
+  document.getElementById('db-reload')?.addEventListener('click', async () => { games = await idbAll('libraryGames'); invalidate(); renderAdmin(); renderLibrary(); showToast('Библиотека перечитана из IndexedDB'); });
   document.getElementById('db-list')?.addEventListener('click', async (e) => {
     const d = e.target.closest('[data-del]'); if (!d) return;
     await idbDel('libraryGames', Number(d.dataset.del));
     games = await idbAll('libraryGames');
-    buildIndex(); renderAdmin(); renderLibrary();
+    invalidate(); renderAdmin(); renderLibrary();
   });
 }
 
-export function getLibraryStats(fen) {
-  const side = fen[0].toLowerCase() === 'b' ? 'b' : 'w';
-  const rows = (index.get(fen) || []).map((e) => ({ g: games[e.g], p: e.p }));
-  const groups = new Map();
-  for (const r of rows) {
-    const mv = r.g.plies[r.p].m;
-    const sq = mv.toLowerCase().split(/[x:×-]/);
-    const from = nameToIdx(sq[0]), to = nameToIdx(sq[sq.length - 1]);
-    const g = groups.get(normalizedMove(mv)) || { from, to, mv:normalizedMove(mv), w:0,d:0,l:0,unknown:0,total:0 };
-    const c = classify(side, r.g.result);
-    if(c==='w')g.w++;else if(c==='d')g.d++;else if(c==='l')g.l++;else g.unknown=(g.unknown||0)+1;
-    g.total++; groups.set(normalizedMove(mv),g);
-  }
-  return [...groups.values()];
+export async function getLibraryStats(fen){
+ const rows=await lookup(fen);
+ return rows.map(({best,...stats})=>stats);
 }

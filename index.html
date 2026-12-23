@@ -22,6 +22,7 @@
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
     }
   </script>
+  <script src="js/bootstrap.js"></script>
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
@@ -462,6 +463,7 @@
         </section>
         <section class="set-section">
           <h4>Поведение</h4>
+          <label class="set-check" id="native-fullscreen-row" hidden><input type="checkbox" id="native-fullscreen"> Полноэкранный режим</label>
           <label class="set-check"><input type="checkbox" data-pref="compact"> Компактный режим (меньше отступов и шрифты)</label>
           <label class="set-check"><input type="checkbox" data-pref="gdbAutosave"> Автосохранение базы партий в файл</label>
           <div class="set-row"><label class="set-check"><input type="checkbox" data-auto="move"> Автоход (единственный ход — сразу)</label></div>

@@ -10,9 +10,9 @@ const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json
 const browser = await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
 try {
  const context = await browser.newContext({viewport:{width:390,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'});
- const external=[], errors=[];
+ const external=[], errors=[],requested=[];
  await context.route('**/*', async r=>{
-   const url=new URL(r.request().url());
+   const url=new URL(r.request().url());requested.push(url.pathname);
    if(url.origin!=='https://appassets.androidplatform.net'){external.push(url.href);return r.abort();}
    try {
      const path = resolve(root, '.'+url.pathname);
@@ -25,9 +25,9 @@ try {
  page.on('console',m=>{if(m.type()==='error')console.log('console',m.text());});
  await page.addInitScript(()=>{
    localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
-   window.saved={};
+   window.saved={};window.nativeReady=0;window.nativeError=null;
    let chunks=[];
-   window.CheckersAndroid={
+   window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},isFullscreen(){return true},setFullscreen(v){window.fullscreenValue=v},
      begin(name,mime){window.saved={name,mime};chunks=[];return true;},
      append(data){chunks.push(atob(data));return true;},
      finish(){window.saved.text=chunks.join('');queueMicrotask(()=>window.__checkersSaveFinished(window.saveResult||'saved'));return true;},
@@ -36,6 +36,11 @@ try {
  });
  await page.goto('https://appassets.androidplatform.net/index.html');
  assert.equal(await page.evaluate(()=>isSecureContext&&!!crypto.subtle),true);
+ await page.waitForFunction(()=>window.nativeReady===1);
+ assert.equal(await page.evaluate(()=>window.nativeError),null);
+ assert(!requested.some(p=>p.includes('rd-tb-4.pack')||p.includes('/data/library-')));
+ console.log('PASS cold startup sends native ready without loading dense table or large library');
+
  if(!(await page.locator('#analysis-panel').isVisible())) await page.locator('[data-tab="analysis-panel"]').first().click();
  await page.locator('.ai-line').first().waitFor({timeout:30000});
  assert.equal(await page.locator('.ai-line').count(),7);
@@ -107,6 +112,9 @@ try {
  await page.waitForFunction(()=>document.querySelector('.ai-meta')?.textContent.includes('точно по базе'));
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS endgame UI after PDN import and mobile sliders at maxima');
+ assert(requested.some(p=>p.includes('rd-tb-4.pack')));
+ assert(!requested.some(p=>p.includes('rd-tb-4.gz')));
+
  assert.deepEqual(external,[]);
  assert.deepEqual(errors,[]);
  console.log('PASS no external network requests, no JS errors');

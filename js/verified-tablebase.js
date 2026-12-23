@@ -1,6 +1,7 @@
 /** Verified release tablebases for Russian Draughts JS 0.4.1. */
 import rd from './vendor/rd-engine.js';
 const SMALL_HASH='b4c04e8ad1035283b5725ab9a3a4fbea0d3bfbedf875f65b41d7f9768c679c40';
+const COMPACT4_HASH='58555bffd424236383d7dfebbb7f643f3ae06e61bdd47f11594c7d181367e924';
 const DENSE4_HASH='dcd0f1a5c32bffffe66e1a4d8a1244645e9348b1453addd52a53c5ed898315f5';
 const offsets=[0,0,256,16128];
 const C=Array.from({length:33},()=>new Uint32Array(5));
@@ -15,7 +16,7 @@ function slot(p,n){
   return (rank*4**n+assignment)*2+p.sideToMove;
 }
 async function sha(bytes){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');}
-let small=null,dense4=null,loading=null,revision=0;
+let small=null,dense4=null,compact4=null,loading=null,revision=0;
 export const tablebaseRevision=()=>revision;
 export async function installSmall(bytes){
   if(bytes.byteLength!==651008||await sha(bytes)!==SMALL_HASH)throw new Error('Неверная контрольная сумма базы 1–3 фигур');
@@ -35,7 +36,9 @@ async function fetchVerifiedBytes(path,rawLength){
 export function initializeTablebase(){
   if(!loading)loading=(async()=>{
     await installSmall(await fetchVerifiedBytes('../data/rd-tb-123.gz',651008));
-    await installDense4(await fetchVerifiedBytes('../data/rd-tb-4.gz',55234624));
+    if(globalThis.location?.hostname==='appassets.androidplatform.net'){
+      await installCompact4(await fetchVerifiedBytes('../data/rd-tb-4.pack',18411520));
+    }else await installDense4(await fetchVerifiedBytes('../data/rd-tb-4.gz',55234624));
     return true;
   })().catch(e=>{loading=null;throw e;});
   return loading;
@@ -48,13 +51,24 @@ export async function verifyDense4(blob){
   if(new TextDecoder().decode(new Uint8Array(bytes,0,8))!=='JSTBD201'||h.getUint32(12,true)!==4||h.getUint32(40,true)!==1||h.getUint32(44,true)!==2)throw new Error('Неподдерживаемая база');
   return h;
 }
-export async function installDense4(blob){const next=await verifyDense4(blob);dense4=next;revision++;}
+export async function installDense4(blob){const next=await verifyDense4(blob);dense4=next;compact4=null;revision++;}
+export async function installCompact4(bytes){
+ if(bytes.byteLength!==18411520||await sha(bytes)!==COMPACT4_HASH)throw new Error('Неверная контрольная сумма компактной базы 4 фигур');
+ compact4=new Uint8Array(bytes);dense4=null;revision++;
+}
+export function decodeCompact4(code){
+ if(code===undefined||code===0)return null;
+ if(code===1)return {wdl:0,dtm:0};
+ if(code<128)return {wdl:-1,dtm:code-2};
+ return {wdl:1,dtm:code-128};
+}
 export const verifiedTablebase={
   maxPieces:4,
   probeScore(position,ply=0){
     const n=rd.popcount(position.allPieces());if(!n||n>4)return null;
     const ix=slot(position,n);let wdl,dtm;
     if(n<=3){if(!small)return null;const v=small[offsets[n]+ix];if(v===255||v===undefined)return null;wdl=(v>>>6)-1;dtm=v&63;}
+    else if(compact4){const record=decodeCompact4(compact4[ix]);if(!record)return null;({wdl,dtm}=record);}
     else {if(!dense4)return null;const off=64+ix*3,code=dense4.getUint8(off);if(code<2||code>4)return null;wdl=code-3;dtm=dense4.getUint16(off+1,true);}
     if(wdl===0)return {score:0,wdl,dtm};
     if(wdl===-1&&dtm===0)return {score:-100000+ply,wdl,dtm};

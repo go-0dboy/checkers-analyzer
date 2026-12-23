@@ -188,7 +188,6 @@ export function parsePDN(text) {
   } else {
     rootState = initialState();
   }
-  setCaptureSep(headers.GameType ? sepForGameType(headers.GameType) : ':');
 
   const tree = [];
   const skipped = [];

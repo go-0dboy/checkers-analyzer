@@ -15,7 +15,7 @@ import { stateToFEN, moveToString } from './rules.js';
 import { normalizedMove, resultFor } from './master-index.js';
 import { parsePDN } from './pdn.js';
 
-let gdIndex = null;
+let gdIndex = new Map(),dbLoad=null,dbWired=false,statsSeq=0;
 let historyRef = null, loadPdnRef = null;
 let db = null, fileHandle = null;
 let currentBaseId = null, selectedId = null;
@@ -31,12 +31,15 @@ const serializeDb = () => JSON.stringify({ app: 'ru-checkers-analyzer', kind: 'g
 
 export function initGamesDBUI({ history, loadPdn }) {
   historyRef = history; loadPdnRef = loadPdn;
-  // ВАЖНО: сначала handle и рабочая копия, ТОЛЬКО потом wire+render (иначе db null)
-  Promise.resolve()
-    .then(restoreHandle)
-    .then(loadWorking)
-    .then(() => { wire(); refreshUI(); })
-    .catch((e) => console.warn('gamesdb init:', e));
+  const visible=()=>{if(!document.getElementById('gamesdb-panel')?.hidden)ensureDb().catch(e=>console.warn('gamesdb init:',e));};
+  document.addEventListener('app:sync',visible);visible();
+}
+function ensureDb(){
+ if(db)return Promise.resolve(db);
+ if(!dbLoad)dbLoad=Promise.resolve().then(restoreHandle).then(loadWorking).then(()=>{
+   if(!dbWired){wire();dbWired=true;}refreshUI();return db;
+ }).catch(e=>{dbLoad=null;throw e;});
+ return dbLoad;
 }
 
 /* ── файловый handle и автосохранение ── */
@@ -72,8 +75,9 @@ function scheduleAutosave() {
 
 /* ── состояние ── */
 async function loadWorking() {
-  gdIndex = null;
-  const rec = await idbGet('kv', 'gamesdb').catch(() => null);
+  gdIndex.clear();statsSeq++;
+  const rec=await idbGet('kv','gamesdb');
+  if(rec&&!Array.isArray(rec.value?.bases)&&!Array.isArray(rec.value?.games))throw Error('Сохранённая база партий имеет неизвестный формат; запись не изменена');
   db = normalizeDb(rec?.value);
   if (!rec) await idbPut('kv', { key: 'gamesdb', value: db });
   if (!db.bases.some((b) => b.id === currentBaseId)) currentBaseId = db.bases[0]?.id ?? null;
@@ -89,7 +93,7 @@ function normalizeDb(raw) {
   return { name: 'Моя база данных', bases: [{ id: 1, name: 'Мои партии', games: [] }] };
 }
 async function persist() { 
-  gdIndex = null;
+  gdIndex.clear();statsSeq++;
   await idbPut('kv', { key: 'gamesdb', value: db }); scheduleAutosave();
 }
 const curBase = () => db?.bases.find((b) => b.id === currentBaseId) || null;
@@ -125,7 +129,7 @@ function renderList() {
 
 /** Сохранение текущей партии в базу с переданными (отредактированными) тегами. */
 export async function addCurrentToDb(headers, pdn) {
-  if (!db) await loadWorking();
+  if (!db) await ensureDb();
   const base = curBase(); if (!base) { showToast('Сначала создайте базу', 'error'); return; }
   const nextId = base.games.reduce((m, g) => Math.max(m, g.id || 0), 0) + 1;
   const rec = {
@@ -238,7 +242,7 @@ function wire() {
 
 function applyDbText(text) {
   try {
-    gdIndex = null;
+    gdIndex.clear();statsSeq++;
     db = normalizeDb(JSON.parse(text));
     currentBaseId = db.bases[0]?.id ?? null; selectedId = null;
     persist(); refreshUI();
@@ -246,28 +250,26 @@ function applyDbText(text) {
   } catch (e) { showToast('Файл не является базой данных: ' + e.message, 'error'); }
 }
 
-function buildGdIndex() {
-  gdIndex = new Map(); if (!db) return;
-  for (const b of db.bases) for (const g of b.games) {
-    try {
-      const parsed = parsePDN(g.pdn);
-      let node = parsed.tree[0];
-      while (node) {
-        const arr = gdIndex.get(stateToFEN(node.before)) || [];
-        arr.push({ from: node.move.from, to: node.move.to, mv:normalizedMove(moveToString(node.move)), result: parsed.result || g.result });
-        gdIndex.set(stateToFEN(node.before), arr);
-        node = node.children[0];
-      }
-    } catch { }
-  }
-}
-export function getGamesDbStats(fen) {
-  if (!gdIndex) buildGdIndex();
-  const side = fen[0].toLowerCase() === 'b' ? 'b' : 'w';
-  const groups = new Map();
-  for (const r of (gdIndex.get(fen) || [])) {
-    const g=groups.get(r.mv)||{from:r.from,to:r.to,mv:r.mv,w:0,d:0,l:0,unknown:0,total:0};
-    g[resultFor(side,r.result)]++;g.total++;groups.set(r.mv,g);
-  }
-  return [...groups.values()];
+export async function getGamesDbStats(fen){
+ await ensureDb();
+ if(gdIndex.has(fen))return gdIndex.get(fen);
+ const token=++statsSeq,groups=new Map(),side=fen[0].toLowerCase();
+ let count=0;
+ for(const b of db?.bases||[])for(const game of b.games||[]){
+   if(token!==statsSeq)return [];
+   try{
+     const parsed=parsePDN(game.pdn);let node=parsed.tree[0];
+     while(node){
+       if(stateToFEN(node.before)===fen){
+         const mv=normalizedMove(moveToString(node.move));
+         const g=groups.get(mv)||{from:node.move.from,to:node.move.to,mv,w:0,d:0,l:0,unknown:0,total:0};
+         g[resultFor(side,parsed.result||game.result)]++;g.total++;groups.set(mv,g);
+       }
+       node=node.children[0];
+     }
+   }catch{}
+   if(++count%12===0)await new Promise(r=>setTimeout(r,0));
+ }
+ const result=[...groups.values()];if(token===statsSeq){gdIndex.set(fen,result);while(gdIndex.size>64)gdIndex.delete(gdIndex.keys().next().value);}
+ return result;
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Copy repository web resources, replacing network-only HTML features for Android."""
-import gzip, hashlib, pathlib, re, shutil, sys
+import gzip, hashlib, json, pathlib, re, shutil, struct, sys
 root = pathlib.Path(__file__).resolve().parent.parent
 out = pathlib.Path(sys.argv[1]).resolve()
 expected = "dcd0f1a5c32bffffe66e1a4d8a1244645e9348b1453addd52a53c5ed898315f5"
@@ -12,10 +12,45 @@ shutil.copy2(root / "LICENSE", out / "LICENSE.txt")
 # Serve raw data under the same asset paths; APK itself compresses them.
 # Avoid requiring DecompressionStream on older Android WebView versions.
 (out / "data/rd-tb-123.gz").write_bytes(gzip.decompress((root / "data/rd-tb-123.gz").read_bytes()))
-with gzip.open(root / "data/rd-tb-4.gz", "rb") as f, (out / "data/rd-tb-4.gz").open("wb") as dest:
-    shutil.copyfileobj(f, dest)
-with (out / "data/rd-tb-4.gz").open("rb") as f:
-    assert hashlib.file_digest(f, "sha256").hexdigest() == expected, "Wrong 4-piece release database"
+# Lossless 1 byte per slot (instead of 3); every original WDL/DTM is
+# representable because this pinned release has maximum DTM 86.
+raw = gzip.decompress((root / "data/rd-tb-4.gz").read_bytes())
+assert hashlib.sha256(raw).hexdigest() == expected
+assert len(raw)==55234624 and raw[:8]==b"JSTBD201"
+def pack4(code,dtm):
+    if code==0:
+        assert dtm==0
+        return 0
+    if code==3:
+        assert dtm==0
+        return 1
+    if code==2:
+        assert dtm<126
+        return 2+dtm
+    if code==4:
+        assert dtm<128
+        return 128+dtm
+    raise ValueError((code,dtm))
+compact=bytes(pack4(code,dtm) for code,dtm in struct.iter_unpack("<BH",memoryview(raw)[64:]))
+assert len(compact)==18411520 and hashlib.sha256(compact).hexdigest()=="58555bffd424236383d7dfebbb7f643f3ae06e61bdd47f11594c7d181367e924"
+(out / "data/rd-tb-4.pack").write_bytes(compact)
+(out / "data/rd-tb-4.gz").unlink()
+del raw,compact
+# Split the 48 MB built-in game archive into bounded JSON assets. This is
+# packaging-only; the original repository archive is unchanged.
+manifest=json.loads((root / "data/manifest.json").read_text())
+new_files=[]
+for f in manifest["library"]:
+    original=root / "data" / f
+    games=json.loads(original.read_text())["games"]
+    for start in range(0,len(games),128):
+        name=f"library-{len(new_files):04d}.json"
+        (out/"data"/name).write_text(json.dumps({"games":games[start:start+128]},ensure_ascii=False,separators=(",",":")))
+        new_files.append(name)
+    (out/"data"/f).unlink()
+    del games
+manifest["library"]=new_files
+(out/"data/manifest.json").write_text(json.dumps(manifest,ensure_ascii=False))
 html = (root / "index.html").read_text()
 html = re.sub(r'(?m)^.*<link[^>]*https://fonts\.[^>]*>\s*$', '', html)
 html, n = re.subn(r'<script>\s*if \(\'serviceWorker\' in navigator\).*?</script>', '', html, flags=re.S)
