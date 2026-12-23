@@ -14,7 +14,7 @@
  * перед чёрным ходом только когда последовательность стартует с чёрного.
  */
 
-import { initialState, makeMove, moveToString } from './rules.js';
+import { initialState, makeMove, moveToString, getLegalMoves } from './rules.js';
 
 import {visibleGrade} from './move-quality.js';
 
@@ -107,6 +107,39 @@ export class GameHistory {
     this.current = child;
     this._notify();
     return child;
+  }
+
+  /** Add a searched continuation as an alternative, never replace or extend the
+   * recorded main line. All routes are validated before changing the tree. */
+  addAnalysisLine(start, pv) {
+    if(!start||this._byNid.get(start.nid)!==start)throw new Error('Позиция больше не существует');
+    const tokens=String(pv||'').trim().split(/\s+/).filter(Boolean);
+    if(!tokens.length)throw new Error('Нет продолжения');
+    const canon=m=>String(m).toLowerCase().replace(/[x×]/g,':');
+    const same=(a,b)=>canon(moveToString(a))===canon(moveToString(b))&&a.captures.length===b.captures.length&&a.captures.every((sq,i)=>sq===b.captures[i]);
+    let state=start.state,actual=start,firstDifferent=-1;
+    const plan=[];
+    for(let i=0;i<tokens.length;i++){
+      const matches=getLegalMoves(state).filter(m=>canon(moveToString(m))===canon(tokens[i]));
+      if(matches.length!==1)throw new Error('Недопустимый или неоднозначный ход: '+tokens[i]);
+      const move=matches[0];state=makeMove(state,move);plan.push({move,state});
+      if(firstDifferent<0){
+        if(!actual.children[0])break; // all remaining moves merely extend the recorded game
+        if(same(actual.children[0].move,move))actual=actual.children[0];
+        else firstDifferent=i;
+      }
+    }
+    if(firstDifferent<0)return {node:start,changed:false,alternative:false};
+    // The complete PV was validated; preserve any matching existing variations.
+    let node=start,first=null,changed=false;
+    for(let i=0;i<plan.length;i++){
+      const {move,state}=plan[i];
+      let child=node.children.find(x=>same(x.move,move));
+      if(!child){child=new HistoryNode(move,node,state);node.children.push(child);this._byNid.set(child.nid,child);changed=true;}
+      node=child;if(i===firstDifferent)first=node;
+    }
+    this.current=first;this._notify();
+    return {node:first,changed,alternative:true};
   }
 
   back()    { if (this.canBack)    { this.current = this.current.parent;      this._notify(); } }

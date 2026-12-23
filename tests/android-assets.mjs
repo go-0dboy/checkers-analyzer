@@ -44,17 +44,17 @@ try {
  await page.locator('#settings-toggle').click();
  await page.waitForFunction(()=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===11368);
  assert(!requested.some(p=>p.includes('/data/library-')));
- if(process.env.R7_SETTINGS_SCREENSHOT){await page.locator('#library-import-settings').scrollIntoViewIfNeeded();await page.screenshot({path:process.env.R7_SETTINGS_SCREENSHOT});}
+ if(process.env.R8_SETTINGS_SCREENSHOT){await page.locator('#library-import-settings').scrollIntoViewIfNeeded();await page.screenshot({path:process.env.R8_SETTINGS_SCREENSHOT});}
  await page.locator('#settings-modal [data-close]').click();
  console.log('PASS cold startup sends native ready without loading dense table or large library');
 
  if(!(await page.locator('#analysis-panel').isVisible())) await page.locator('[data-tab="analysis-panel"]').first().click();
  assert.equal(await page.locator('.ai-line').count(),0);await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:30000});
  assert.equal(await page.locator('.ai-line').count(),7);
- assert.equal(await page.locator('.position-balance > .ai-score').count(),1);
+ assert.equal(await page.locator('.position-balance > .ai-score').count(),1);assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),3);
  assert.equal(await page.locator('.ai-grade,#analysis-refine,.ai-master-link').count(),0);
  assert.equal(await page.evaluate(()=>{const a=document.querySelector('.position-balance'),b=a.querySelector('.ai-score');const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return Math.abs(x.left+x.width/2-y.left-y.width/2)<1&&getComputedStyle(b).color==='rgb(245, 199, 101)';}),true);
- if(process.env.R7_ANALYSIS_SCREENSHOT){await page.screenshot({path:process.env.R7_ANALYSIS_SCREENSHOT});}
+ if(process.env.R8_ANALYSIS_SCREENSHOT){await page.screenshot({path:process.env.R8_ANALYSIS_SCREENSHOT});}
  assert.equal(await page.locator('#train-run,#tb-run,#tb-k').count(),0);
  assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK')||Object.hasOwn(p,'aiTablebase');}),false);
  console.log('PASS offline secure asset origin, mobile UI, actual module worker and new engine');
@@ -81,9 +81,13 @@ try {
  await page.locator('#review-deep').click();
  await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён')&&window.reviewRequests>6,{},{timeout:30000});
  assert.equal(await page.evaluate(()=>window.reviewRequests),9);
+ const firstRow=page.locator('[data-review-index]').first();await firstRow.waitFor();await firstRow.click();
+ assert.equal(await page.locator('.review-entry.active [data-review-examples]').count(),1);
+ assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),1);
+ assert(await page.locator('.review-entry.active [data-review-alternative]').isVisible());
  assert(await page.locator('#review-panel').isVisible());assert.equal(await page.locator('#movelist .move-quality').count(),0);
  assert(await page.evaluate(()=>{const b=document.querySelector('#board').getBoundingClientRect(),a=document.querySelector('#review-panel').getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&a.bottom<=innerHeight+1&&a.height>100;}));
- if(process.env.R7_SCREENSHOT){await page.waitForTimeout(250);await page.screenshot({path:process.env.R7_SCREENSHOT});}
+ if(process.env.R8_SCREENSHOT){await page.waitForTimeout(250);await page.screenshot({path:process.env.R8_SCREENSHOT});}
  // Cancel a genuinely running new review; the mode buttons become available again.
  await page.locator('#settings-toggle').click();await page.locator('#ai-time-range').fill('600');
  await page.locator('#settings-modal [data-close]').click();

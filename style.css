@@ -906,12 +906,14 @@ body.compact .col-tab { padding: .3rem .55rem; }
 [data-quality="book"]{--quality-color:var(--text-dim)}
 .move[data-quality],.review-category[data-quality]{color:var(--quality-color)}
 .move.active[data-quality]{background:var(--line-soft);color:var(--quality-color);box-shadow:inset 0 0 0 1px var(--accent)}
-.review-entry{display:flex;align-items:center;border-bottom:1px solid var(--line);gap:.3rem}
+/* Review follows the existing Library group boundaries. */
+.review-entry{padding:.45rem .35rem;border-radius:6px}
+.review-entry.active{background:var(--line-soft)}
 .review-entry .nt-btn{flex:none}
-.review-detail{flex:1;min-width:0;display:grid;grid-template-columns:1fr auto;gap:.2rem .35rem;border:0;background:transparent;color:var(--quality-color);font:600 .78rem var(--font-body);text-align:left;padding:.4rem 0;cursor:pointer}
-.review-detail small{grid-column:1/-1;color:var(--text-dim);font:400 .72rem var(--font-body)}
-.review-variants{font:400 .72rem/1.4 var(--font-body);color:var(--text-dim);overflow-wrap:anywhere}
-.review-variants summary{cursor:pointer;padding:.25rem 0}
+.review-entry .lib-head{align-items:center}
+.review-detail{flex:1;min-width:0;display:flex;justify-content:space-between;gap:.35rem;border:0;background:transparent;color:var(--quality-color);font:600 .78rem var(--font-body);text-align:left;padding:.2rem 0;cursor:pointer}
+.review-pv{display:block;width:100%;border:0;background:transparent;text-align:left;padding:.2rem 0;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.review-pv:hover{color:var(--accent-2);text-decoration:underline}
 .lib-filter{display:flex;justify-content:space-between;align-items:center;gap:.3rem;margin:0 0 .5rem;color:var(--accent-2);font-size:.8rem}
 .lib-imported{margin-top:.25rem;width:100%;justify-content:space-between}
 .lib-game{display:grid;grid-template-columns:1fr auto;text-align:left;width:100%;margin:.25rem 0}
@@ -920,7 +922,7 @@ body.compact .col-tab { padding: .3rem .55rem; }
 @media(max-width:920px) and (orientation:portrait){
  #review-panel .review-content{padding:.45rem .55rem}
 }
-.review-detail[aria-current="true"]{background:var(--line-soft);border-radius:6px}
+
 
 
 @media(max-width:920px) and (orientation:portrait){.review-panel .review-content{gap:.35rem}.review-counts{margin-top:.25rem}.review-entry .review-detail{padding:.3rem 0}}

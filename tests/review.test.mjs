@@ -71,3 +71,36 @@ test('R7 review modes have separate bounded search budgets',async()=>{
  assert.equal(reviewOptions({...opts,timeMs:10000},'deep').timeMs,10000);
  assert.equal(reviewOptions(opts,'deep').depth,64);
 });
+
+
+test('R8 numbered principal variation starts on correct side and full move number',async()=>{
+ const {formatReviewPV}=await import('../js/game-review.js');
+ assert.equal(formatReviewPV('e5-f4 e3:g5 h6:f4',{plies:21}),'11… e5-f4 12. e3:g5 h6:f4');
+ assert.equal(formatReviewPV('e1-f2 f6-g5 g3-h4',{plies:20}),'11. e1-f2 f6-g5 12. g3-h4');
+});
+
+test('R8 adding a PV validates atomically, preserves mainline and deduplicates alternatives',async()=>{
+ const {GameHistory}=await import('../js/history.js');
+ const {moveToString}=await import('../js/rules.js');
+ const p=parsePDN('[Result "*"]\n\n1. a3-b4 b6-a5 *');
+ const h=new GameHistory();h.loadFromTree(p.rootState,p.tree);
+ const root=h.root,original=mainLine(root),actual=original[1].move;
+ const alt=getLegalMoves(root.state).find(m=>moveToString(m)!==moveToString(actual));
+ const after=makeMove(root.state,alt),reply=getLegalMoves(after)[0];
+ const pv=moveToString(alt)+' '+moveToString(reply);
+ let notifications=0;h.onChange=()=>notifications++;
+ assert.throws(()=>h.addAnalysisLine(root,pv+' a1-h8'),/Недопустимый/);
+ assert.equal(root.children.length,1);assert.equal(notifications,0);
+ const res=h.addAnalysisLine(root,pv);assert(res.changed&&res.alternative);
+ assert.equal(notifications,1);assert.equal(root.children.length,2);
+ assert.deepEqual(mainLine(root),original);assert.equal(h.current,res.node);
+ assert.equal(root.children[1].children.length,1);
+ const replay=h.addAnalysisLine(root,pv);assert(!replay.changed&&replay.alternative);
+ assert.equal(root.children.length,2);assert.equal(root.children[1].children.length,1);
+ const same=h.addAnalysisLine(root,'a3-b4 b6-a5');assert(!same.alternative);
+ assert.deepEqual(mainLine(root),original);
+ // An alternative after a shared first move must branch at the first difference.
+ const shared=original[1],alternative=getLegalMoves(shared.state).find(m=>moveToString(m)!=='b6-a5');
+ const r=h.addAnalysisLine(root,'a3-b4 '+moveToString(alternative));assert(r.alternative&&r.node.parent===shared);
+ assert.deepEqual(mainLine(root),original);
+});

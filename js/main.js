@@ -28,7 +28,7 @@ import { initSettings, getPanelPrefs, getSidePrefs, getOrderPrefs, getAutoPrefs 
 import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { analysisPrefs } from './analysis-options.js';
-import { LruCache, analysisKey, gradeKey, positionKey, optionKey } from './analysis-cache.js';
+import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
 import { displayScore, whiteShare, QUALITY } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
 import { initGameReview } from './game-review.js';
@@ -891,7 +891,7 @@ function onAi(e){
   if(pendingFen!==positionKey(history.currentState))return;
   if(error){aiPending=0;$('#analysis-body').textContent='Ошибка анализа: '+error;drawAiArrow();return;}
   if(result){
-    lastAi.result=result;lastAi.fen=stateToFEN(history.currentState);
+    lastAi.result=result;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);
     if(pendingKeys?.position&&(result.depth||result.exact||result.over))positionCache.set(pendingKeys.position,result);
   }
   if(grade!==undefined){
@@ -904,7 +904,7 @@ function onAi(e){
 }
 function scheduleAnalysis(force=false){
   clearTimeout(aiTimer);aiSeq++;stopSearch();
-  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];drawAiArrow();
+  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];drawAiArrow();
   const opts=analysisPrefs(loadPrefs());
   const ok=optionKey(opts);
   if(lastOptionKey!==null&&lastOptionKey!==ok)reviewUI?.deactivate();
@@ -932,7 +932,8 @@ function scheduleAnalysis(force=false){
     lookupMaster(fen,0).then(rows=>{if(requestId!==aiSeq)return;lastAi.masters=rows;if(lastAi.result)renderAnalysis();}).catch(()=>{});
   }
   const reviewed=!force?reviewUI?.lookup(history.current):null;
-  const cached=reviewed?.result||positionCache.get(pkey);
+  const prior=positionCache.get(pkey),fromReview=reviewed?.result;
+  const cached=prior&&fromReview?(prior.exact&&!fromReview.exact||!fromReview.exact&&prior.depth>fromReview.depth?prior:fromReview):(fromReview||prior);
   let grade=gkey?(reviewed?.grade||gradeCache.get(gkey)):null;
   if(gkey&&!grade&&!force){
     const parentResult=positionCache.get(analysisKey(parent.state,opts));
@@ -942,7 +943,7 @@ function scheduleAnalysis(force=false){
     }
   }
   if(grade&&parent)grade=decorateGrade(grade,parent.state,history.current.move);
-  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.grade=grade||null;renderAnalysis();}
+  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.position=positionKey(state);lastAi.grade=grade||null;renderAnalysis();}
   if(grade){lastAi.grade=grade;history.current.reviewGrade=grade;history.render();}
   if(reviewUI?.running){
     if(!cached)$('#analysis-body').innerHTML='<div class="analysis-empty">Выполняется разбор партии</div>';
@@ -994,7 +995,7 @@ function renderAnalysis() {
 $('#analysis-body')?.addEventListener('click',(e)=>{
   const line = e.target.closest('.ai-line[data-ai]'); if (!line) return;
   const l = lastAi.result?.lines?.[Number(line.dataset.ai)];
-  if (l?.move && lastAi.fen === stateToFEN(history.currentState)) playAiMove(l.move);
+  if (l?.move && lastAi.position === positionKey(history.currentState)) playAiMove(l.move);
 });
 function playAiMove(mv) {
   const state = history.currentState;
@@ -1014,23 +1015,35 @@ function playAiMove(mv) {
 })();
 function drawAiArrow() {
   const svg = document.getElementById('ai-arrow'); if (!svg) return;
-  const boardEl = $('#board');
-  const mv = lastAi.result?.lines?.[0]?.move;
-  
-  const show = mv && mode !== 'setup' && !$('#analysis-panel')?.hidden &&
-  loadPrefs().analysisOn !== false && loadPrefs().aiArrow !== false &&
-  !lastAi.result?.over && lastAi.fen === stateToFEN(history.currentState);
-  
-  if (!show) { svg.innerHTML = ''; svg.style.display = 'none'; return; }
-  const squares = [...boardEl.children].filter((el) => el.classList.contains('square'));
-  const W=boardEl.clientWidth||600,H=boardEl.clientHeight||600;
-  const points=mv.path.map(sq=>squares.findIndex(el=>Number(el.dataset.sq)===sq));
-  if(points.some(i=>i<0)){svg.style.display='none';return;}
-  const coords=points.map(i=>(((i&7)+.5)/8*W)+','+(((i>>3)+.5)/8*H)).join(' ');
-  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display='block';
-  const sw=Math.max(4,W*.018);
-  svg.innerHTML=`<defs><marker id="ai-arrow-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="rgba(142,196,111,.85)"></path></marker></defs><polyline points="${coords}" fill="none" stroke="rgba(142,196,111,.8)" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ai-arrow-head)"></polyline>`;
-
+  const boardEl = $('#board'),prefs=loadPrefs();
+  const live=!$('#analysis-panel')?.hidden&&prefs.analysisOn!==false;
+  const reviewing=!$('#review-panel')?.hidden;
+  if(mode==='setup'||prefs.aiArrow===false||(!live&&!reviewing)){svg.replaceChildren();svg.style.display='none';return;}
+  // The blue arrow is the recorded *next* half-move from the position on
+  // screen, not the move that produced this position or a variation.
+  const node=history.current,line=mainLine(history.root),idx=line.indexOf(node);
+  const played=idx>=0?line[idx+1]?.move:null;
+  const review=reviewing?reviewUI?.boardMoves(node):null;
+  const legalResult=live&&lastAi.position===positionKey(history.currentState)&&!lastAi.result?.over?lastAi.result?.lines:null;
+  const recommendations=legalResult?legalResult.slice(0,3).map(l=>l.move):review?.best?[review.best]:[];
+  const greens=['#8bd16b','#69b18b','#458565'];
+  const samePath=(a,b)=>a?.path?.length===b?.path?.length&&a.path.every((sq,i)=>sq===b.path[i]);
+  const arrows=recommendations.map((move,i)=>({move,color:greens[i],kind:'recommended',rank:i+1,scale:[1,.82,.7][i]})).reverse();
+  if(played)arrows.unshift({move:played,color:'#55bafa',kind:'played',rank:0,scale:recommendations.some(m=>samePath(m,played))?1.8:1.16});
+  if(!arrows.length){svg.replaceChildren();svg.style.display='none';return;}
+  const squares=[...boardEl.children].filter(el=>el.classList.contains('square'));
+  const W=boardEl.clientWidth||600,H=boardEl.clientHeight||600,sw=Math.max(4,W*.018);
+  const defs=[],paths=[];
+  arrows.forEach(({move,color,kind,rank,scale})=>{
+    const points=move.path.map(sq=>squares.findIndex(el=>Number(el.dataset.sq)===sq));
+    if(points.length<2||points.some(i=>i<0))return;
+    const coords=points.map(i=>(((i&7)+.5)/8*W)+','+(((i>>3)+.5)/8*H)).join(' ');
+    const id='ai-arrow-head-'+kind+'-'+rank,width=sw*scale;
+    defs.push(`<marker id="${id}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`);
+    paths.push(`<polyline data-arrow="${kind}" data-rank="${rank}" points="${coords}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#${id})"/>`);
+  });
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display=paths.length?'block':'none';
+  svg.innerHTML='<defs>'+defs.join('')+'</defs>'+paths.join('');
 }
 
 window.addEventListener('resize', () => drawAiArrow());
@@ -1047,7 +1060,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n),onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n),onBoardUpdate:drawAiArrow,onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv);if(!r.alternative){history.goToNode(node);showToast('Лучший вариант совпадает с партией');return;}openPanel('notation-panel');showToast(r.changed?'Вариант добавлен в нотацию':'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
