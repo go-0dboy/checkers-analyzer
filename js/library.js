@@ -8,6 +8,7 @@
  * экспорт games.json, удаление, перезагрузка из IndexedDB.
  */
 import { nameToIdx, getLegalMoves, stateToFEN } from './rules.js';
+import { normalizedMove, resultFor } from './master-index.js';
 import { parsePDNBatch } from './pdn.js';
 import { downloadText, saveFileWithPicker } from './storage.js';
 import { showToast } from './toast.js';
@@ -23,13 +24,8 @@ let tipEl = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const real = (v) => typeof v === 'string' && v.trim() !== '' && v.trim() !== '?';
 
-function classify(side, result) {
-  const w = result === '1-0' || result === '2-0';
-  const b = result === '0-1' || result === '0-2';
-  if (result === '1/2-1/2' || result === '1-1' || result === '0-0') return 'd';
-  return ((side === 'w' && w) || (side === 'b' && b)) ? 'w' : 'l';
-}
-const orderRes = (side, r) => ({ w: 0, d: 1, l: 2 }[classify(side, r)]);
+function classify(side,result){return resultFor(side,result);}
+const orderRes = (side, r) => ({ w: 0, d: 1, l: 2, unknown:3 }[classify(side, r)]);
 
 export function initLibraryUI({ history }) {
   historyRef = history;
@@ -128,7 +124,7 @@ function renderLibrary() {
     const mv = r.g.plies[r.p].m;
     const g = groups.get(mv) || { mv, rows: [], w: 0, d: 0, l: 0 };
     const c = classify(side, r.g.result);
-    if (c === 'w') g.w++; else if (c === 'd') g.d++; else g.l++;
+    if(c==='w')g.w++;else if(c==='d')g.d++;else if(c==='l')g.l++;else g.unknown=(g.unknown||0)+1;
     g.rows.push(r); groups.set(mv, g);
   }
   const arr = [...groups.values()].sort((a, b) => (b.w - a.w) || (b.rows.length - a.rows.length));
@@ -285,10 +281,10 @@ export function getLibraryStats(fen) {
     const mv = r.g.plies[r.p].m;
     const sq = mv.toLowerCase().split(/[x:×-]/);
     const from = nameToIdx(sq[0]), to = nameToIdx(sq[sq.length - 1]);
-    const g = groups.get(from + '-' + to) || { from, to, mv, w: 0, d: 0, l: 0, total: 0 };
+    const g = groups.get(normalizedMove(mv)) || { from, to, mv:normalizedMove(mv), w:0,d:0,l:0,unknown:0,total:0 };
     const c = classify(side, r.g.result);
-    if (c === 'w') g.w++; else if (c === 'd') g.d++; else g.l++;
-    g.total++; groups.set(from + '-' + to, g);
+    if(c==='w')g.w++;else if(c==='d')g.d++;else if(c==='l')g.l++;else g.unknown=(g.unknown||0)+1;
+    g.total++; groups.set(normalizedMove(mv),g);
   }
   return [...groups.values()];
 }

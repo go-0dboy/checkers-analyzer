@@ -14,7 +14,11 @@ try{
  const ctx=await browser.newContext({viewport:{width:1440,height:900}});
  const page=await ctx.newPage(),errors=[];
  page.on('pageerror',e=>{errors.push(e.message);console.log('pageerror:',e.message)});page.on('requestfailed',r=>console.log('requestfailed:',r.url(),r.failure()));page.on('console',m=>{if(m.type()==='error')console.log('console:',m.text());});
- await page.addInitScript(()=>localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:300,aiArrow:true,aiKnowledge:true,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false})));
+ await page.addInitScript(()=>{
+   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:300,aiArrow:true,aiKnowledge:true,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
+   window.searchRequests=0;window.reviewRequests=0;const original=Worker.prototype.postMessage;
+   Worker.prototype.postMessage=function(m,...rest){if(m?.type==='analyze')window.searchRequests++;if(m?.type==='review')window.reviewRequests++;return original.call(this,m,...rest);};
+ });
  await page.goto(url);await page.locator('[data-tab="analysis-panel"]').click();try{await page.locator('.ai-line').first().waitFor({timeout:15000});}catch(e){console.log('body',await page.locator('body').innerText(), 'analysis',await page.locator('#analysis-body').innerText().catch(()=>''));throw e;}
  assert.equal(await page.locator('.ai-line').count(),7);
  assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK')||Object.hasOwn(p,'aiTablebase');}),false);
@@ -30,11 +34,13 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
  console.log('PASS migrated prefs and effective new engine controls');
  assert(await page.locator('#ai-arrow').isVisible());const first=await page.locator('.ai-line').first().locator('.ai-mv').textContent();
- await page.locator('.ai-line').first().click();await page.locator('.ai-movebar').waitFor({timeout:15000});
+ await page.locator('.ai-line').first().click();await page.locator('.ai-grade').waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);
+ const beforeNav=await page.evaluate(()=>window.searchRequests);
  await page.locator('#btn-start').click();await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
- await page.locator('#btn-end').click();await page.locator('.ai-movebar').waitFor({timeout:15000});
- console.log('PASS desktop: analysis, legal click, grade, navigation; initial best',first);
+ await page.locator('#btn-end').click();await page.locator('.ai-grade').waitFor({timeout:15000});
+ await page.waitForTimeout(350);assert.equal(await page.evaluate(()=>window.searchRequests),beforeNav);
+ console.log('PASS desktop: cached navigation produced zero new search requests; initial best',first);
  await page.locator('[data-toggle="load-menu"]').click();
  const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
  await (await chooser).setFiles({name:'case.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Integration"]\n[Result "*"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 *')});
@@ -43,6 +49,40 @@ try{
  assert((await page.locator('#notation-panel').innerText()).includes('note'));
  await page.locator('[data-tab="analysis-panel"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  console.log('PASS UI PDN file import and variation/comment preservation');
+ await page.locator('#review-open').click();await page.locator('#review-run').click();
+ try{await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});}catch(e){console.log('Review UI:',await page.locator('#review-modal').innerText());throw e;}
+ assert.equal(await page.locator('#review-list .review-row').count(),2);
+ await page.locator('#review-list .review-row').first().click();
+ assert(await page.locator('.ai-grade').isVisible());assert(await page.locator('.position-balance').isVisible());
+ assert(await page.locator('.move-quality').count()>0);
+ await page.locator('#review-open').click();assert.equal(await page.locator('#review-list .review-row').count(),2);
+ await page.locator('#review-modal [data-close]').click();
+ const reviewCount=await page.evaluate(()=>window.reviewRequests);
+ await page.locator('#review-open').click();await page.locator('#review-run').click();
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'));
+ assert.equal(await page.evaluate(()=>window.reviewRequests),reviewCount);
+ await page.locator('#review-modal [data-close]').click();
+ console.log('PASS whole-game review, graph, notation marks and cached position selection');
+ // Master database: two unique games and one duplicate, comment/variation retained.
+ await page.locator('#btn-start').click();await page.locator('#master-open').click();
+ const sample='[Event "Мастера A"]\n[White "Иванов"]\n[Black "Петров"]\n[Result "1-0"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 1-0\n';
+ const second='[Event "Мастера B"]\n[White "Сидоров"]\n[Black "Орлов"]\n[Result "*"]\n\n1. a3-b4 b6-a5 *\n';
+ await page.locator('#master-file').setInputFiles({name:'masters.pdn',mimeType:'text/plain',buffer:Buffer.from(sample+second+sample)});
+ await page.waitForFunction(()=>document.querySelector('#master-status').textContent.includes('Готово:'),{},{timeout:30000});
+ assert((await page.locator('#master-status').textContent()).includes('Готово: 2 · дубли 1'));
+ await page.waitForFunction(()=>document.querySelector('[data-master-group]')?.textContent.includes('a3-b4'));
+ assert((await page.locator('[data-master-group]').first().textContent()).includes('1–0–0 · ? 1'));
+ await page.locator('[data-master-group]').first().click();
+ await page.locator('[data-master-game]').first().waitFor();
+ assert((await page.locator('[data-master-game]').first().textContent()).includes('Иванов')||(await page.locator('[data-master-game]').first().textContent()).includes('Сидоров'));
+ if(process.env.MASTER_STRESS){
+   const start=Date.now();
+   await page.locator('#master-file').setInputFiles(process.env.MASTER_STRESS);
+   await page.waitForFunction(()=>document.querySelector('#master-status').textContent.includes('Готово: 10000'),{},{timeout:180000});
+   console.log('PASS large 70 MB PDN, 10000 unique games, elapsed ms',Date.now()-start,await page.locator('#master-status').textContent());
+ }
+ await page.locator('#master-modal [data-close]').click();
+ console.log('PASS streaming master import, duplicate/unknown-result handling and game references');
  assert.equal(await page.locator('#tb-import,#tb-clear4,#tb-status,[data-pref="aiTablebase"]').count(),0);
  await page.locator('[data-toggle="load-menu"]').click();
  const tbChooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
@@ -51,7 +91,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v12-rd041-r3');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v13-rd041-r4');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

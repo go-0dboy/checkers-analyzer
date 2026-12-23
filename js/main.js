@@ -29,8 +29,15 @@ import { initOpeningsUI, getOpeningBook } from './openings.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { idbSeedIfEmpty } from './idb.js';
 import { analysisPrefs } from './analysis-options.js';
+import { LruCache, analysisKey, gradeKey, positionKey, optionKey } from './analysis-cache.js';
+import { displayScore, whiteShare, QUALITY } from './move-quality.js';
+import { gradeFromAnalysis } from './ai.js';
+import { initGameReview } from './game-review.js';
+import { initMasterUI } from './master-ui.js';
+import { lookupMaster, normalizedMove } from './master-index.js';
 
 const $ = (sel) => document.querySelector(sel);
+const portraitPhone=window.matchMedia('(max-width: 920px) and (orientation: portrait)');
 const boardUI = new BoardUI({
   boardEl: $('#board'),
   frameEl: $('#board-frame'),
@@ -45,6 +52,7 @@ const history = new GameHistory({ container: $('#movelist') });
 
 /* ── мутабельное состояние UI ── */
 let mode = 'analyze';
+let reviewUI=null,masterUI=null;
 let selected = null;
 let activeHints = null;
 let pending = null;
@@ -93,6 +101,7 @@ function sync() {
   syncNav(); syncPlayerBars(); updateAnnButtons();
   document.dispatchEvent(new CustomEvent('app:sync'));
   $('#board').classList.toggle('game-over', status.over);
+  reviewUI?.navigate();
   scheduleAnalysis();
 }
 function renderAnalyze(lastMove = history.lastMove) {
@@ -152,6 +161,8 @@ function applyModeVisibility() {
   $('#player-bottom').hidden = setup || !show.players;
   $('#controls').hidden = setup;
   document.body.classList.toggle('compact', loadPrefs().compact !== false);
+  document.body.classList.toggle('setup-mode',setup);
+  document.body.classList.toggle('players-visible',!setup&&show.players);
   applyLayout();
 }
 
@@ -162,16 +173,18 @@ function applyLayout() {
   const order = getOrderPrefs();
   const orderVal = (key) => (key === 'setupTags' ? order.setup[key] : order.analyze[key]) ?? 0;
   const buckets = { left: [], right: [] };
+  const phone=portraitPhone.matches;left.hidden=phone;
   for (const [id, key] of Object.entries(SIDE_FOR)) {
     const el = document.getElementById(id);
     if (!el || el.dataset.forceHidden === '1') continue;
-    buckets[sides[key] === 'left' ? 'left' : 'right'].push({ el, key, id });
+    buckets[!phone&&sides[key] === 'left' ? 'left' : 'right'].push({ el, key, id });
   }
   for (const [name, col] of [['left', left], ['right', right]]) {
     const list = buckets[name].sort((a, b) => orderVal(a.key) - orderVal(b.key));
     let bar = col.querySelector('.col-tabs');
     if (!bar) { bar = document.createElement('div'); bar.className = 'col-tabs'; col.prepend(bar); }
-    const collapsed = col.classList.contains('collapsed');
+    const collapsed = !phone&&col.classList.contains('collapsed');
+    if(phone)col.classList.remove('collapsed');
     let active = col.dataset.activeTab;
     if (!list.some((x) => x.id === active)) active = list[0]?.id || '';
     // лента вкладок пересоздаётся ТОЛЬКО при смене состава/активной/свёрнутости
@@ -805,7 +818,25 @@ window.addEventListener('keydown', (e) => {
 /* ── ИИ-анализ (локальный движок в воркере, устойчивый к ошибкам) ── */
 let workerUnavailable=false,aiWorker=null,aiSeq=0,aiTimer=null,pendingFen=null,aiPending=0;
 let workerReady=false;
-const lastAi={result:null,grade:null,book:[],stats:[]};
+const lastAi={result:null,grade:null,book:[],stats:[],masters:[]};
+const positionCache=new LruCache(1200),gradeCache=new LruCache(1200);
+let pendingKeys=null,lastOptionKey=null;
+function showProgress(percent=0,nodes=0,phase='analysis'){
+ const box=$('#analysis-body');if(!box)return;
+ let bar=box.querySelector('.analysis-progress');
+ if(!bar){
+   box.innerHTML='<div class="analysis-progress"><div class="analysis-progress-head"><span>Анализ позиции</span><span data-progress-percent>0%</span></div><div class="analysis-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="analysis-progress-fill"></div><span data-progress-nodes>0 узл.</span></div></div>';
+   bar=box.firstElementChild;
+ }
+ bar.querySelector('[data-progress-percent]').textContent=percent+'%';
+ bar.querySelector('[data-progress-nodes]').textContent=nodes.toLocaleString()+' узл.';
+ bar.querySelector('.analysis-progress-fill').style.width=percent+'%';
+ bar.querySelector('.analysis-progress-track').setAttribute('aria-valuenow',percent);
+}
+function stopLiveForReview(){
+ clearTimeout(aiTimer);aiSeq++;aiPending=0;
+ aiWorker?.terminate();aiWorker=null;workerReady=false;pendingKeys=null;
+}
 function stopSearch(){
   if(!aiWorker||aiPending===0)return;
   if(workerReady){aiWorker.terminate();aiWorker=null;workerReady=false;}
@@ -828,72 +859,116 @@ function ensureAi(){
   }catch{aiWorker=null;workerUnavailable=true;}
   return aiWorker;
 }
+function decorateGrade(g,before,move){
+ if(!g)return g;
+ const played=move?moveToString(move):g.playedSan;
+ let grade={...g,playedSan:played};
+ if(['best','good'].includes(g.type)){
+   const book=getOpeningBook().get(stateToFEN(before))||[];
+   if(book.some(m=>normalizedMove(m.str)===normalizedMove(played)))grade={...grade,...QUALITY.book,type:'book'};
+ }
+ return grade;
+}
 function onAi(e){
   const {id,result,grade,error,type}=e.data||{};
-  if(type==='ready'){workerReady=true;if(aiPending>0)$('#analysis-body').textContent='Считаем…';return;}
+  if(type==='ready'){workerReady=true;return;}
   if(id!==aiSeq)return;
+  if(type==='progress'){
+    if(e.data.phase==='analysis'&&!lastAi.result)showProgress(e.data.percent,e.data.nodes);
+    return;
+  }
   aiPending=Math.max(0,aiPending-1);
-  if(pendingFen!==stateToFEN(history.currentState))return;
+  if(pendingFen!==positionKey(history.currentState))return;
   if(error){aiPending=0;$('#analysis-body').textContent='Ошибка анализа: '+error;drawAiArrow();return;}
-  if(result){lastAi.result=result;lastAi.fen=pendingFen;}
-  if(grade!==undefined)lastAi.grade=grade;
+  if(result){
+    lastAi.result=result;lastAi.fen=stateToFEN(history.currentState);
+    if(pendingKeys?.position&&(result.depth||result.exact||result.over))positionCache.set(pendingKeys.position,result);
+  }
+  if(grade!==undefined){
+    const decorated=history.current.parent?decorateGrade(grade,history.current.parent.state,history.current.move):grade;
+    lastAi.grade=decorated;
+    if(pendingKeys?.grade&&decorated)gradeCache.set(pendingKeys.grade,decorated);
+    if(decorated){history.current.reviewGrade=decorated;history.render();}
+  }
   renderAnalysis();
 }
-function scheduleAnalysis(){
+function scheduleAnalysis(force=false){
   clearTimeout(aiTimer);aiSeq++;stopSearch();
-  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;drawAiArrow();
-  if(mode==='setup'||$('#analysis-panel')?.hidden||!analysisPrefs(loadPrefs()).enabled){
+  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];drawAiArrow();
+  const opts=analysisPrefs(loadPrefs());
+  const ok=optionKey(opts);
+  if(lastOptionKey!==null&&lastOptionKey!==ok)reviewUI?.deactivate();
+  lastOptionKey=ok;
+  if(mode==='setup'||$('#analysis-panel')?.hidden||!opts.enabled){
     if($('#analysis-body'))$('#analysis-body').textContent='Анализ отключён или панель скрыта';
     return;
   }
-  $('#analysis-body').textContent='Считаем…';
-  const id=aiSeq;
-  aiTimer=setTimeout(()=>doAnalysis(id),250);
-}
-async function doAnalysis(id){
-  if(id!==aiSeq)return;
-  const body=$('#analysis-body'),opts=analysisPrefs(loadPrefs());
-  if(!body||mode==='setup'||$('#analysis-panel')?.hidden||!opts.enabled)return;
   const state=history.currentState,parent=history.current.parent;
-  const fen=stateToFEN(state);pendingFen=fen;
-  lastAi.book=[];lastAi.stats=[];
+  const fen=stateToFEN(state),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
+  const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parent.state,state,gradeOpts):null;
+  if(force){positionCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
   if(opts.knowledge){
-    try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[...(getLibraryStats(fen)||[]),...(getGamesDbStats(fen)||[])];}
-    catch(e){console.warn('Статистика:',e);}
+    try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[...(getLibraryStats(fen)||[]),...(getGamesDbStats(fen)||[])];}catch(e){console.warn('Статистика:',e);}
   }
-  const gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
+  if(opts.knowledge){
+    const requestId=aiSeq;
+    lookupMaster(fen,0).then(rows=>{if(requestId!==aiSeq)return;lastAi.masters=rows;if(lastAi.result)renderAnalysis();}).catch(()=>{});
+  }
+  const reviewed=!force?reviewUI?.lookup(history.current):null;
+  const cached=reviewed?.result||positionCache.get(pkey);
+  let grade=gkey?(reviewed?.grade||gradeCache.get(gkey)):null;
+  if(gkey&&!grade&&!force){
+    const parentResult=positionCache.get(analysisKey(parent.state,opts));
+    if(parentResult){
+      grade=decorateGrade(gradeFromAnalysis(parent.state,state,parentResult),parent.state,history.current.move);
+      if(grade)gradeCache.set(gkey,grade);
+    }
+  }
+  if(grade&&parent)grade=decorateGrade(grade,parent.state,history.current.move);
+  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.grade=grade||null;renderAnalysis();}
+  if(grade){lastAi.grade=grade;history.current.reviewGrade=grade;history.render();}
+  if(reviewUI?.running){
+    if(!cached)$('#analysis-body').innerHTML='<div class="analysis-empty">Выполняется разбор партии</div>';
+    return;
+  }
+  if(cached&&(!gkey||grade))return;
+  if(!cached)showProgress();
+  const id=aiSeq;
+  aiTimer=setTimeout(()=>doAnalysis(id,{state,parent,opts,gradeOpts,pkey,gkey,skip:!!cached,needGrade:!!gkey&&!grade}),150);
+}
+function doAnalysis(id,job){
+  if(id!==aiSeq)return;
+  const body=$('#analysis-body');if(!body||mode==='setup'||$('#analysis-panel')?.hidden)return;
+  const {state,parent,opts,gradeOpts,pkey,gkey,skip,needGrade}=job;
+  pendingFen=positionKey(state);pendingKeys={position:pkey,grade:gkey};
   if(ensureAi()){
-    aiPending=parent&&opts.grade?2:1;
-    if(!workerReady)body.textContent='Загрузка встроенных баз…';
-    aiWorker.postMessage({id,type:'analyze',state,opts,before:parent&&opts.grade?parent.state:null,gradeOpts});
-  }else{
-    // Do not freeze the UI for up to 10 seconds with a main-thread fallback.
-    body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
-  }
+    aiPending=(skip?0:1)+(needGrade?1:0);
+    aiWorker.postMessage({id,type:'analyze',state,opts,skipAnalysis:skip,before:needGrade?parent.state:null,gradeOpts});
+  }else body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
 }
 
-const fmtScore=sw=>sw>90000?'В+':sw< -90000?'Ч+':(sw>0?'+':'')+(sw/100).toFixed(2);
+const fmtScore=displayScore;
 function renderAnalysis() {
-  const body = $('#analysis-body'); if (!body) return;
-  const r = lastAi.result, g = lastAi.grade;
-  if (!r) { drawAiArrow(); return; }
-  if (r.over) { body.innerHTML = `<div class="lib-empty">Партия окончена${r.winner ? ' · победа ' + (r.winner === 'w' ? 'белых' : 'чёрных') : ' · ничья'}</div>`; drawAiArrow(); return; }
-  const p = r.scoreWhite / 100;
-  const who=r.scoreWhite>90000?'выигрыш белых':r.scoreWhite< -90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
-  let html = `<div class="ai-eval"><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth ? "глубина " + r.depth : "статическая оценка"} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}</span></div>`;
-  if (g) {
-    const delta = -g.loss;
-    const pos = 50 + Math.max(-1, Math.min(1, delta / 200)) * 50;
-    const cls = g.loss <= 15 ? 'good' : g.loss <= 40 ? 'ok' : g.loss <= 90 ? 'bad' : 'blunder';
-    const val = (delta > 0 ? '+' : '') + (delta / 100).toFixed(2);
-    html += `<div class="ai-movebar ${cls}" title="Изменение оценки последним ходом"><span class="ai-movebar-mark" style="left:${pos.toFixed(1)}%"></span></div><div class="ai-movebar-note">${val} · ${g.label} (${g.exact?'точно':'гл. '+g.depth})${g.loss > 40 && g.bestSan ? ` · сильнее ${g.bestSan}` : ''}</div>`;
+  const body=$('#analysis-body');if(!body)return;
+  const r=lastAi.result,g=lastAi.grade;
+  if(!r){drawAiArrow();return;}
+  const p=r.scoreWhite/100;
+  const who=r.over?('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья')):r.scoreWhite>90000?'выигрыш белых':r.scoreWhite<-90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
+  let html=`<div class="ai-eval"><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}</span></div>
+   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="position-black-label">Ч</span></div>`;
+  if(g){
+    const loss=g.decisive?(g.loss?'исход потерян':'исход сохранён'):'−'+(g.loss/100).toFixed(2);
+    html+=`<div class="ai-grade ${esc(g.cls)}"><span class="move-quality ${esc(g.cls)}">${esc(g.symbol)}</span><strong>${esc(g.playedSan)} · ${esc(g.label)}</strong><span class="ai-grade-loss">${loss}</span><small>Лучший: ${esc(g.bestSan)} · ${fmtScore(g.bestWhite)}; сыграно: ${fmtScore(g.playedWhite)} · ${g.exact?'точно':'гл. '+g.depth}</small><details class="ai-grade-detail"><summary>Варианты</summary><div>Лучший: ${esc(g.bestPV||g.bestSan)}</div><div>Сыгранный: ${esc(g.playedPV||g.playedSan)}</div></details><button class="set-opt ai-best-prev">К предыдущей позиции</button></div>`;
   }
-  
+
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
   const mb = (lastAi.book || []).find((b) => b.from === l.move.from && b.to === l.move.to);
-  const ms = (lastAi.stats || []).find((s) => s.from === l.move.from && s.to === l.move.to);
-  const badges = (mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
-    (ms ? `<span class="ai-badge stat" title="В базах: ${ms.total} партий (${ms.w}–${ms.d}–${ms.l})">${ms.total}·${Math.round(((ms.w + 0.5 * ms.d) / ms.total) * 100)}%</span>` : '');
+  const ms = (lastAi.stats || []).find((s) => normalizedMove(s.mv||'')===normalizedMove(l.san));
+  const master=lastAi.masters.find(x=>x.move===normalizedMove(l.san));
+  const masterBadge=master?`<button class="ai-badge stat ai-master-link" data-master-move="${esc(l.san)}" title="Мастерские партии">${master.total} мастер.</button>`:'';
+  const known=ms?ms.w+ms.d+ms.l:0;
+  const badges = masterBadge+(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
+    (ms ? `<span class="ai-badge stat" title="В базах: ${ms.total} партий (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown||0})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
   return `<div class="ai-line" data-ai="${i}" title="Сыграть ход ${l.san}">` +
     `<span class="ai-n">${i + 1}.</span><b class="ai-mv">${l.san}</b><span class="ai-ls">${fmtScore(l.scoreWhite)}</span>` +
     `<span class="ai-sub">${badges}<span class="ai-pv">${l.pv}</span></span></div>`;
@@ -903,7 +978,15 @@ function renderAnalysis() {
   drawAiArrow();
 }
 
-$('#analysis-body')?.addEventListener('click', (e) => {
+$('#analysis-body')?.addEventListener('click',(e)=>{
+  const masterLink=e.target.closest('[data-master-move]');if(masterLink){masterUI?.search(masterLink.dataset.masterMove);return;}
+  if(e.target.closest('.ai-best-prev')&&history.current.parent&&lastAi.grade){
+    const g=lastAi.grade,parent=history.current.parent;
+    history.goToNode(parent);
+    const move=g.bestMove;
+    if(move){showToast('Лучший: '+g.bestSan+(g.bestPV?' · '+g.bestPV:''));}
+    return;
+  }
   const line = e.target.closest('.ai-line[data-ai]'); if (!line) return;
   const l = lastAi.result?.lines?.[Number(line.dataset.ai)];
   if (l?.move && lastAi.fen === stateToFEN(history.currentState)) playAiMove(l.move);
@@ -946,6 +1029,8 @@ function drawAiArrow() {
 }
 
 window.addEventListener('resize', () => drawAiArrow());
+const portraitChanged=()=>{applyLayout();scheduleAnalysis();};
+if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portraitChanged);else portraitPhone.addListener(portraitChanged);
 
 
 
@@ -956,6 +1041,10 @@ window.addEventListener('resize', () => drawAiArrow());
   if (THEME_IDS.includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
+  masterUI=initMasterUI({history,openGame:(pdn,ply)=>{if(mode==='setup')exitSetup();loadPDNText(pdn);let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];history.goToNode(node);},onUpdate:()=>scheduleAnalysis()});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n)});
+  $('#analysis-refine').addEventListener('click',()=>scheduleAnalysis(true));
+  $('#review-next-main').addEventListener('click',()=>reviewUI.nextError());
   // Start only the selected engine; no preloading incompatible databases.
   ensureAi();
 

@@ -37,6 +37,13 @@ module.exports.generateAllRoutes=function(board,color){
   return routes;
 };
 `);
+  // Observational only: report real visited nodes at the engine's existing
+  // 1024-node deadline checkpoints. No changes to search or evaluation.
+  const searchPath=join(work,'search.js');
+  const originalSearch=await readFile(searchPath,'utf8');
+  const needle='        this.nodes++;';
+  if(originalSearch.split(needle).length!==2)throw new Error('Unexpected upstream search checkpoint');
+  await writeFile(searchPath,originalSearch.replace(needle,needle+'\n        if ((this.nodes & 1023) === 0 && this.progressHook) this.progressHook(this.nodes);'));
   await writeFile(join(work,'browser-entry.js'),`
 const types=require('./types.js');
 const moves=require('./movegen.js');

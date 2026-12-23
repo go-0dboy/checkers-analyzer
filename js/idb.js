@@ -11,7 +11,7 @@
  * при отсутствии манифеста используются games.json / openings.json.
  */
 const DB_NAME = 'checkers-analyzer';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 let dbPromise = null;
 
 export function idb() {
@@ -23,9 +23,19 @@ export function idb() {
         if (!db.objectStoreNames.contains('libraryGames')) db.createObjectStore('libraryGames', { keyPath: 'id', autoIncrement: true });
         if (!db.objectStoreNames.contains('openings')) db.createObjectStore('openings', { keyPath: 'id', autoIncrement: true });
         if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('masterGames')) db.createObjectStore('masterGames',{keyPath:'id'});
+        if (!db.objectStoreNames.contains('masterPositions')) {
+          const s=db.createObjectStore('masterPositions',{keyPath:['fen','gameId','ply']});
+          s.createIndex('fen','fen',{unique:false});
+          s.createIndex('fenMove',['fen','move'],{unique:false});
+        }
+        if (!db.objectStoreNames.contains('masterStats')) {
+          const s=db.createObjectStore('masterStats',{keyPath:['fen','move']});
+          s.createIndex('fen','fen',{unique:false});
+        }
         if (db.objectStoreNames.contains('tb')) db.deleteObjectStore('tb');
       };
-      rq.onsuccess = () => resolve(rq.result);
+      rq.onsuccess = () => {rq.result.onversionchange=()=>{rq.result.close();dbPromise=null;};resolve(rq.result);};
       rq.onerror = () => reject(rq.error);
     });
   }
@@ -36,7 +46,9 @@ function req(store, mode, fn) {
   return idb().then((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     const r = fn(t.objectStore(store));
-    r.onsuccess = () => resolve(r.result);
+    let result;
+    r.onsuccess = () => {result=r.result;};
+    t.oncomplete = () => resolve(result);
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
   }));

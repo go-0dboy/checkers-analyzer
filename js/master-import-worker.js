@@ -1,0 +1,16 @@
+import {streamPDNGames,makeMasterRecord,commitMasterBatch} from './master-index.js';
+let running=false;
+self.onmessage=async e=>{
+ if(running||e.data?.type!=='import')return;running=true;
+ const {file,encoding}=e.data;let added=0,duplicates=0,invalid=0,bytes=0,batch=[],errors=[];
+ const progress=()=>self.postMessage({type:'progress',bytes,total:file.size,added,duplicates,invalid});
+ const flush=async()=>{if(!batch.length)return;const r=await commitMasterBatch(batch);added+=r.added;duplicates+=r.duplicates;batch=[];progress();};
+ try{
+   for await(const text of streamPDNGames(file,n=>{bytes=n;progress();},encoding)){
+     try{batch.push(await makeMasterRecord(text));}catch(err){invalid++;if(errors.length<5)errors.push(err.message);}
+     if(batch.length>=64)await flush();
+   }
+   await flush();self.postMessage({type:'done',added,duplicates,invalid,errors});
+ }catch(err){self.postMessage({type:'error',error:err.message,added,duplicates,invalid});}
+ finally{running=false;}
+};

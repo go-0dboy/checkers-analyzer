@@ -1,0 +1,51 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {classifyMove,whiteShare,QUALITY} from '../js/move-quality.js';
+import {positionKey,analysisKey,gradeKey,LruCache,mainLine,reviewKey} from '../js/analysis-cache.js';
+import {initialState,getLegalMoves,makeMove,stateToFEN} from '../js/rules.js';
+import {reviewPosition,analyze,gradeFromAnalysis} from '../js/ai.js';
+import {parsePDN} from '../js/pdn.js';
+import {makeMasterRecord,streamPDNGames,resultFor} from '../js/master-index.js';
+test('move loss and WDL classes, forced and only good move',()=>{
+ assert.equal(classifyMove({best:100,actual:100,count:1}).type,'forced');
+ assert.equal(classifyMove({best:100,actual:100,second:90,count:2}).type,'best');
+ assert.equal(classifyMove({best:100,actual:70,count:3}).type,'inaccuracy');
+ assert.equal(classifyMove({best:100,actual:45,count:3}).type,'mistake');
+ assert.equal(classifyMove({best:99000,actual:0,count:3,exact:true}).type,'miss');
+ assert.equal(classifyMove({best:0,actual:-99000,count:3,exact:true}).type,'blunder');
+ assert.equal(classifyMove({best:99000,actual:98990,count:2,exact:true}).loss,0);
+ assert.equal(classifyMove({best:100,actual:100,second:0,count:2,combination:true}).type,'brilliant');
+ assert.equal(whiteShare(0),50);assert(whiteShare(100)>50);assert(whiteShare(-100)<50);
+});
+test('cache distinguishes reversible clock, settings, incoming move; LRU bounded',async()=>{
+ const s=initialState(),t={...s,reversiblePly:4},m=getLegalMoves(s)[0],after=makeMove(s,m);
+ assert.notEqual(positionKey(s),positionKey(t));assert.notEqual(analysisKey(s,{depth:4}),analysisKey(s,{depth:5}));
+ assert.notEqual(gradeKey(s,after,{depth:4}),gradeKey(t,after,{depth:4}));
+ const l=new LruCache(2);l.set('a',1);l.set('b',2);assert.equal(l.get('a'),1);l.set('c',3);assert.equal(l.get('b'),undefined);
+ const root={state:s,children:[{state:after,move:m,children:[]}]};assert.equal(mainLine(root).length,2);
+ assert.equal(await reviewKey(mainLine(root),{depth:4},'quick'),await reviewKey(mainLine(root),{depth:4},'quick'));
+ assert.notEqual(await reviewKey(mainLine(root),{depth:4},'quick'),await reviewKey(mainLine(root),{depth:4},'deep'));
+});
+test('whole review evaluates played move outside displayed MultiPV and uses real progress',()=>{
+ const s=initialState(),m=getLegalMoves(s).at(-1),after=makeMove(s,m),p=[];
+ const r=reviewPosition(s,after,{depth:6,timeMs:1000,lines:1},e=>p.push(e));
+ assert(r.result.depth>0);assert(r.grade);assert.equal(r.result.lines.length,1);
+ assert.equal(p.at(-1).percent,100);assert.equal(p.at(-1).nodes,r.result.nodes);
+ assert(p.every((x,i)=>!i||x.nodes>=p[i-1].nodes));
+ const all=analyze(s,{depth:4,timeMs:1000,lines:3});assert(gradeFromAnalysis(s,after,all));
+});
+test('master PDN streaming retains comments, variations and exact ply identity',async()=>{
+ const a='[Event "Тест"]\n[White "Иванов"]\n[Black "Петров"]\n[Result "1-0"]\n\n1. a3-b4 {комментарий\n[Event "не тег"]\n} (1. c3-d4) b6-a5 1-0\n';
+ const b='[Event "Вторая"]\n[Result "*"]\n\n1. c3-d4 *\n';
+ const f=new Blob([a,b]);const games=[];for await(const g of streamPDNGames(f))games.push(g);
+ assert.equal(games.length,2);const one=await makeMasterRecord(games[0]),two=await makeMasterRecord(games[1]);
+ assert.equal(one.game.event,'Тест');assert.equal(one.game.white,'Иванов');assert.equal(one.rows.length,2);assert.equal(one.rows[0].fen,stateToFEN(initialState()));assert.equal(one.rows[0].move,'a3-b4');assert(one.game.pdn.includes('комментарий'));
+ assert.equal(two.rows[0].result,'*');assert.equal(resultFor('w','*'),'unknown');assert.equal(resultFor('b','1-0'),'l');
+ assert.equal((await makeMasterRecord(games[0])).game.id,one.game.id);
+});
+
+test('numeric PDN and algebraic PDN describe the same legal position',()=>{
+ const a=parsePDN('[GameType "25"]\n[Result "*"]\n\n1. a3-b4 b6-a5 *');
+ const n=parsePDN('[GameType "25"]\n[Result "*"]\n\n1. 21-17 9-13 *');
+ assert.equal(n.skipped.length,0);assert.equal(stateToFEN(n.tree[0].state),stateToFEN(a.tree[0].state));
+ assert.equal(stateToFEN(n.tree[0].children[0].state),stateToFEN(a.tree[0].children[0].state));
+});

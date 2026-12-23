@@ -330,6 +330,7 @@
       
       <section class="panel analysis-panel" id="analysis-panel">
         <header class="panel-head"><h2>Анализ</h2><span class="panel-hint">локальный движок</span></header>
+        <div class="analysis-actions"><button class="set-opt" id="review-open">Разбор партии</button><button class="set-opt" id="review-next-main">К ошибке</button><button class="set-opt" id="analysis-refine">Уточнить</button><button class="set-opt" id="master-open">Мастера</button></div>
         
         <div class="analysis-body" id="analysis-body"></div>
       </section>
@@ -337,6 +338,30 @@
     </aside>
   </main>
 
+  <div class="modal-backdrop" id="review-modal" hidden>
+    <div class="modal review-modal" role="dialog" aria-modal="true" aria-labelledby="review-title">
+      <header class="modal-head"><h3 id="review-title">Разбор партии</h3><button class="modal-close" data-close aria-label="Закрыть">✕</button></header>
+      <div class="review-content">
+        <div class="analysis-actions"><button class="set-opt" id="review-run">Быстрый</button><button class="set-opt" id="review-deep">Подробный</button><button class="set-opt" id="review-pause" disabled>Пауза</button></div>
+        <progress id="review-progress" value="0" max="1"></progress><div id="review-progress-label" class="set-hint">Выберите режим разбора</div>
+        <div id="review-summary"></div><svg id="review-graph" viewBox="0 0 320 80" role="img" aria-label="График преимущества белых"></svg>
+        <button class="set-opt" id="review-next-error" disabled>Следующая ошибка</button><div id="review-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="master-modal" hidden>
+    <div class="modal review-modal" role="dialog" aria-modal="true" aria-labelledby="master-title">
+      <header class="modal-head"><h3 id="master-title">Мастерские партии</h3><button class="modal-close" data-close aria-label="Закрыть">✕</button></header>
+      <div class="review-content">
+        <span id="master-count">0 партий</span>
+        <div class="analysis-actions"><button class="set-opt" id="master-import">Импорт PDN</button><button class="set-opt" id="master-stop" disabled>Остановить</button></div>
+        <label class="set-row"><span>Кодировка PDN</span><select class="gdb-base-select" id="master-encoding"><option value="auto">Авто</option><option value="utf-8">UTF-8</option><option value="windows-1251">Windows-1251</option><option value="utf-16le">UTF-16 LE</option></select></label><input type="file" id="master-file" accept=".pdn,.txt" hidden><progress id="master-progress" value="0" max="1"></progress>
+        <div id="master-status" class="set-hint">База хранится на устройстве. Импортируется частями.</div>
+        <div id="master-results"></div>
+      </div>
+    </div>
+  </div>
   <!-- Модалка загрузки PDN -->
   <div class="modal-backdrop" id="pdn-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pdn-modal-title">

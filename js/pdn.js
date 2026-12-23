@@ -24,12 +24,12 @@
 
 import {
   WHITE, BLACK,
-  initialState, makeMove, findMoves, nameToIdx,
+  initialState, makeMove, findMoves, nameToIdx, pdnSquareToIdx, encode,
   moveToString, stateToFEN, fenToState, getGameStatus, sepForGameType, setCaptureSep,
 } from './rules.js';
 
 // Токены: комментарий целиком; номер хода сохраняет value.
-const TOKEN_RE = /\{[^}]*\}|\(|\)|1\/2-1\/2|\d+-\d+|\*|\d+\.+|(?:!!|\?\?|!\?|\?!|[!?])|[a-h][1-8](?:[x:×-][a-h][1-8])+/gi;
+const TOKEN_RE = /\{[^}]*\}|\(|\)|1\/2-1\/2|\d{1,2}(?:[x:×-]\d{1,2})+|\*|\d+\.+|(?:!!|\?\?|!\?|\?!|[!?])|[a-h][1-8](?:[x:×-][a-h][1-8])+/gi;
 const RESULT_RE = /^(1-0|0-1|1\/2-1\/2|0-0|2-0|0-2|1-1|\*)$/;
 
 function tokenize(text) {
@@ -44,7 +44,7 @@ function tokenize(text) {
     else if (raw === '(') tokens.push({ type: 'open' });
     else if (raw === ')') tokens.push({ type: 'close' });
     else if (RESULT_RE.test(raw)) tokens.push({ type: 'result', value: raw });
-    else if (/^\d/.test(raw)) tokens.push({ type: 'number', value: raw });
+    else if (/^\d+\.+$/.test(raw)) tokens.push({ type: 'number', value: raw });
     else if (/^[!?]/.test(raw)) tokens.push({ type: 'annotation', value: raw });
     else tokens.push({ type: 'move', raw, squares: raw.toLowerCase().split(/[x:×-]/) });
   }
@@ -53,19 +53,23 @@ function tokenize(text) {
 }
 
 function resolveMove(state, names, raw) {
-  const path = names.map(nameToIdx);
+  const path=names.map(n=>/^\d+$/.test(n)?pdnSquareToIdx(n):nameToIdx(n));
   const bad = names.find((_, k) => path[k] < 0);
   if (bad) throw new Error(`Неизвестная клетка «${bad}» в ходе «${raw}»`);
   const from = path[0], to = path[path.length - 1];
   const candidates = findMoves(state, from, to);
   if (candidates.length === 0) throw new Error(`Ход «${raw}» недопустим в этой позиции`);
-  if (path.length > 2) {
-    const exact = candidates.find((m) => m.path.length === path.length && m.path.every((s, k) => s === path[k]));
-    if (exact) return exact;
-    const partial = candidates.find((m) => { let k = 0; for (const s of m.path) if (s === path[k]) k++; return k === path.length; });
-    if (partial) return partial;
+  let matches=candidates;
+  if(path.length>2){
+    const full=candidates.filter(m=>m.path.length===path.length&&m.path.every((s,k)=>s===path[k]));
+    matches=full.length?full:candidates.filter(m=>{let k=0;for(const s of m.path)if(s===path[k])k++;return k===path.length;});
+    if(!matches.length)throw new Error(`Маршрут «${raw}» недопустим`);
   }
-  return candidates[0];
+  // Shortened captures may omit landings but must not invent a different
+  // resulting position; equivalent paths with the same packed move are safe.
+  const outcomes=new Set(matches.map(m=>{const e=encode(state,m);return e.lo+':'+e.hi;}));
+  if(outcomes.size>1)throw new Error(`Неоднозначное взятие «${raw}»`);
+  return matches[0];
 }
 
 function peekFirstMove(tokens, start) {
@@ -141,7 +145,7 @@ function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes)
         const sub = parseSequence(tokens, pos, base, cont, depth + 1, skipped, []);
         if (tokens[pos.i]?.type !== 'close') throw new Error('Вариация не закрыта скобкой «)»');
         pos.i++;
-        if (sub.result) result = sub.result;
+        // A variation result is not the main-line game result.
         break;
       }
       case 'move': {
@@ -165,12 +169,13 @@ function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes)
 export function parsePDN(text) {
   if (!text || !text.trim()) throw new Error('Пустой текст PDN');
   const headers = {};
-  const tagRe = /\[\s*([A-Za-z]\w*)\s+"([^"]*)"\s*\]/g;
-  let m;
-  while ((m = tagRe.exec(text))) headers[m[1]] = m[2];
-
-  const moveText = text
-    .replace(/\[\s*[A-Za-z]\w*\s+"[^"]*"\s*\]/g, ' ')
+  // Tags are header records, not arbitrary bracketed text inside annotations.
+  // The sticky matcher preserves comments (including tag-looking text).
+  const tagRe = /\s*\[\s*([A-Za-z]\w*)\s+"([^"]*)"\s*\]/y;
+  let m,offset=0;
+  text=text.replace(/^%[^\n]*$/gm,'');
+  while((m=tagRe.exec(text))){headers[m[1]]=m[2];offset=tagRe.lastIndex;}
+  const moveText=text.slice(offset)
     .replace(/;[^\n]*/g, ' ')
     .replace(/\$\d+/g, ' ')
     .replace(/%[^\n]*/g, ' ');
@@ -202,7 +207,7 @@ export function parsePDNBatch(text) {
   if (!text || !text.trim()) throw new Error('Пустой текст PDN');
   const lines = text.split(/\r?\n/);
   const isTagLine = (l) => /^\s*\[/.test(l);
-  const isMoveLine = (l) => /[a-h][1-8]\s*[x:×-]\s*[a-h][1-8]/i.test(l) || /^\s*\d+\./.test(l);
+  const isMoveLine = (l) => /[a-h][1-8]\s*[x:×-]\s*[a-h][1-8]/i.test(l) || /\b\d{1,2}[x:×-]\d{1,2}\b/.test(l) || /^\s*\d+\./.test(l);
 
   const chunks = [];
   let cur = [];

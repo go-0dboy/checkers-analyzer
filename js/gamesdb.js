@@ -11,7 +11,8 @@
 import { idbGet, idbPut } from './idb.js';
 import { downloadText, pickAndReadFile, loadPrefs } from './storage.js';
 import { showToast } from './toast.js';
-import { stateToFEN } from './rules.js';
+import { stateToFEN, moveToString } from './rules.js';
+import { normalizedMove, resultFor } from './master-index.js';
 import { parsePDN } from './pdn.js';
 
 let gdIndex = null;
@@ -253,7 +254,7 @@ function buildGdIndex() {
       let node = parsed.tree[0];
       while (node) {
         const arr = gdIndex.get(stateToFEN(node.before)) || [];
-        arr.push({ from: node.move.from, to: node.move.to, result: parsed.result || g.result });
+        arr.push({ from: node.move.from, to: node.move.to, mv:normalizedMove(moveToString(node.move)), result: parsed.result || g.result });
         gdIndex.set(stateToFEN(node.before), arr);
         node = node.children[0];
       }
@@ -265,12 +266,8 @@ export function getGamesDbStats(fen) {
   const side = fen[0].toLowerCase() === 'b' ? 'b' : 'w';
   const groups = new Map();
   for (const r of (gdIndex.get(fen) || [])) {
-    const g = groups.get(r.from + '-' + r.to) || { from: r.from, to: r.to, w: 0, d: 0, l: 0, total: 0 };
-    const w = r.result === '1-0' || r.result === '2-0', l = r.result === '0-1' || r.result === '0-2';
-    const win = (side === 'w' && w) || (side === 'b' && l);
-    const draw = r.result === '1/2-1/2' || r.result === '1-1';
-    if (win) g.w++; else if (draw) g.d++; else g.l++;
-    g.total++; groups.set(r.from + '-' + r.to, g);
+    const g=groups.get(r.mv)||{from:r.from,to:r.to,mv:r.mv,w:0,d:0,l:0,unknown:0,total:0};
+    g[resultFor(side,r.result)]++;g.total++;groups.set(r.mv,g);
   }
   return [...groups.values()];
 }

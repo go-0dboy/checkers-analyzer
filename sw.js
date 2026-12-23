@@ -3,14 +3,14 @@
  * Обновления кода применяются при обычной перезагрузке; bump CACHE чистит старое.
  * Только ресурсы версии нового движка.
  */
-const CACHE = 'checkers-v12-rd041-r3';
+const CACHE = 'checkers-v13-rd041-r4';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-maskable.svg',
   './js/main.js', './js/rules.js', './js/board.js', './js/history.js', './js/pdn.js',
   './js/storage.js', './js/themes.js', './js/toast.js', './js/export.js', './js/settings.js',
   './js/library.js', './js/openings.js', './js/gamesdb.js', './js/idb.js',
-  './js/ai.js', './js/verified-tablebase.js', './js/vendor/rd-engine.js', './data/rd-tb-123.gz', './data/rd-tb-4.gz', './js/ai-worker.js', './js/analysis-options.js',
+  './js/ai.js', './js/verified-tablebase.js', './js/vendor/rd-engine.js', './data/rd-tb-123.gz', './data/rd-tb-4.gz', './js/ai-worker.js', './js/analysis-options.js', './js/analysis-cache.js', './js/move-quality.js', './js/game-review.js', './js/master-index.js', './js/master-ui.js', './js/master-import-worker.js',
   './data/games.json', './data/openings.json', './data/manifest.json',
 ];
 self.addEventListener('install', (event) => {

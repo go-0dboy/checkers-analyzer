@@ -28,6 +28,7 @@ export class HistoryNode {
     this.children = [];
     this.commentsBefore = [];  // комментарии перед ходом
     this.commentsAfter = [];   // комментарии после хода
+    this.reviewGrade=null;    // engine annotation, not serialized to PDN
     this.annotation = '';      // характеристика хода (!, ?, !! и т.д.)
   }
 }
@@ -180,6 +181,10 @@ export class GameHistory {
     s.dataset.nid = node.nid;
     const ann = node.annotation || '';
     s.innerHTML = moveToString(node.move) + (ann ? `<i class="mv-ann">${ann}</i>` : '');
+    if(node.reviewGrade){
+      const b=document.createElement('i');b.className='move-quality '+node.reviewGrade.cls;
+      b.textContent=node.reviewGrade.symbol;b.title=node.reviewGrade.label;s.appendChild(b);
+    }
     s.title = 'Перейти к позиции после этого хода';
     return s;
   }

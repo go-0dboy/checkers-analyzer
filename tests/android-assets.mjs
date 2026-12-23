@@ -51,6 +51,18 @@ try {
  await page.locator('[data-tab="notation-panel"]').first().click();
  assert((await page.locator('#notation-panel').innerText()).includes('note'));
  console.log('PASS PDN import/comments/variations');
+ await page.locator('[data-tab="analysis-panel"]').first().click();
+ await page.locator('.ai-line').first().waitFor({timeout:30000});
+ await page.locator('#review-open').click();await page.locator('#review-run').click();
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
+ assert.equal(await page.locator('#review-list .review-row').count(),2);
+ await page.locator('#review-list .review-row').first().click();
+ assert(await page.locator('.ai-grade').isVisible());assert(await page.locator('.position-balance').isVisible());
+ assert(await page.evaluate(()=>{const b=document.querySelector('#board').getBoundingClientRect(),a=document.querySelector('#analysis-panel').getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&a.bottom<=innerHeight+1&&a.height>100;}));
+ await page.locator('#review-open').click();
+ if(process.env.R4_SCREENSHOT){await page.waitForTimeout(250);await page.screenshot({path:process.env.R4_SCREENSHOT});}
+ await page.locator('#review-modal [data-close]').click();
+ console.log('PASS mobile whole-game review, cached grades, no horizontal overflow');
  // Invoke the native storage adapter with text and multi-chunk binary.
  assert.equal(await page.evaluate(async()=>{
    const storage=await import('/js/storage.js');

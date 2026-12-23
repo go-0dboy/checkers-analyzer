@@ -2,6 +2,7 @@
 import rd from './vendor/rd-engine.js';
 import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode } from './rules.js';
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
+import { classifyMove } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
 export { toPosition, fromPosition, encode };
 const evaluator=rd.createDefaultEvaluator();
@@ -49,12 +50,19 @@ function scoreFallback(p,m){
   try {return -evaluator(p);}
   finally{p.undoMove();}
 }
-function fullAnalysis(state,options={},single=false){
+function fullAnalysis(state,options={},single=false,onProgress=null){
   const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines}=opts;
   const start=performance.now(),deadline=start+budget;
+  let lastProgress=0,lastPercent=0;
+  const report=(n,d,done=false)=>{
+    if(!onProgress)return;
+    const now=performance.now(),pct=done?100:Math.min(99,Math.max(lastPercent,Math.floor(Math.max((now-start)/budget,d/top)*100)));
+    if(done||now-lastProgress>=80||pct>lastPercent+9){lastProgress=now;lastPercent=pct;onProgress({nodes:n,depth:d,percent:pct});}
+  };
   const p=toPosition(state),sign=state.turn==='w'?1:-1;
   const common={engine:'Russian Draughts JS 0.4.1',evaluator:'strategic',hashMb:opts.hashMb};
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;
+  common.rootCount=root.length;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',scoreWhite:-sign*100000,lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
   const resolved=new Map();
   // A root with <=4 pieces (or a forced capture into the base) is often
@@ -76,11 +84,13 @@ function fullAnalysis(state,options={},single=false){
     }
   }
   const s=getSearcher(opts,p.reversiblePly);
+  s.progressHook=onProgress?(n)=>report(nodes+n,finalDepth):null;
   // Single-PV uses the engine's native PVS/aspiration search. For move
   // grading and MultiPV, compare all candidates at a completed common depth.
   if(single&&lines===1&&!resolved.size&&performance.now()<deadline){
-    const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now())});
+    const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>report(r.nodes,r.depth)});
     nodes=r.nodes||0;tbHits=r.tbHits||0;
+    s.progressHook=null;
     const m=root.find(x=>x.lo===r.moveLo&&x.hi===r.moveHi);
     if(r.depth&&m){
       const line={move:m.move,san:moveToString(m.move),scoreWhite:sign*r.score||0,pv:pvText(state,r.pv)};
@@ -95,8 +105,9 @@ function fullAnalysis(state,options={},single=false){
       const known=resolved.get(key(m.lo,m.hi));
       if(known){round.push({...m,score:known.score,pv:[m]});if(known.tb&&d===1)tbHits++;continue;}
       const left=deadline-performance.now();if(left<=0)break;
+      s.progressHook=onProgress?(n)=>report(nodes+n,d-1):null;
       const r=s.searchRootMove(p,m.lo,m.hi,d,left);
-      nodes+=r.nodes||0;tbHits+=r.tbHits||0;
+      nodes+=r.nodes||0;tbHits+=r.tbHits||0;report(nodes,d-1);
       if(!r.completed||!r.exact)break;
       round.push({...m,score:r.score,pv:r.pv});
     }
@@ -105,28 +116,40 @@ function fullAnalysis(state,options={},single=false){
     best=round;finalDepth=d;root=round;
     if(performance.now()>=deadline)break;
   }
+  s.progressHook=null;
   // A tight budget can fail before depth 1. Return a clearly marked static
   // ordering, never fabricate searched depth or use it to grade a move.
   if(!best)best=root.map(m=>({...m,score:scoreFallback(p,m),pv:[m]})).sort((a,b)=>b.score-a.score);
   const cap=lines;
-  const allLines=best.map((r,i)=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,pv:i<cap?pvText(state,r.pv):''}));
+  const allLines=best.map((r,i)=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,pv:pvText(state,r.pv)}));
   return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,lines:allLines.slice(0,cap),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
 }
-export function analyze(state,opts={},_extra=null){
-  const {allLines,...result}=fullAnalysis(state,opts,true);return result;
+export function analyze(state,opts={},_extra=null,onProgress=null){
+  const result=fullAnalysis(state,opts,true,onProgress);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
 }
-export function gradeMove(before,after,opts={}){
-  if(before.turn===after.turn)return null;
-  const result=fullAnalysis(before,opts);
-  if((!result.depth&&!result.exact)||!result.allLines.length)return null;
+export function gradeFromAnalysis(before,after,result){
+  if(before.turn===after.turn||(!result.depth&&!result.exact)||!result.allLines?.length||result.allLines.length!==result.rootCount)return null;
   const actual=result.allLines.find(l=>{const s=makeMove(before,l.move);return s.turn===after.turn&&s.board.every((p,i)=>p===after.board[i]);});
   if(!actual)return null;
   const best=result.allLines[0],sign=before.turn==='w'?1:-1;
-  let loss=Math.max(0,Math.round(sign*(best.scoreWhite-actual.scoreWhite)));
-  if(Math.abs(best.scoreWhite)>90000||Math.abs(actual.scoreWhite)>90000){
-    const outcome=x=>x*sign>90000?1:x*sign<-90000?-1:0;
-    loss=outcome(best.scoreWhite)>outcome(actual.scoreWhite)?400:0;
-  }
-  const [label,cls]=loss<=15?['на уровне лучшего','good']:loss<=40?['небольшая потеря','ok']:loss<=90?['потеря оценки','bad']:['существенная потеря','blunder'];
-  return {loss,label,cls,bestSan:best.san,depth:result.depth,exact:result.exact===true};
+  // "Brilliant" requires an only strong move backed by a concrete multiple
+  // capture in its PV; the conservative default is never to guess a sacrifice.
+  const combination=best.scoreWhite*sign>0&&best.pv.split(' ').some((x,i)=>i%2===0&&(x.match(/[:x]/g)||[]).length>=2);
+  const g=classifyMove({best:sign*best.scoreWhite,actual:sign*actual.scoreWhite,second:result.allLines[1]?sign*result.allLines[1].scoreWhite:null,count:result.allLines.length,exact:result.exact===true,combination});
+  return {...g,bestSan:best.san,playedSan:actual.san,bestMove:best.move,bestPV:best.pv,playedPV:actual.pv,depth:result.depth,bestWhite:best.scoreWhite,playedWhite:actual.scoreWhite};
+}
+export function gradeMove(before,after,opts={},onProgress=null){
+  if(before.turn===after.turn)return null;
+  const result=fullAnalysis(before,opts,false,onProgress);
+  onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});
+  return gradeFromAnalysis(before,after,result);
+}
+// For whole-game review, one completed common-depth root round supplies both
+// engine lines and the actual played-move grade, including moves outside MultiPV.
+export function reviewPosition(before,after,opts={},onProgress=null){
+ const all=fullAnalysis(before,opts,false,onProgress);
+ const grade=after?gradeFromAnalysis(before,after,all):null;
+ const {allLines,...result}=all;
+ onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});
+ return {result,grade};
 }

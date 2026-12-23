@@ -150,6 +150,9 @@ const IDX_TO_FEN = new Array(SIZE * SIZE).fill(-1);
   }
 })();
 
+/** Standard PDN numeric square 1..32 (same orientation as FEN). */
+export function pdnSquareToIdx(n){const v=Number(n);return Number.isInteger(v)&&v>=1&&v<=32?FEN_TO_IDX[v]:-1;}
+
 /** Состояние → FEN-строка вида «turn:W…:B…». */
 export function stateToFEN(state) {
   const list = (color) => {
