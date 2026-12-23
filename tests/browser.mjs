@@ -1,0 +1,54 @@
+import { chromium } from 'playwright-core';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { resolve,extname } from 'node:path';
+import assert from 'node:assert/strict';
+const root=resolve('.');
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip','.bin':'application/octet-stream'};
+const server=createServer(async(req,res)=>{
+  try{let p=new URL(req.url,'http://localhost').pathname;if(p==='/')p='/index.html';const f=resolve(root,'.'+p);if(!f.startsWith(root+'/'))throw Error('bad path');const b=await readFile(f);res.writeHead(200,{'Content-Type':mime[extname(f)]||'application/octet-stream'});res.end(b);}catch{res.writeHead(404);res.end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
+try{
+ const ctx=await browser.newContext({viewport:{width:1440,height:900}});
+ const page=await ctx.newPage(),errors=[];
+ page.on('pageerror',e=>{errors.push(e.message);console.log('pageerror:',e.message)});page.on('requestfailed',r=>console.log('requestfailed:',r.url(),r.failure()));page.on('console',m=>{if(m.type()==='error')console.log('console:',m.text());});
+ await page.addInitScript(()=>localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:300,aiArrow:true,aiKnowledge:true,orientFix:2})));
+ await page.goto(url);await page.locator('[data-tab="analysis-panel"]').click();try{await page.locator('.ai-line').first().waitFor({timeout:15000});}catch(e){console.log('body',await page.locator('body').innerText(), 'analysis',await page.locator('#analysis-body').innerText().catch(()=>''));throw e;}
+ assert.equal(await page.locator('.ai-line').count(),7);
+ assert(await page.locator('#ai-arrow').isVisible());const first=await page.locator('.ai-line').first().locator('.ai-mv').textContent();
+ await page.locator('.ai-line').first().click();await page.locator('.ai-movebar').waitFor({timeout:15000});
+ assert(await page.locator('.ai-line').count()>0);
+ await page.locator('#btn-start').click();await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
+ await page.locator('#btn-end').click();await page.locator('.ai-movebar').waitFor({timeout:15000});
+ console.log('PASS desktop: analysis, legal click, grade, navigation; initial best',first);
+ await page.locator('[data-toggle="load-menu"]').click();
+ const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
+ await (await chooser).setFiles({name:'case.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Integration"]\n[Result "*"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 *')});
+ await page.locator('.ai-line').first().waitFor({timeout:15000});
+ await page.locator('[data-tab="notation-panel"]').click();
+ assert((await page.locator('#notation-panel').innerText()).includes('note'));
+ await page.locator('[data-tab="analysis-panel"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
+ console.log('PASS UI PDN file import and variation/comment preservation');
+ if(process.env.DENSE4){await page.locator('#tb-import').setInputFiles(process.env.DENSE4);
+  await page.waitForFunction(()=>document.querySelector('#tb-status').textContent.includes('4 фигур подключена'));
+  console.log('PASS actual verified 4-piece base imported through UI');
+ }
+
+ await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v9-rd041');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'));});
+ await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
+ assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
+ assert.deepEqual(errors,[]);
+ await ctx.close();
+ const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ const mp=await mobile.newPage();const me=[];mp.on('pageerror',e=>me.push(e.message));
+ await mp.goto(url);if(!(await mp.locator('#analysis-panel').isVisible())){
+   const ct=mp.locator('[data-tab="analysis-panel"]').first();await ct.click();
+ }
+ console.log('mobile analysis visible:',await mp.locator('#analysis-panel').isVisible());
+ assert(await mp.locator('#analysis-panel').isVisible());await mp.locator('.ai-line').first().waitFor({timeout:15000});
+ assert.deepEqual(me,[]);await mobile.close();
+ console.log('PASS mobile viewport: no script errors');
+}finally{await browser.close();server.close();}

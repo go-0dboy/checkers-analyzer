@@ -3,14 +3,14 @@
  * Обновления кода применяются при обычной перезагрузке; bump CACHE чистит старое.
  * Большие .bin-базы в пре-кеш НЕ входят (читаются по сети/офлайн-кешу по мере надобности).
  */
-const CACHE = 'checkers-v8';
+const CACHE = 'checkers-v9-rd041';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-maskable.svg',
   './js/main.js', './js/engine.js', './js/board.js', './js/history.js', './js/pdn.js',
   './js/storage.js', './js/themes.js', './js/toast.js', './js/export.js', './js/settings.js',
   './js/library.js', './js/openings.js', './js/gamesdb.js', './js/idb.js',
-  './js/ai.js', './js/ai-worker.js', './js/tb.js', './js/tb-worker.js', './js/train-worker.js',
+  './js/ai.js', './js/legacy-eval.js', './js/verified-tablebase.js', './js/vendor/rd-engine.js', './data/rd-tb-123.gz', './js/ai-worker.js', './js/tb.js', './js/tb-worker.js', './js/train-worker.js',
   './data/games.json', './data/openings.json', './data/checkers-weights.json',
 ];
 self.addEventListener('install', (event) => {

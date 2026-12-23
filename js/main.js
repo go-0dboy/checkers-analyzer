@@ -802,9 +802,9 @@ function ensureAi() {
   try {
     aiWorker = new Worker('js/ai-worker.js', { type: 'module' });
     aiWorker.onmessage = onAi;
-    aiWorker.onerror = () => { aiWorker = false; };
+    aiWorker.onerror = () => { aiWorker = false; aiPending = 0; lastAi.result = null; lastAi.grade = null; $('#analysis-body').textContent = 'Ошибка воркера. Повторите анализ.'; };
     
-    for (const [k, blob] of tbBlobs) aiWorker.postMessage({ cmd: 'tb-load', k, blob });
+    if (verifiedTb4) aiWorker.postMessage({ cmd: 'tb4-load', blob: verifiedTb4 });
     
     if (loadPrefs().aiWeights) aiWorker.postMessage({ cmd:'weights', weights: loadPrefs().aiWeights });
     document.dispatchEvent(new CustomEvent('ai-ready'));
@@ -812,12 +812,17 @@ function ensureAi() {
   return aiWorker;
 }
 function onAi(e) {
-  const { id, result, grade, error } = e.data || {};
+  const { id, result, grade, error, type } = e.data || {};
+  if (type === 'tb4-ready') { tbStatus('Проверенная база 4 фигур подключена'); return; }
+  if (type === 'tb4-error') { verifiedTb4 = null; tbStatus('Ошибка базы 4 фигур: ' + error); return; }
   if (id !== aiSeq) return;
+  aiPending = Math.max(0, aiPending - 1);
+  if (pendingFen !== stateToFEN(history.currentState)) return;
   if (error) {
     console.warn('ai:', error);
     lastAi.result = null;
     lastAi.grade = null;
+    $('#analysis-body').textContent = 'Ошибка анализа: ' + error;
     renderAnalysis();
     return;
   }
@@ -846,6 +851,7 @@ function doAnalysis() {
   const timeMs = Number(loadPrefs().aiTime) || (depth <= 4 ? 500 : depth <= 6 ? 1200 : 2500);
   
   const state = history.currentState, parent = history.current.parent;
+  lastAi.result = null; lastAi.grade = null; drawAiArrow();
   body.innerHTML = '<div class="lib-empty">Считаем…</div>';
 
   // знания: дебютная книга + статистика баз (если настройка включена)
@@ -870,16 +876,21 @@ if (ensureAi()) {
     // иначе новый запрос будет стоять в очереди и панель покажет старое
     if (aiPending > 0) { aiWorker.terminate(); aiWorker = null; aiPending = 0; ensureAi(); }
     pendingFen = stateToFEN(state);
-    aiPending += 2;
+    aiPending += parent ? 2 : 1;
     aiWorker.postMessage({ id, type: 'analyze', state, opts: { depth, timeMs, lines: 8 }, extra });
-    aiWorker.postMessage({ id, type: 'grade', before: parent?.state ?? state, after: state, opts: { depth, timeMs: 700 }, extra });
+    if (parent) aiWorker.postMessage({ id, type: 'grade', before: parent.state, after: state, opts: { depth, timeMs: 700 }, extra });
     if (!parent) lastAi.grade = null;
   } else { 
-    import('./ai.js').then((ai) => {
+    Promise.all([import('./ai.js'), import('./verified-tablebase.js')]).then(async ([ai, tb]) => {
+      await tb.initializeTablebase();
+      if (verifiedTb4) await tb.installDense4(verifiedTb4);
+      if (id !== aiSeq) return;
+      ai.setWeights(loadPrefs().aiWeights || null);
       lastAi.result = ai.analyze(state, { depth: 4, timeMs: 400, lines: 8 }, extra);
+      lastAi.fen = stateToFEN(state);
       lastAi.grade = parent ? ai.gradeMove(parent.state, state, { depth: 4, timeMs: 300 }, extra) : null;
       renderAnalysis();
-    });
+    }).catch(err => { if (id === aiSeq) body.textContent = 'Ошибка анализа: ' + err.message; });
   }
 }
 
@@ -891,7 +902,7 @@ function renderAnalysis() {
   if (r.over) { body.innerHTML = `<div class="lib-empty">Партия окончена${r.winner ? ' · победа ' + (r.winner === 'w' ? 'белых' : 'чёрных') : ' · ничья'}</div>`; drawAiArrow(); return; }
   const p = r.scoreWhite / 100;
   const who = p > 0.35 ? 'лучше у белых' : p < -0.35 ? 'лучше у чёрных' : 'равная борьба';
-  let html = `<div class="ai-eval"><span class="ai-score">${(p > 0 ? '+' : '') + p.toFixed(2)}</span><span class="ai-who">${who}</span><span class="ai-meta">глубина ${r.depth} · ${r.nodes.toLocaleString()} поз.</span></div>`;
+  let html = `<div class="ai-eval"><span class="ai-score">${(p > 0 ? '+' : '') + p.toFixed(2)}</span><span class="ai-who">${who}</span><span class="ai-meta">${r.depth ? "глубина " + r.depth : "статическая оценка"} · ${r.nodes.toLocaleString()} поз.</span></div>`;
   if (g) {
     const delta = -g.loss;
     const pos = 50 + Math.max(-1, Math.min(1, delta / 200)) * 50;
@@ -917,14 +928,15 @@ function renderAnalysis() {
 $('#analysis-body')?.addEventListener('click', (e) => {
   const line = e.target.closest('.ai-line[data-ai]'); if (!line) return;
   const l = lastAi.result?.lines?.[Number(line.dataset.ai)];
-  if (l?.move) playAiMove(l.move);
+  if (l?.move && lastAi.fen === stateToFEN(history.currentState)) playAiMove(l.move);
 });
 function playAiMove(mv) {
   const state = history.currentState;
   if (getGameStatus(state).over) return;
   const candidates = getLegalMoves(state).filter((m) => m.from === mv.from && m.to === mv.to);
   if (!candidates.length) { showToast('Этот ход недоступен в текущей позиции', 'error'); return; }
-  const move = candidates.find((m) => m.path.length === (mv.path?.length || 0) && m.path.every((s, i) => s === mv.path[i])) || candidates[0];
+  const move = candidates.find((m) => m.path.length === (mv.path?.length || 0) && m.path.every((s, i) => s === mv.path[i]) && m.captures.length === mv.captures.length && m.captures.every((s, i) => s === mv.captures[i]));
+  if (!move) { showToast('Маршрут хода не совпадает', 'error'); return; }
   commitMove(move);
 }
 (function ensureArrow() {
@@ -962,7 +974,7 @@ window.addEventListener('resize', () => drawAiArrow());
 
 
 /* ── эндшпильные базы v2 (бинарные .bin): расчёт/сохранение/подключение ── */
-let tbWorker = null;
+let tbWorker = null, verifiedTb4 = null;
 const tbBlobs = new Map();   // k → Blob подключённых баз (анализ + «lower» для расчёта)
 const tbHandles = new Map(); // k → handle файла автосохранения: СВОЙ на каждый k
 const tbStatus = (t) => { const el = $('#tb-status'); if (el) el.textContent = t; };
@@ -979,7 +991,7 @@ function ensureTB() {
 }
 function tbConnect(k, blob) {
   tbBlobs.set(k, blob);
-  if (aiWorker) aiWorker.postMessage({ cmd: 'tb-load', k, blob });
+  // RTB2 остаются доступны архиву/экспериментальному решателю, но не анализу.
 }
 function onTb(e) {
   const d = e.data || {};
@@ -991,10 +1003,10 @@ function onTb(e) {
     if (d.done) {
       if (d.buf) {
         tbConnect(k, new Blob([d.buf], { type: 'application/octet-stream' }));
-        tbStatus(`готово · база ${k} подключена`);
-        showToast(`База ${k} рассчитана и подключена к анализу`);
+        tbStatus(`готово · база RTB2 ${k} сохранена (не используется в анализе)`);
+        showToast(`База RTB2 ${k} рассчитана (не используется в анализе)`);
       } else if (tbHandles.get(k)?.getFile) {
-        tbHandles.get(k).getFile().then((f) => { tbConnect(k, f); tbStatus(`готово · база ${k} из файла`); showToast(`База ${k} записана в файл и подключена`); }).catch(() => {});
+        tbHandles.get(k).getFile().then((f) => { tbConnect(k, f); tbStatus(`готово · база ${k} из файла`); showToast(`База RTB2 ${k} записана в файл (не используется в анализе)`); }).catch(() => {});
       } else {
         tbStatus('готово · положите .bin в data/ и добавьте в manifest.json');
         showToast('База рассчитана — положите .bin в data/ и добавьте в manifest.json', 'ok', 6000);
@@ -1023,36 +1035,45 @@ $('#tb-run')?.addEventListener('click', async () => {
 $('#tb-pause')?.addEventListener('click', () => { tbWorker?.postMessage({ cmd: 'pause' }); tbStatus('пауза (всё решённое — в файле)'); });
 $('#tb-export')?.addEventListener('click', async () => {
   const k = Number($('#tb-k')?.value || 3);
-  const blob = tbBlobs.get(k);
+  const blob = k === 4 && verifiedTb4 ? verifiedTb4 : tbBlobs.get(k);
   if (!blob) { showToast('База этого размера ещё не рассчитана', 'error'); return; }
   if (window.showSaveFilePicker) {
     try {
-      const h = await window.showSaveFilePicker({ suggestedName: `tb-${k}.bin`, types: [{ description: 'Эндшпильная база', accept: { 'application/octet-stream': ['.bin'] } }] });
+      const native = k === 4 && verifiedTb4;
+      const h = await window.showSaveFilePicker({ suggestedName: native ? '01-endgames-4.jstb2' : `tb-${k}.bin`, types: [{ description: 'Эндшпильная база', accept: { 'application/octet-stream': [native ? '.jstb2' : '.bin'] } }] });
       const w = await h.createWritable(); await w.write(blob); await w.close();
       showToast('База сохранена — можно положить в data/');
       return;
     } catch (e) { if (e?.name === 'AbortError') return; }
   }
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = `tb-${k}.bin`;
+  const a = document.createElement('a'); a.href = url; a.download = k === 4 && verifiedTb4 ? "01-endgames-4.jstb2" : `tb-${k}.bin`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 800);
   showToast('База скачана — положите в data/ и добавьте в manifest.json');
 });
 $('#tb-import')?.addEventListener('change', async (e) => {
   const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
+  if (f.name.toLowerCase().endsWith('.jstb2')) {
+    try { const tb = await import('./verified-tablebase.js'); await tb.verifyDense4(f); verifiedTb4 = f;
+      if (aiWorker && aiPending > 0) { aiWorker.terminate(); aiWorker = null; aiPending = 0; }
+      else if (aiWorker) aiWorker.postMessage({ cmd: 'tb4-load', blob: f });
+      tbStatus('Проверенная база 4 фигур подключена'); scheduleAnalysis();
+    } catch (err) { showToast(err.message, 'error'); }
+    return;
+  }
   const k = Number(/tb-(\d+)\.bin/.exec(f.name)?.[1] || 0);
   if (!k) { showToast('Имя файла должно быть tb-<k>.bin', 'error'); return; }
   tbConnect(k, f);
-  tbStatus(`база ${k} подключена из файла`);
-  showToast(`База ${k} подключена к анализу`);
+  tbStatus(`база RTB2 ${k} сохранена (не используется в анализе) из файла`);
+  showToast(`База RTB2 ${k} сохранена, но не используется в анализе`);
 });
 
 
 /* ── обучение весов оценки (библиотека + самоигра) ── */
 let trainWorker = null, curWeights = loadPrefs().aiWeights || null;
 const trainStatus = (t) => { const el = $('#train-status'); if (el) el.textContent = t; };
-function applyWeights(w) { curWeights = w; savePrefs({ aiWeights: w }); if (aiWorker) aiWorker.postMessage({ cmd: 'weights', weights: w }); }
+function applyWeights(w) { curWeights = w; savePrefs({ aiWeights: w }); if (aiWorker) aiWorker.postMessage({ cmd: 'weights', weights: w }); scheduleAnalysis(); }
 function ensureTrain() {
   if (trainWorker) return trainWorker;
   try {
@@ -1082,11 +1103,11 @@ $('#train-self')?.addEventListener('click', () => {
   w.postMessage({ cmd: 'self', n: 50, weights: curWeights, eta: 0.01 });
 });
 $('#train-pause')?.addEventListener('click', () => { trainWorker?.postMessage({ cmd: 'pause' }); trainStatus('пауза'); });
-$('#train-reset')?.addEventListener('click', () => { applyWeights(null); trainStatus('веса: стандартные'); });
+$('#train-reset')?.addEventListener('click', () => { applyWeights(null); trainStatus('веса: JS 0.4.1'); });
 $('#train-export')?.addEventListener('click', () => { downloadText('checkers-weights.json', JSON.stringify({ app: 'ru-checkers-weights', weights: curWeights }), 'application/json'); showToast('Веса выгружены в файл'); });
 $('#train-import')?.addEventListener('change', async (e) => {
   const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
-  try { applyWeights(JSON.parse(await f.text()).weights || null); showToast('Веса загружены'); }
+  try { const w=JSON.parse(await f.text()).weights || null; const ai=await import('./ai.js'); ai.normalizeWeights(w); applyWeights(w); showToast('Веса загружены'); }
   catch { showToast('Файл весов не читается', 'error'); }
 });
 
@@ -1097,24 +1118,17 @@ $('#train-import')?.addEventListener('change', async (e) => {
   if (THEME_IDS.includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
-  // поставляемые знания: веса + эндшпильные базы из manifest.json
+  // Legacy RTB2 остаются доступны для сохранения/экспериментального расчёта.
   fetch('data/manifest.json', { cache: 'no-store' }).then((r) => r.ok ? r.json() : {}).then(async (man) => {
     await ensureAi();
-    if (!loadPrefs().aiWeights && man.weights) {
-      try {
-        const j = await fetch('data/' + man.weights, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null);
-        if (j?.weights && aiWorker) aiWorker.postMessage({ cmd: 'weights', weights: j.weights });
-      } catch { /* нет файла весов — остаются стандартные */ }
-    }
+    // По умолчанию используем выпущенную стратегическую оценку JS 0.4.1;
+    // старые веса применяются только при явном импорте/обучении.
+    tbStatus('Проверенная база 1–3 фигур встроена; для 4 фигур импортируйте JSTBD201');
     for (const f of (man.tb || [])) {
       const k = Number(/tb-(\d+)\.bin/.exec(f)?.[1] || 0);
-      if (!k) continue;
-      try {
-        const blob = await fetch('data/' + f, { cache: 'no-store' }).then((r) => r.ok ? r.blob() : null);
-        if (blob) tbConnect(k, blob);
-      } catch { /* файла нет — пропускаем */ }
+      if (!k || k > 4) continue;
+      try { const r = await fetch('data/' + f); if (r.ok && !tbBlobs.has(k)) tbBlobs.set(k, await r.blob()); } catch {}
     }
-    if ((man.tb || []).length) tbStatus(`базы из manifest: ${man.tb.join(', ')}`);
   }).catch(() => {});
   
 

@@ -1,0 +1,54 @@
+/** Verified release tablebases, separate from the legacy RTB2 experimental builder. */
+import rd from './vendor/rd-engine.js';
+const SMALL_HASH='b4c04e8ad1035283b5725ab9a3a4fbea0d3bfbedf875f65b41d7f9768c679c40';
+const DENSE4_HASH='dcd0f1a5c32bffffe66e1a4d8a1244645e9348b1453addd52a53c5ed898315f5';
+const offsets=[0,0,256,16128];
+const C=Array.from({length:33},()=>new Uint32Array(5));
+for(let n=0;n<=32;n++){C[n][0]=1;for(let k=1;k<=Math.min(n,4);k++)C[n][k]=(n?C[n-1][k-1]+C[n-1][k]:0);}
+function slot(p,n){
+  let occ=p.allPieces()>>>0, rank=0,prev=-1,assignment=0,i=0;
+  while(occ){const sq=rd.lsb(occ),mask=(1<<sq)>>>0;occ=(occ&(occ-1))>>>0;
+    for(let c=prev+1;c<sq;c++)rank+=C[31-c][n-i-1];
+    const type=p.b[1]&mask?1:p.b[2]&mask?2:p.b[3]&mask?3:0;
+    assignment+=type*4**i++;prev=sq;
+  }
+  return (rank*4**n+assignment)*2+p.sideToMove;
+}
+async function sha(bytes){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');}
+let small=null,dense4=null,loading=null;
+export async function installSmall(bytes){
+  if(bytes.byteLength!==651008||await sha(bytes)!==SMALL_HASH)throw new Error('Неверная контрольная сумма базы 1–3 фигур');
+  small=new Uint8Array(bytes);
+}
+export function initializeTablebase(){
+  if(!loading)loading=(async()=>{
+    const r=await fetch(new URL('../data/rd-tb-123.gz',import.meta.url));
+    if(!r.ok)throw new Error('База 1–3 фигур недоступна');
+    let bytes=await r.arrayBuffer();
+    if(bytes.byteLength!==651008)bytes=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    await installSmall(bytes);
+  })().then(()=>true).catch(e=>{console.warn('verified tablebase:',e);return false;});
+  return loading;
+}
+export async function verifyDense4(blob){
+  if(blob.size!==55234624)throw new Error('Нужен проверенный файл 01-endgames-4.jstb2 из релиза v0.4.1');
+  const bytes=await blob.arrayBuffer();
+  if(await sha(bytes)!==DENSE4_HASH)throw new Error('Контрольная сумма четырёхфигурной базы не совпадает');
+  const h=new DataView(bytes);
+  if(new TextDecoder().decode(new Uint8Array(bytes,0,8))!=='JSTBD201'||h.getUint32(12,true)!==4||h.getUint32(40,true)!==1||h.getUint32(44,true)!==2)throw new Error('Неподдерживаемая база');
+  return h;
+}
+export async function installDense4(blob){dense4=await verifyDense4(blob);}
+export const verifiedTablebase={
+  maxPieces:4,
+  probeScore(position,ply=0){
+    const n=rd.popcount(position.allPieces());if(!n||n>4)return null;
+    const ix=slot(position,n);let wdl,dtm;
+    if(n<=3){if(!small)return null;const v=small[offsets[n]+ix];if(v===255||v===undefined)return null;wdl=(v>>>6)-1;dtm=v&63;}
+    else {if(!dense4)return null;const off=64+ix*3,code=dense4.getUint8(off);if(code<2||code>4)return null;wdl=code-3;dtm=dense4.getUint16(off+1,true);}
+    if(wdl===0)return {score:0,wdl,dtm};
+    if(wdl===-1&&dtm===0)return {score:-100000+ply,wdl,dtm};
+    if(dtm>30-position.reversiblePly)return null;
+    return {score:wdl*(99000-dtm),wdl,dtm};
+  }
+};
