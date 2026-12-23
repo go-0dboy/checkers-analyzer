@@ -21,3 +21,8 @@ node_modules/
 
 # Локальные настройки сервера
 .server/
+# Android generated outputs / signing material
+/android/build/
+*.apk
+*.jks
+*.keystore

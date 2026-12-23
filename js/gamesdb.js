@@ -101,7 +101,7 @@ function refreshUI() {
 }
 function renderBaseSelect() {
   const sel = $('#gdb-base'); if (!sel || !db) return;
-  sel.innerHTML = db.bases.map((b) => `<option value="${b.id}" ${b.id === currentBaseId ? 'selected' : ''}>${esc(b.name)} (${b.games.length})</option>`).join('');
+  sel.innerHTML = db.bases.map((b) => `<option value="${esc(b.id)}" ${b.id === currentBaseId ? 'selected' : ''}>${esc(b.name)} (${b.games.length})</option>`).join('');
 }
 function renderList() {
   const list = $('#gdb-list'); if (!list) return;
@@ -116,7 +116,7 @@ function renderList() {
   });
   if (!arr.length) { list.innerHTML = '<div class="lib-empty">В базе пока пусто — добавьте партию или откройте файл базы</div>'; return; }
   list.innerHTML = arr.map((g) => `
-    <div class="gdb-card${g.id === selectedId ? ' sel' : ''}" data-id="${g.id}" title="Открыть партию в анализаторе">
+    <div class="gdb-card${g.id === selectedId ? ' sel' : ''}" data-id="${esc(g.id)}" title="Открыть партию в анализаторе">
       <div class="gdb-line1"><span class="gdb-names">${esc(g.white)} — ${esc(g.black)}</span><span class="gdb-res">${esc(g.result || '*')}</span></div>
       <div class="gdb-line2">${[g.event, g.date].filter(real).map(esc).join(' · ') || '—'}</div>
     </div>`).join('');
@@ -154,7 +154,7 @@ function wire() {
     showToast('Создана новая база данных — сохраните её в файл');
   });
   $('#gdb-open-db')?.addEventListener('click', async () => {
-    if (window.showOpenFilePicker) {
+    if (!globalThis.CheckersAndroid && window.showOpenFilePicker) {
       try {
         const [h] = await window.showOpenFilePicker({ types: [{ description: 'База данных партий', accept: { 'application/json': ['.json'] } }] });
         const file = await h.getFile();
@@ -172,7 +172,7 @@ function wire() {
     if (!db) return;
     const text = serializeDb();
     const name = safeName(db.name) + '.json';
-    if (window.showSaveFilePicker) {
+    if (!globalThis.CheckersAndroid && window.showSaveFilePicker) {
       try {
         const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'База данных партий', accept: { 'application/json': ['.json'] } }] });
         await writeToHandle(h, text);
@@ -181,8 +181,8 @@ function wire() {
         return;
       } catch (e) { if (e?.name === 'AbortError') return; }
     }
-    downloadText(name, text, 'application/json');
-    showToast('База данных сохранена (скачивание)');
+    try { if (await downloadText(name, text, 'application/json')) showToast('База данных сохранена в файл'); }
+    catch (err) { showToast(err.message, 'error'); }
   });
 
   /* базы внутри файла */

@@ -17,7 +17,7 @@ import { BoardUI } from './board.js';
 import { GameHistory } from './history.js';
 import { parsePDN, generatePDN, formatDate, detectResult } from './pdn.js';
 import {
-  pickAndReadFile, downloadText, copyTextToClipboard, readTextFromClipboard,
+  pickAndReadFile, downloadText, downloadBlob, copyTextToClipboard, readTextFromClipboard,
   suggestFilename, loadPrefs, savePrefs, saveFileWithPicker,
   pickSaveHandle, writeHandle
 } from './storage.js';
@@ -616,9 +616,11 @@ async function applySave() {
   const pdn = currentPDN(), channel = pendingSave;
   closeSaveModal();
   if (channel === 'file') {
-    const res = await saveFileWithPicker(suggestFilename(gameHeaders), pdn, 'application/x-draughts-pdn', { description: 'Партия PDN', extensions: ['.pdn'] });
-    if (res === 'fs') showToast('Файл PDN сохранён');
-    else if (res === 'download') showToast('PDN сохранён (скачивание)');
+    try {
+      const res = await saveFileWithPicker(suggestFilename(gameHeaders), pdn, 'application/x-draughts-pdn', { description: 'Партия PDN', extensions: ['.pdn'] });
+      if (res === 'fs') showToast('Файл PDN сохранён');
+      else if (res === 'download') showToast('PDN сохранён (скачивание)');
+    } catch (err) { showToast(err.message, 'error'); }
   } else if (channel === 'gdb') { await addCurrentToDb(gameHeaders, currentPDN()); }
   else { try { await copyTextToClipboard(pdn); showToast('PDN скопирован в буфер обмена'); } catch (err) { showToast(err.message, 'error'); } }
 }
@@ -1022,7 +1024,7 @@ $('#tb-run')?.addEventListener('click', async () => {
   const w = ensureTB();
   if (!w) { showToast('Расчёт баз недоступен в этом браузере', 'error'); return; }
   // свой файл на каждый k: расчёт большего k НЕ трогает младшие файлы
-  if (window.showSaveFilePicker && !tbHandles.get(k)) {
+  if (!globalThis.CheckersAndroid && window.showSaveFilePicker && !tbHandles.get(k)) {
     try {
       tbHandles.set(k, await window.showSaveFilePicker({ suggestedName: `tb-${k}.bin`, types: [{ description: 'Эндшпильная база', accept: { 'application/octet-stream': ['.bin'] } }] }));
     } catch (e) { if (e?.name === 'AbortError') { /* отмена диалога — считаем без файла, база подключится из памяти */ } }
@@ -1037,7 +1039,7 @@ $('#tb-export')?.addEventListener('click', async () => {
   const k = Number($('#tb-k')?.value || 3);
   const blob = k === 4 && verifiedTb4 ? verifiedTb4 : tbBlobs.get(k);
   if (!blob) { showToast('База этого размера ещё не рассчитана', 'error'); return; }
-  if (window.showSaveFilePicker) {
+  if (!globalThis.CheckersAndroid && window.showSaveFilePicker) {
     try {
       const native = k === 4 && verifiedTb4;
       const h = await window.showSaveFilePicker({ suggestedName: native ? '01-endgames-4.jstb2' : `tb-${k}.bin`, types: [{ description: 'Эндшпильная база', accept: { 'application/octet-stream': [native ? '.jstb2' : '.bin'] } }] });
@@ -1046,20 +1048,36 @@ $('#tb-export')?.addEventListener('click', async () => {
       return;
     } catch (e) { if (e?.name === 'AbortError') return; }
   }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = k === 4 && verifiedTb4 ? "01-endgames-4.jstb2" : `tb-${k}.bin`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 800);
-  showToast('База скачана — положите в data/ и добавьте в manifest.json');
+  try {
+    const name = k === 4 && verifiedTb4 ? '01-endgames-4.jstb2' : `tb-${k}.bin`;
+    const res = await downloadBlob(name, blob);
+    if (res) showToast('База сохранена в файл');
+  } catch (err) { showToast(err.message, 'error'); }
+});
+async function connectVerified4(blob) {
+  const tb = await import('./verified-tablebase.js');
+  await tb.verifyDense4(blob);
+  verifiedTb4 = blob;
+  if (aiWorker && aiPending > 0) { aiWorker.terminate(); aiWorker = null; aiPending = 0; }
+  else if (aiWorker) aiWorker.postMessage({ cmd: 'tb4-load', blob });
+  tbStatus('Проверенная база 4 фигур подключена'); scheduleAnalysis();
+}
+$('#tb-bundled4')?.addEventListener('click', async (e) => {
+  e.currentTarget.disabled = true;
+  const button = e.currentTarget;
+  try {
+    tbStatus('Проверка встроенной базы 4 фигур…');
+    const r = await fetch('data/01-endgames-4.jstb2');
+    if (!r.ok) throw new Error('Встроенная база недоступна');
+    await connectVerified4(await r.blob());
+  } catch (err) { tbStatus(err.message); showToast(err.message, 'error'); }
+  finally { button.disabled = false; }
 });
 $('#tb-import')?.addEventListener('change', async (e) => {
   const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
   if (f.name.toLowerCase().endsWith('.jstb2')) {
-    try { const tb = await import('./verified-tablebase.js'); await tb.verifyDense4(f); verifiedTb4 = f;
-      if (aiWorker && aiPending > 0) { aiWorker.terminate(); aiWorker = null; aiPending = 0; }
-      else if (aiWorker) aiWorker.postMessage({ cmd: 'tb4-load', blob: f });
-      tbStatus('Проверенная база 4 фигур подключена'); scheduleAnalysis();
-    } catch (err) { showToast(err.message, 'error'); }
+    try { await connectVerified4(f); }
+    catch (err) { showToast(err.message, 'error'); }
     return;
   }
   const k = Number(/tb-(\d+)\.bin/.exec(f.name)?.[1] || 0);
@@ -1104,7 +1122,7 @@ $('#train-self')?.addEventListener('click', () => {
 });
 $('#train-pause')?.addEventListener('click', () => { trainWorker?.postMessage({ cmd: 'pause' }); trainStatus('пауза'); });
 $('#train-reset')?.addEventListener('click', () => { applyWeights(null); trainStatus('веса: JS 0.4.1'); });
-$('#train-export')?.addEventListener('click', () => { downloadText('checkers-weights.json', JSON.stringify({ app: 'ru-checkers-weights', weights: curWeights }), 'application/json'); showToast('Веса выгружены в файл'); });
+$('#train-export')?.addEventListener('click', async () => { try { if (await downloadText('checkers-weights.json', JSON.stringify({ app: 'ru-checkers-weights', weights: curWeights }), 'application/json')) showToast('Веса выгружены в файл'); } catch (err) { showToast(err.message, 'error'); } });
 $('#train-import')?.addEventListener('change', async (e) => {
   const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
   try { const w=JSON.parse(await f.text()).weights || null; const ai=await import('./ai.js'); ai.normalizeWeights(w); applyWeights(w); showToast('Веса загружены'); }
@@ -1123,7 +1141,7 @@ $('#train-import')?.addEventListener('change', async (e) => {
     await ensureAi();
     // По умолчанию используем выпущенную стратегическую оценку JS 0.4.1;
     // старые веса применяются только при явном импорте/обучении.
-    tbStatus('Проверенная база 1–3 фигур встроена; для 4 фигур импортируйте JSTBD201');
+    tbStatus($('#tb-bundled4') ? 'Проверенная база 1–3 фигур встроена; 4 фигуры — по кнопке' : 'Проверенная база 1–3 фигур встроена; для 4 фигур импортируйте JSTBD201');
     for (const f of (man.tb || [])) {
       const k = Number(/tb-(\d+)\.bin/.exec(f)?.[1] || 0);
       if (!k || k > 4) continue;

@@ -3,7 +3,7 @@
  * Обновления кода применяются при обычной перезагрузке; bump CACHE чистит старое.
  * Большие .bin-базы в пре-кеш НЕ входят (читаются по сети/офлайн-кешу по мере надобности).
  */
-const CACHE = 'checkers-v9-rd041';
+const CACHE = 'checkers-v10-rd041';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-maskable.svg',

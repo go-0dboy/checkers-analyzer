@@ -265,7 +265,7 @@ function wireAdmin() {
     try { await validateAndAddBatch(t); document.getElementById('db-paste').value = ''; } catch (err) { showToast(err.message, 'error', 4200); }
   });
   document.getElementById('db-export')?.addEventListener('click', async () => {
-    const res = await saveFileWithPicker('games.json', JSON.stringify({ version: 1, games }, null, 1), 'application/json', { description: 'Библиотека партий', extensions: ['.json'] });
+    let res; try { res = await saveFileWithPicker('games.json', JSON.stringify({ version: 1, games }, null, 1), 'application/json', { description: 'Библиотека партий', extensions: ['.json'] }); } catch (err) { showToast(err.message, 'error'); return; }
     if (res) showToast('games.json выгружен — положите файл в data/ и добавьте в manifest.json');
   });
   document.getElementById('db-reload')?.addEventListener('click', async () => { games = await idbAll('libraryGames'); buildIndex(); renderAdmin(); renderLibrary(); showToast('Библиотека перечитана из IndexedDB'); });
