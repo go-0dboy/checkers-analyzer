@@ -18,6 +18,25 @@ try {
   });
   for(const f of ['types.js','bitboard.js','movegen.js','position.js','evaluate.js','evaluate-psqt.js','evaluate-strategic.js','search.js','search-params.js','tt.js','notation.js','config/search-config.json','config/eval-params.json','models/eval-strategic-domain-v1.json','LICENSE'])
     await writeFile(join(work,f),git('show',revision+':'+f));
+  // Expose the exact paths already traversed by upstream movegen. The search
+  // still uses the original MoveList; only the UI supplies a different sink.
+  const movegen=join(work,'movegen.js');
+  await writeFile(movegen,(await readFile(movegen,'utf8'))+`
+module.exports.generateAllRoutes=function(board,color){
+  const routes=[];
+  generateAllMoves(board,color,{
+    count:0,
+    reset(){this.count=0;routes.length=0;},
+    pushMask(from,to,capture,promo,mask){
+      this.count++;
+      routes.push({from,to,capture,promo,mask,
+        path:capture?Array.from(_tmpPath.subarray(0,_tmpPathLen)):[from,to],
+        captures:capture?Array.from(_tmpCaptured.subarray(0,_tmpCapLen)):[]});
+    }
+  });
+  return routes;
+};
+`);
   await writeFile(join(work,'browser-entry.js'),`
 const types=require('./types.js');
 const moves=require('./movegen.js');

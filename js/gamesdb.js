@@ -11,7 +11,7 @@
 import { idbGet, idbPut } from './idb.js';
 import { downloadText, pickAndReadFile, loadPrefs } from './storage.js';
 import { showToast } from './toast.js';
-import { stateToFEN } from './engine.js';
+import { stateToFEN } from './rules.js';
 import { parsePDN } from './pdn.js';
 
 let gdIndex = null;

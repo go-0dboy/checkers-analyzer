@@ -5,6 +5,7 @@
  * поведение: автоход, автобой, скорость автобоя (слайдер).
  */
 import { savePrefs, loadPrefs } from './storage.js';
+import { analysisPrefs } from './analysis-options.js';
 import { THEME_IDS, BOARD_IDS, updateThemeMenu, updateBoardMenu } from './themes.js';
 
 const DEFAULT_PANELS = { players: false, notation: true, library: true, openings: true, gamesdb: true, setupTags: true, setupFen: true, analysis: true };
@@ -63,46 +64,43 @@ export function initSettings() {
     savePrefs(cb.dataset.auto === 'move' ? { autoMove: cb.checked } : { autoCapture: cb.checked });
   }));
   
-  /* ── анализ: сегмент глубины + ползунок ресурса ── */
-  const seg = modal.querySelector('#ai-depth-seg');
-  const segDot = seg?.querySelector('.seg-dot');
-  function syncSeg() {
-    if (!seg) return;
-    const d = String(loadPrefs().analysisDepth || 6);
-    const btns = [...seg.querySelectorAll('button[data-depth]')];
-    let idx = btns.findIndex((b) => b.dataset.depth === d); if (idx < 0) idx = 1;
-    btns.forEach((b, i) => b.classList.toggle('active', i === idx));
-    if (segDot) segDot.style.left = ((idx + 0.5) * 100 / btns.length) + '%';
+  const depthInput=modal.querySelector('#ai-depth');
+  const linesInput=modal.querySelector('#ai-lines');
+  const hashInput=modal.querySelector('#ai-hash');
+  function syncSearchOptions(){
+    const p=analysisPrefs(loadPrefs());
+    depthInput.value=p.depth;
+    linesInput.value=[1,3,5,8,12].includes(p.lines)?p.lines:8;
+    hashInput.value=p.hashMb;
   }
-  seg?.addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-depth]'); if (!b) return;
-    savePrefs({ analysisDepth: b.dataset.depth });
-    syncSeg();
-    document.dispatchEvent(new CustomEvent('app:settings'));
+  depthInput.addEventListener('change',()=>{
+    const depth=Math.max(1,Math.min(32,Math.trunc(Number(depthInput.value)||12)));
+    savePrefs({analysisDepth:depth});syncSearchOptions();document.dispatchEvent(new CustomEvent('app:settings'));
   });
+  linesInput.addEventListener('change',()=>{savePrefs({aiLines:Number(linesInput.value)});document.dispatchEvent(new CustomEvent('app:settings'));});
+  hashInput.addEventListener('change',()=>{savePrefs({aiHashMb:Number(hashInput.value)});document.dispatchEvent(new CustomEvent('app:settings'));});
   const aiRange = modal.querySelector('#ai-time-range');
   const aiVal = modal.querySelector('#ai-time-val');
   const aiHint = modal.querySelector('#ai-time-hint');
   function syncAiTime() {
     if (!aiRange) return;
-    const t = Number(loadPrefs().aiTime) || 1200;
+    const t = Math.max(300,analysisPrefs(loadPrefs()).timeMs);
     aiRange.value = t;
     if (aiVal) aiVal.textContent = (t / 1000).toFixed(1) + ' с';
     if (aiHint) {
       aiHint.textContent = t >= 2500
-        ? '⚠ высокая точность: заметная нагрузка на CPU и батарею, особенно на телефоне'
-        : t >= 1500 ? 'умеренное потребление ресурсов' : 'экономный режим: минимальная нагрузка, но движок видит меньше продолжений';
+        ? 'Больше времени на поиск; выше нагрузка на процессор и батарею'
+        : t >= 1500 ? 'умеренное потребление ресурсов' : 'Экономный режим; фактическая глубина может быть меньше установленной';
       aiHint.classList.toggle('warn', t >= 2500);
     }
   }
-  aiRange?.addEventListener('input', () => {
-    savePrefs({ aiTime: Number(aiRange.value) });
-    syncAiTime();
-    document.dispatchEvent(new CustomEvent('app:settings'));
+  aiRange?.addEventListener('input', () => { if(aiVal)aiVal.textContent=(Number(aiRange.value)/1000).toFixed(1)+' с'; });
+  aiRange?.addEventListener('change', () => {
+    savePrefs({ aiTime: Number(aiRange.value) });syncAiTime();document.dispatchEvent(new CustomEvent('app:settings'));
   });
   
 
-  const PREF_DEFAULTS = { compact: true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true };
+  const PREF_DEFAULTS = { compact: true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiGrade:true, aiTablebase:true };
   modal.querySelectorAll('input[data-pref]').forEach((cb) => cb.addEventListener('change', () => {
     savePrefs({ [cb.dataset.pref]: cb.checked });
     document.dispatchEvent(new CustomEvent('app:settings'));
@@ -211,7 +209,7 @@ export function initSettings() {
     });
   }
 
-  const open = () => { syncSeg(); syncAiTime(); syncBoxes(); syncSpeed(); renderPanelRows(); refreshActive(); modal.hidden = false; };
+  const open = () => { syncSearchOptions(); syncAiTime(); syncBoxes(); syncSpeed(); renderPanelRows(); refreshActive(); modal.hidden = false; };
   const close = () => { modal.hidden = true; };
 
   gear.addEventListener('click', (e) => { e.stopPropagation(); open(); });

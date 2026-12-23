@@ -1,11 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import fs from 'node:fs';import zlib from 'node:zlib';
 import rd from '../js/vendor/rd-engine.js';
-import * as E from '../js/engine.js';
-import {analyze,gradeMove,toPosition,fromPosition,legalMoveMap,setWeights,evaluate} from '../js/ai.js';
-import {installSmall,installDense4,verifiedTablebase} from '../js/verified-tablebase.js';
+import * as E from '../js/rules.js';
+import {analyze,gradeMove,toPosition,fromPosition,legalMoveMap,evaluate} from '../js/ai.js';
+import {installSmall,installDense4,verifiedTablebase,tablebaseRevision,clearDense4} from '../js/verified-tablebase.js';
 import {parsePDN,generatePDN} from '../js/pdn.js';
 import {GameHistory} from '../js/history.js';
+import {analysisPrefs,normalizeAnalysisOptions} from '../js/analysis-options.js';
 const raw=zlib.gunzipSync(fs.readFileSync(new URL('../data/rd-tb-123.gz',import.meta.url)));
 await installSmall(raw);
 let seed=1234;const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32};
@@ -51,10 +52,39 @@ test('all root moves full-window and analysis knowledge cannot alter ordering',(
  const s=E.initialState(),a=analyze(s,{depth:3,timeMs:3000}),b=analyze(s,{depth:3,timeMs:3000},{book:[{from:0,to:1}],stats:[{from:0,to:1,total:99999,w:99999}]});
  assert.equal(a.depth,b.depth);assert.deepEqual(a.lines.map(x=>[x.san,x.scoreWhite]),b.lines.map(x=>[x.san,x.scoreWhite]));
 });
-test('legacy custom weights and reset still work; malformed inputs rejected',()=>{
- const s=state('W:Wc3,e3:Ba7,b6');const normal=evaluate(s);setWeights({adv:20,mobility:5});assert.notEqual(evaluate(s),normal);
- assert.equal(analyze(s,{depth:2,timeMs:1000}).evaluator,'legacy-weights');setWeights(null);
- assert.equal(evaluate(s),normal);assert.throws(()=>setWeights({adv:Infinity}));
+test('new search parameters, fixed strategic evaluation, SinglePV and MultiPV',()=>{
+ const s=E.initialState(),normal=evaluate(s);
+ const opts=normalizeAnalysisOptions({depth:999,timeMs:-100,lines:999,hashMb:999,useTablebase:false});
+ assert.deepEqual(opts,{depth:32,timeMs:1,lines:12,hashMb:8,useTablebase:false});
+ assert.equal(analysisPrefs({aiWeights:{adv:999},aiLines:3,aiHashMb:16}).lines,3);
+ const a=analyze(s,{depth:4,timeMs:2000,lines:1,hashMb:4,useTablebase:false});
+ const b=analyze(s,{depth:4,timeMs:2000,lines:3,hashMb:16,useTablebase:false});
+ assert.equal(a.evaluator,'strategic');assert.equal(a.lines.length,1);assert.equal(a.hashMb,4);
+ assert.equal(b.lines.length,3);assert.equal(b.hashMb,16);assert.equal(b.useTablebase,false);
+ assert(a.depth===4&&b.depth===4);assert.equal(evaluate(s),normal);
+ assert.equal(a.scoreWhite,b.scoreWhite);
+});
+test('same packed outcome keeps distinct full UI routes',()=>{
+ const s=E.fenToState('w:WK2,K8-10,26,K27,K32:BK13,15,K24-25');
+ const all=E.getLegalMoves(s),a=all.find(m=>E.moveToString(m)==='g7:d4:a1'),b=all.find(m=>E.moveToString(m)==='g7:c3:a1');
+ assert(a&&b);assert.deepEqual(E.encode(s,a),E.encode(s,b));assert.deepEqual(E.makeMove(s,a),E.makeMove(s,b));
+});
+test('reversible counter follows upstream transition and undo/clone',()=>{
+ let s=state('W:WKa1:BKh8'); s.reversiblePly=27;
+ // Pick an actual quiet move in a non-capturing position.
+ s=state('W:WKa1:BKh6');s.reversiblePly=27;
+ const m=E.getLegalMoves(s).find(m=>!m.isCapture);assert(m);
+ const n=E.makeMove(s,m);assert.equal(n.reversiblePly,28);assert.equal(E.toPosition(n).reversiblePly,28);
+ assert.equal(E.cloneState(n).reversiblePly,28);
+ let cap=state('W:WKc3:Bb4');cap.reversiblePly=28;
+ assert.equal(E.makeMove(cap,E.getLegalMoves(cap)[0]).reversiblePly,0);
+});
+test('tablebase option takes effect and changes search cache context',()=>{
+ const s=state('W:WKc3:Bb4,e7');
+ const on=analyze(s,{depth:3,timeMs:1000,useTablebase:true});
+ const off=analyze(s,{depth:3,timeMs:1000,useTablebase:false});
+ assert(on.tbHits>0);assert.equal(off.tbHits,0);
+ assert.equal(on.useTablebase,true);assert.equal(off.useTablebase,false);
 });
 test('tiny budget yields legal fallback and never claims partial depth',()=>{
  const s=E.initialState();for(let i=0;i<5;i++){const r=analyze(s,{depth:32,timeMs:1});assert(r.lines.length);assert(r.timeMs<500);assert(r.lines.every(l=>E.getLegalMoves(s).some(m=>E.moveToString(m)===l.san)));if(!r.depth)assert.equal(gradeMove(s,E.makeMove(s,r.lines[0].move),{depth:32,timeMs:1})?.loss??0,0);}

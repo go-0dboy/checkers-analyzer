@@ -7,7 +7,7 @@
  * data/ и добавить в manifest.json — база станет поставляемой по умолчанию.
  */
 import { idbAll, idbSeedIfEmpty} from './idb.js';
-import { nameToIdx, findMoves, initialState, makeMove, stateToFEN } from './engine.js';
+import { nameToIdx, findMoves, initialState, makeMove, stateToFEN } from './rules.js';
 
 let bookMap = null;
 

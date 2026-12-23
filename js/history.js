@@ -14,7 +14,7 @@
  * перед чёрным ходом только когда последовательность стартует с чёрного.
  */
 
-import { initialState, makeMove, moveToString } from './engine.js';
+import { initialState, makeMove, moveToString } from './rules.js';
 
 let NEXT_NID = 1;
 

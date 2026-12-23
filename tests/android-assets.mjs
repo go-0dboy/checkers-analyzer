@@ -24,7 +24,7 @@ try {
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(m.type()==='error')console.log('console',m.text());});
  await page.addInitScript(()=>{
-   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2}));
+   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2,aiWeights:{adv:9999},tbDoneK:4}));
    window.saved={};
    let chunks=[];
    window.CheckersAndroid={
@@ -39,6 +39,8 @@ try {
  if(!(await page.locator('#analysis-panel').isVisible())) await page.locator('[data-tab="analysis-panel"]').first().click();
  await page.locator('.ai-line').first().waitFor({timeout:30000});
  assert.equal(await page.locator('.ai-line').count(),7);
+ assert.equal(await page.locator('#train-run,#tb-run,#tb-k').count(),0);
+ assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK');}),false);
  console.log('PASS offline secure asset origin, mobile UI, actual module worker and new engine');
  // Import and preserve user PDN.
  if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#menu-toggle').click();
@@ -66,7 +68,9 @@ try {
  // The actual bundled 4-piece table is loaded through the same UI event as on phone.
  await page.locator('#tb-bundled4').evaluate(el=>el.click());
  await page.waitForFunction(()=>document.querySelector('#tb-status').textContent==='Проверенная база 4 фигур подключена',{},{timeout:60000});
- console.log('PASS pinned bundled 4-piece table SHA-256 and activation');
+ await page.locator('#tb-clear4').evaluate(el=>el.click());
+ await page.waitForFunction(()=>document.querySelector('#tb-status').textContent==='База 4 фигур отключена');
+ console.log('PASS pinned bundled 4-piece table SHA-256, activation and disable');
  assert.deepEqual(external,[]);
  assert.deepEqual(errors,[]);
  console.log('PASS no external network requests, no JS errors');

@@ -7,7 +7,7 @@
  * Админ (?admin=1): пакетная загрузка PDN (дубликаты — с вопросом о перезаписи),
  * экспорт games.json, удаление, перезагрузка из IndexedDB.
  */
-import { nameToIdx, getLegalMoves, stateToFEN } from './engine.js';
+import { nameToIdx, getLegalMoves, stateToFEN } from './rules.js';
 import { parsePDNBatch } from './pdn.js';
 import { downloadText, saveFileWithPicker } from './storage.js';
 import { showToast } from './toast.js';
@@ -291,13 +291,4 @@ export function getLibraryStats(fen) {
     g.total++; groups.set(from + '-' + to, g);
   }
   return [...groups.values()];
-}
-
-export function sampleGames(n){
-  const idx=[...games.keys()], out=[];
-  for (let i=0; i<n && idx.length; i++){
-    const g=games[idx.splice((Math.random()*idx.length)|0,1)[0]];
-    out.push({ moves: g.plies.map(p=>p.m), result: g.result });
-  }
-  return out;
 }

@@ -26,7 +26,7 @@ import {
   WHITE, BLACK,
   initialState, makeMove, findMoves, nameToIdx,
   moveToString, stateToFEN, fenToState, getGameStatus, sepForGameType, setCaptureSep,
-} from './engine.js';
+} from './rules.js';
 
 // Токены: комментарий целиком; номер хода сохраняет value.
 const TOKEN_RE = /\{[^}]*\}|\(|\)|1\/2-1\/2|\d+-\d+|\*|\d+\.+|(?:!!|\?\?|!\?|\?!|[!?])|[a-h][1-8](?:[x:×-][a-h][1-8])+/gi;

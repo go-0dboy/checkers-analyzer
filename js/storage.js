@@ -141,7 +141,14 @@ export async function readTextFromClipboard() {
 
 const PREFS_KEY = 'ru-checkers-analyzer:prefs';
 export function loadPrefs() {
-  try { return JSON.parse(localStorage.getItem(PREFS_KEY)) ?? {}; }
+  try {
+    const prefs=JSON.parse(localStorage.getItem(PREFS_KEY)) ?? {};
+    if ('aiWeights' in prefs || 'tbDoneK' in prefs) {
+      delete prefs.aiWeights; delete prefs.tbDoneK;
+      localStorage.setItem(PREFS_KEY,JSON.stringify(prefs));
+    }
+    return prefs;
+  }
   catch { return {}; }
 }
 export function savePrefs(patch) {
