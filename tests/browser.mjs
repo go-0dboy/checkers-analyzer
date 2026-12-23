@@ -19,7 +19,7 @@ try{
    window.searchRequests=0;window.reviewRequests=0;const original=Worker.prototype.postMessage;
    Worker.prototype.postMessage=function(m,...rest){if(m?.type==='analyze')window.searchRequests++;if(m?.type==='review')window.reviewRequests++;return original.call(this,m,...rest);};
  });
- await page.goto(url);await page.locator('[data-tab="analysis-panel"]').click();assert.equal(await page.locator('.ai-line').count(),0);assert.equal(await page.evaluate(()=>window.searchRequests),0);await page.locator('#analysis-refine').click();try{await page.locator('.ai-line').first().waitFor({timeout:15000});}catch(e){console.log('body',await page.locator('body').innerText(), 'analysis',await page.locator('#analysis-body').innerText().catch(()=>''));throw e;}
+ await page.goto(url);await page.locator('[data-tab="analysis-panel"]').click();assert.equal(await page.locator('.ai-line').count(),0);assert.equal(await page.evaluate(()=>window.searchRequests),0);await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();try{await page.locator('.ai-line').first().waitFor({timeout:15000});}catch(e){console.log('body',await page.locator('body').innerText(), 'analysis',await page.locator('#analysis-body').innerText().catch(()=>''));throw e;}
  assert.equal(await page.locator('.ai-line').count(),7);
  assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK')||Object.hasOwn(p,'aiTablebase');}),false);
  await page.locator('#settings-toggle').click();
@@ -28,23 +28,23 @@ try{
  await page.locator('#ai-hash').fill('2');assert.equal(await page.locator('#ai-hash-val').textContent(),'16 МБ');
  await page.locator('#ai-depth').fill('64');assert.equal(await page.locator('#ai-depth-val').textContent(),'64');await page.locator('#ai-depth').fill('4');
  await page.locator('#settings-modal [data-close]').first().click();
- await page.locator('#analysis-refine').click();await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===3);
+ await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===3);
  await page.locator('#settings-toggle').click();await page.locator('#ai-lines').fill('8');
  await page.locator('#settings-modal [data-close]').first().click();
- await page.locator('#analysis-refine').click();await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
+ await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
  console.log('PASS migrated prefs and effective new engine controls');
  assert(await page.locator('#ai-arrow').isVisible());const first=await page.locator('.ai-line').first().locator('.ai-mv').textContent();
  await page.locator('.ai-line').first().click();await page.locator('.position-balance').waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);
  const beforeNav=await page.evaluate(()=>window.searchRequests);
- await page.locator('#btn-start').click();await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
+ await page.locator('#btn-prev').click();await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
  await page.locator('#btn-end').click();await page.locator('.position-balance').waitFor({timeout:15000});
  await page.waitForTimeout(350);assert.equal(await page.evaluate(()=>window.searchRequests),beforeNav);
  console.log('PASS desktop: cached navigation produced zero new search requests; initial best',first);
  await page.locator('[data-toggle="load-menu"]').click();
  const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
  await (await chooser).setFiles({name:'case.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Integration"]\n[Result "*"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 *')});
- await page.locator('.ai-line').first().waitFor({timeout:15000});
+ await page.locator('#btn-next').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  await page.locator('[data-tab="notation-panel"]').click();
  assert((await page.locator('#notation-panel').innerText()).includes('note'));
  await page.locator('[data-tab="analysis-panel"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
@@ -65,6 +65,7 @@ try{
  const second='[Event "Мастера B"]\n[White "Сидоров"]\n[Black "Орлов"]\n[Result "*"]\n\n1. a3-b4 b6-a5 *\n';
  await page.locator('#master-file').setInputFiles({name:'masters.pdn',mimeType:'text/plain',buffer:Buffer.from(sample+second+sample)});
  await page.waitForFunction(()=>document.querySelector('#master-status').textContent.includes('Готово:'),{},{timeout:30000});
+ await page.waitForFunction(()=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===11370);
  assert((await page.locator('#master-status').textContent()).includes('Готово: 2 · дубли 1'));
  if(process.env.MASTER_STRESS){
    const start=Date.now();
@@ -94,8 +95,8 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v14-rd041-r6');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
- await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#analysis-refine').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v14-rd041-r7');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);
  await ctx.close();
@@ -105,7 +106,7 @@ try{
    const ct=mp.locator('[data-tab="analysis-panel"]').first();await ct.click();
  }
  console.log('mobile analysis visible:',await mp.locator('#analysis-panel').isVisible());
- assert(await mp.locator('#analysis-panel').isVisible());await mp.locator('#analysis-refine').click();await mp.locator('.ai-line').first().waitFor({timeout:15000});
+ assert(await mp.locator('#analysis-panel').isVisible());await mp.locator('#board .square[data-sq="16"]').click();await mp.locator('#board .square[data-sq="25"]').click();await mp.locator('.ai-line').first().waitFor({timeout:15000});
  assert.deepEqual(me,[]);await mobile.close();
  console.log('PASS mobile viewport: no script errors');
 }finally{await browser.close();server.close();}

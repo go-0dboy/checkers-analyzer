@@ -61,3 +61,13 @@ test('R6 displays exactly four categories and leaves neutral notation untouched'
  const parsed=parsePDN(libraryPDN(source));
  assert.equal(parsed.skipped.length,0);assert.equal(parsed.headers.White,'Иванов');assert.equal(parsed.tree[0].children[0].state.plies,2);
 });
+
+test('R7 review modes have separate bounded search budgets',async()=>{
+ const {reviewOptions}=await import('../js/game-review.js');
+ const opts={depth:64,lines:2,timeMs:1200,hashMb:8};
+ assert.equal(reviewOptions(opts,'quick').timeMs,400);
+ assert.equal(reviewOptions(opts,'detail').timeMs,1200);
+ assert.equal(reviewOptions(opts,'deep').timeMs,3600);
+ assert.equal(reviewOptions({...opts,timeMs:10000},'deep').timeMs,10000);
+ assert.equal(reviewOptions(opts,'deep').depth,64);
+});

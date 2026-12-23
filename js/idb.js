@@ -79,6 +79,13 @@ async function fetchJson(url) {
 let manifestPromise=null, librarySeed=null, openingSeed=null;
 function manifest(){if(!manifestPromise)manifestPromise=fetchJson('data/manifest.json').then(v=>v||{});return manifestPromise;}
 const SEED_KEY='builtin-library-seed-v5';
+// The packaged library is available even before lazy seeding. Existing user
+// databases (including an edited or empty completed database) remain authoritative.
+export async function idbLibraryCount(){
+ const [count,marker,m]=await Promise.all([idbCount('libraryGames'),idbGet('kv',SEED_KEY),manifest()]);
+ if(marker?.value?.complete||(!marker&&count>0))return count;
+ return Math.max(count,Number(m.libraryCount)||0);
+}
 
 // Each APK library chunk and its progress marker commit atomically. A crash
 // cannot leave a partly seeded library mistaken for a complete one.

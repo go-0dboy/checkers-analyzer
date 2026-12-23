@@ -332,18 +332,20 @@
       
       <section class="panel analysis-panel" id="analysis-panel">
         <header class="panel-head"><h2>Анализ</h2><span class="panel-hint">локальный движок</span></header>
-        <div class="analysis-actions"><button class="set-opt" id="analysis-refine">Анализировать</button></div>
-        
         <div class="analysis-body" id="analysis-body"></div>
       </section>
       
       <section class="panel review-panel" id="review-panel" hidden>
         <header class="panel-head"><h2>Разбор</h2><span class="panel-hint">Вся партия</span></header>
       <div class="review-content">
-        <div class="analysis-actions"><button class="set-opt" id="review-run">Быстрый</button><button class="set-opt" id="review-deep">Подробный</button><button class="set-opt" id="review-pause" disabled>Пауза</button></div>
-        <progress id="review-progress" value="0" max="1"></progress><div id="review-progress-label" class="set-hint">Выберите режим разбора</div>
+        <progress class="set-range" id="review-progress" value="0" max="1" aria-label="Прогресс разбора"></progress>
+        <div class="set-speed-head">
+          <span id="review-progress-label" class="set-hint">Выберите режим разбора</span>
+          <div class="set-grid"><button class="nt-btn" id="review-run" title="Быстрый разбор" aria-label="Быстрый разбор"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 2-9 12h7l-1 8 10-12h-7l1-8z"/></svg></button><button class="nt-btn" id="review-detail" title="Подробный разбор" aria-label="Подробный разбор"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4M8 10.5h5"/></svg></button><button class="nt-btn" id="review-deep" title="Глубокий разбор" aria-label="Глубокий разбор"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><circle cx="10.5" cy="10.5" r="2.5"/><path d="m16 16 4 4"/></svg></button><button class="nt-btn danger" id="review-pause" title="Отменить разбор" aria-label="Отменить разбор" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+        </div>
         <div id="review-summary"></div>
-        <button class="set-opt" id="review-next-error" disabled hidden>Следующая ошибка</button><div id="review-list"></div><details class="set-hint"><summary>График оценки партии</summary><svg id="review-graph" viewBox="0 0 320 80" role="img" aria-label="График преимущества белых"></svg></details><details class="set-hint"><summary>Как оцениваются ходы</summary>Движок сравнивает сыгранный и лучший ход в одной позиции на одинаковой завершённой глубине. Плохой ход: потеря оценки более 0,40 либо ухудшение найденного исхода. Отличный: единственное сильное продолжение. Лучший: практически равен лучшему варианту. Теоретический: сильный ход из дебютной книги. Обычные, вынужденные и небольшие неточности не отмечаются. Если глубины не хватило, ошибка может обнаружиться при подробном разборе; точный исход подтверждает только база или конец партии.</details>
+        <button class="set-opt" id="review-next-error" disabled hidden>Следующая ошибка</button>
+        <div id="review-list"></div>
       </div>
       </section>
     </aside>
@@ -449,10 +451,16 @@
         </section>
         <section class="set-section" id="library-import-settings">
           <h4>Библиотека партий</h4>
-        <span id="master-count">0 партий</span>
-        <div class="analysis-actions"><button class="set-opt" id="master-import">Импорт PDN</button><button class="set-opt" id="master-stop" disabled>Остановить</button></div>
-        <label class="set-row"><span>Кодировка PDN</span><select class="gdb-base-select" id="master-encoding"><option value="auto">Авто</option><option value="utf-8">UTF-8</option><option value="windows-1251">Windows-1251</option><option value="utf-16le">UTF-16 LE</option></select></label><input type="file" id="master-file" accept=".pdn,.txt" hidden><progress id="master-progress" value="0" max="1"></progress>
-        <div id="master-status" class="set-hint">Партии добавляются в библиотеку, хранятся на устройстве. Повторный импорт пропускает дубликаты.</div>
+          <label class="set-row"><span class="set-speed-label">Кодировка PDN</span><select class="gdb-base-select" id="master-encoding"><option value="auto">Авто</option><option value="utf-8">UTF-8</option><option value="windows-1251">Windows-1251</option><option value="utf-16le">UTF-16 LE</option></select></label>
+          <input type="file" id="master-file" accept=".pdn,.txt" hidden>
+          <div class="set-speed">
+            <progress class="set-range" id="master-progress" value="0" max="1" aria-label="Прогресс импорта"></progress>
+            <div class="set-speed-head">
+              <span class="set-speed-label">Всего партий</span><output class="set-speed-val" id="master-count">…</output>
+              <div class="set-grid"><button class="nt-btn" id="master-import" title="Загрузить PDN" aria-label="Загрузить PDN"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button class="nt-btn danger" id="master-stop" title="Остановить импорт" aria-label="Остановить импорт" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+            </div>
+          </div>
+          <div id="master-status" class="set-hint" role="status" hidden></div>
         </section>
         <section class="set-section">
           <h4>Поведение</h4>

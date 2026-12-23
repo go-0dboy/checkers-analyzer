@@ -40,15 +40,18 @@ del raw,compact
 # packaging-only; the original repository archive is unchanged.
 manifest=json.loads((root / "data/manifest.json").read_text())
 new_files=[]
+library_count=0
 for f in manifest["library"]:
     original=root / "data" / f
     games=json.loads(original.read_text())["games"]
+    library_count+=len(games)
     for start in range(0,len(games),128):
         name=f"library-{len(new_files):04d}.json"
         (out/"data"/name).write_text(json.dumps({"games":games[start:start+128]},ensure_ascii=False,separators=(",",":")))
         new_files.append(name)
     (out/"data"/f).unlink()
     del games
+assert manifest["libraryCount"]==library_count
 manifest["library"]=new_files
 (out/"data/manifest.json").write_text(json.dumps(manifest,ensure_ascii=False))
 html = (root / "index.html").read_text()

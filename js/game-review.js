@@ -1,14 +1,18 @@
 import {mainLine,reviewKey,positionKey} from './analysis-cache.js';
 import {idbGet,idbPut} from './idb.js';
-import {isError,displayScore,whiteShare,visibleGrade,REVIEW_QUALITY} from './move-quality.js';
+import {isError,displayScore,visibleGrade,REVIEW_QUALITY} from './move-quality.js';
 import {moveToString} from './rules.js';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export function reviewOptions(opts,mode){
+ const budget=opts.timeMs;const timeMs=mode==='quick'?Math.min(700,Math.max(1,Math.floor(budget/3))):mode==='deep'?Math.min(10000,budget*3):budget;
+ return {...opts,lines:Math.max(3,opts.lines),timeMs};
+}
 export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect,onExamples,beforeRun}){
  const panel=$('#review-panel'),list=$('#review-list'),progress=$('#review-progress'),summary=$('#review-summary');
  let report=null,nodes=[],running=false,worker=null,request=0,generation=0,persistKey=null,active=false;
  let pendingReject=null,stage=null,loading=false;
- const optsFor=mode=>({...getOptions(),lines:Math.max(3,getOptions().lines),timeMs:mode==='quick'?Math.min(700,getOptions().timeMs):getOptions().timeMs});
+ const optsFor=mode=>reviewOptions(getOptions(),mode);
  const setProgress=(done,total,n=0)=>{
    progress.max=Math.max(1,total);progress.value=done;
    $('#review-progress-label').textContent=Math.floor(done)+' / '+total+' · '+n.toLocaleString()+' узл.';
@@ -34,17 +38,15 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
      const counts=Object.keys(REVIEW_QUALITY).map(type=>({type,w:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='w').length,b:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='b').length}));
      summary.insertAdjacentHTML('beforeend','<div class="review-counts">'+counts.map(c=>'<span class="review-category" data-quality="'+c.type+'">'+REVIEW_QUALITY[c.type].label+' <em>'+c.w+' / '+c.b+'</em></span>').join('')+'</div>');
    }
-   const points=rows.map((r,i)=>r?.result?[(i/Math.max(1,nodes.length-1))*320,80-whiteShare(r.result.scoreWhite)*.8]:null).filter(Boolean);
-   $('#review-graph').innerHTML='<path d="M0 40H320" class="review-axis"/>'+ (points.length?'<polyline points="'+points.map(p=>p.join(',')).join(' ')+'" class="review-curve"/>':'');
    list.innerHTML=rows.map((r,i)=>{
      const g=visibleGrade(r?.grade);if(!g||!nodes[i+1])return '';
      const move=moveToString(nodes[i+1].move),title=Math.floor((nodes[i].state.plies||0)/2+1)+(nodes[i].state.turn==='w'?'.':'…')+' '+move;
-     return '<div class="review-entry" data-quality="'+g.category+'"><button class="review-detail" data-review-index="'+i+'"><span>'+esc(title)+'</span><span>'+esc(g.label)+'</span><small>Лучший: '+esc(g.bestSan)+' · '+displayScore(g.playedWhite)+' → '+displayScore(g.bestWhite)+' · '+(g.exact?'точно':'гл. '+g.depth)+'</small></button><button class="icon-btn review-examples" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div><details class="review-variants"><summary>Продолжения</summary><div>Лучший: '+esc(g.bestPV||g.bestSan)+'</div><div>Сыгранный: '+esc(g.playedPV||move)+'</div></details>';
+     return '<div class="review-entry" data-quality="'+g.category+'"><button class="review-detail" data-review-index="'+i+'"><span>'+esc(title)+'</span><span>'+esc(g.label)+'</span><small>Лучший: '+esc(g.bestSan)+' · '+displayScore(g.playedWhite)+' → '+displayScore(g.bestWhite)+' · '+(g.exact?'точно':'гл. '+g.depth)+'</small></button><button class="nt-btn" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div><details class="review-variants"><summary>Продолжения</summary><div>Лучший: '+esc(g.bestPV||g.bestSan)+'</div><div>Сыгранный: '+esc(g.playedPV||move)+'</div></details>';
 
    }).join('');
    if(report?.complete&&!list.children.length)list.innerHTML='<div class="lib-empty">Нет ходов отмечаемых категорий</div>';
    $('#review-pause').disabled=!running;$('#review-run').disabled=running||loading||history.isEmpty;
-   $('#review-deep').disabled=running||loading||history.isEmpty;
+   $('#review-detail').disabled=running||loading||history.isEmpty;$('#review-deep').disabled=running||loading||history.isEmpty;
    $('#review-next-error').disabled=!errors;$('#review-next-error').hidden=!errors;
  }
  async function load(mode){
@@ -53,7 +55,21 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    const opts=optsFor(mode);
    const key=await reviewKey(nodes,opts,mode);
    let saved=await idbGet('kv',key).catch(()=>null);
-   if(!saved&&mode==='deep'){const quickKey=await reviewKey(nodes,optsFor('quick'),'quick');const q=await idbGet('kv',quickKey).catch(()=>null);if(q?.value?.rows?.length===nodes.length)saved={value:{...q.value,mode:'deep',opts,complete:false,deepDone:[]}};}
+   if(!saved){
+     const oldOpts={...getOptions(),lines:Math.max(3,getOptions().lines),timeMs:mode==='quick'?Math.min(700,getOptions().timeMs):getOptions().timeMs};
+     const legacyMode=mode==='quick'?'quick':'deep';
+     if(mode!=='deep'){
+       const legacy=await idbGet('kv',await reviewKey(nodes,oldOpts,legacyMode)).catch(()=>null);
+       if(legacy?.value?.rows?.length===nodes.length)saved={value:{...legacy.value,mode,opts}};
+     }
+   }
+   if(!saved&&mode!=='quick'){
+     const lower=mode==='deep'?['detail','legacy-detail','quick']:['quick'];
+     for(const previous of lower){
+       const oldKey=await reviewKey(nodes,optsFor(previous==='legacy-detail'?'detail':previous),previous==='legacy-detail'?'deep':previous),q=await idbGet('kv',oldKey).catch(()=>null);
+       if(q?.value?.rows?.length===nodes.length&&q.value.rows.some(Boolean)){saved={value:{...q.value,mode,opts,complete:false,deepDone:[]}};break;}
+     }
+   }
    if(token!==generation||!belongs())return false;
    persistKey=key;
    report=saved?.value?.rows?.length===nodes.length?saved.value:{mode,opts,rows:Array(nodes.length).fill(null),deepDone:[],complete:false};
@@ -84,6 +100,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    if(!running)return;
    running=false;stage=null;generation++;releaseWorker();pendingReject?.(new Error('paused'));pendingReject=null;
    draw();setProgress(report?.rows.filter(Boolean).length||0,nodes.length);
+   $('#review-progress-label').textContent='Разбор остановлен';
    onUpdate();
  }
  async function run(mode){
@@ -94,15 +111,16 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    if(!belongs())return;
    stopLive();running=true;draw();const token=++generation;
    try{
-     const quick={...report.opts,timeMs:Math.min(700,report.opts.timeMs)};
+
      for(let i=0;i<nodes.length&&token===generation;i++){
        if(!report.rows[i]){
-         report.rows[i]=await requestPosition(i,quick,token);
+         report.rows[i]=await requestPosition(i,report.opts,token);
+         if(mode!=='quick')report.deepDone.push(i);
          await save();if(token!==generation)break;mark();draw();
        }
        setProgress(i+1,nodes.length);
      }
-     if(mode==='deep'&&token===generation){
+     if(mode!=='quick'&&token===generation){
        const candidates=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>row&&!row.result.exact&&!row.result.over&&!report.deepDone.includes(i)&&row.result.depth<report.opts.depth);
        stage={done:0,total:candidates.length};
        for(const {i} of candidates){
@@ -135,13 +153,14 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
      loading=true;draw();
      try{
        const loaded=await load('deep');
-       if(loaded&&!report?.rows.some(Boolean))await load('quick');
+       if(loaded&&!report?.rows.some(Boolean)){await load('detail');if(!report?.rows.some(Boolean))await load('quick');}
      }catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}
      finally{loading=false;}
    }
    draw();
  }
  $('#review-run').addEventListener('click',()=>run('quick'));
+ $('#review-detail').addEventListener('click',()=>run('detail'));
  $('#review-deep').addEventListener('click',()=>run('deep'));
  $('#review-pause').addEventListener('click',pause);
  $('#review-next-error').addEventListener('click',nextError);

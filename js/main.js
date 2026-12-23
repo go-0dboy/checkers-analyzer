@@ -29,7 +29,7 @@ import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey } from './analysis-cache.js';
-import { displayScore, whiteShare, QUALITY, visibleGrade } from './move-quality.js';
+import { displayScore, whiteShare, QUALITY } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
 import { initGameReview } from './game-review.js';
 import { initMasterUI } from './master-ui.js';
@@ -917,9 +917,9 @@ function scheduleAnalysis(force=false){
   const fen=stateToFEN(state),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
   const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parent.state,state,gradeOpts):null;
   if(force){positionCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
-  // A fresh standard initial position is idle until a move or explicit request.
+  // A fresh standard initial position is idle until a move.
   if(!force&&!parent&&fen===stateToFEN(initialState())&&!positionCache.has(pkey)&&!reviewUI?.lookup(history.current)?.result){
-    $('#analysis-body').innerHTML='<div class="lib-empty">Сделайте первый ход или нажмите «Анализировать».</div>';return;
+    $('#analysis-body').innerHTML='<div class="lib-empty">Сделайте первый ход.</div>';return;
   }
   if(opts.knowledge){
     try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[];}catch(e){console.warn('Статистика:',e);}
@@ -967,25 +967,21 @@ function doAnalysis(id,job){
 const fmtScore=displayScore;
 function renderAnalysis() {
   const body=$('#analysis-body');if(!body)return;
-  const r=lastAi.result,g=visibleGrade(lastAi.grade);
+  const r=lastAi.result;
   if(!r){drawAiArrow();return;}
   const p=r.scoreWhite/100;
   const who=r.over?('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья')):r.scoreWhite>90000?'выигрыш белых':r.scoreWhite<-90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
-  let html=`<div class="ai-eval"><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}</span></div>
-   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="position-black-label">Ч</span></div>`;
-  if(g){
-    const loss=g.decisive?(g.loss?'исход потерян':'исход сохранён'):'−'+(g.loss/100).toFixed(2);
-    html+=`<div class="ai-grade ${esc(g.cls)}" data-quality="${esc(g.category)}"><strong>${esc(g.playedSan)} · ${esc(g.label)}</strong><span class="ai-grade-loss">${loss}</span><small>Лучший: ${esc(g.bestSan)} · ${fmtScore(g.bestWhite)}; сыграно: ${fmtScore(g.playedWhite)} · ${g.exact?'точно':'гл. '+g.depth}</small><details class="ai-grade-detail"><summary>Варианты</summary><div>Лучший: ${esc(g.bestPV||g.bestSan)}</div><div>Сыгранный: ${esc(g.playedPV||g.playedSan)}</div></details><button class="set-opt ai-best-prev">К предыдущей позиции</button></div>`;
-  }
+  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}</span></div>
+   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${fmtScore(r.scoreWhite)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="position-black-label">Ч</span></div>`;
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
   const mb = (lastAi.book || []).find((b) => b.from === l.move.from && b.to === l.move.to);
-  const ms = (lastAi.stats || []).find((s) => normalizedMove(s.mv||'')===normalizedMove(l.san));
-  const master=lastAi.masters.find(x=>x.move===normalizedMove(l.san));
-  const masterBadge=master?`<button class="ai-badge stat ai-master-link" data-master-move="${esc(l.san)}" title="Партии в библиотеке">${master.total} парт.</button>`:'';
-  const known=ms?ms.w+ms.d+ms.l:0;
-  const badges = masterBadge+(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
-    (ms ? `<span class="ai-badge stat" title="В базах: ${ms.total} партий (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown||0})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
+  const records = [...lastAi.stats.filter(s=>normalizedMove(s.mv||'')===normalizedMove(l.san)),
+    ...lastAi.masters.filter(s=>s.move===normalizedMove(l.san))];
+  const ms=records.reduce((a,s)=>{for(const k of ['total','w','d','l','unknown'])a[k]+=s[k]||0;return a;},{total:0,w:0,d:0,l:0,unknown:0});
+  const known=ms.w+ms.d+ms.l;
+  const badges=(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
+    (ms.total ? `<span class="ai-badge stat" title="В базах: ${ms.total} записей (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
   return `<div class="ai-line" data-ai="${i}" title="Сыграть ход ${l.san}">` +
     `<span class="ai-n">${i + 1}.</span><b class="ai-mv">${l.san}</b><span class="ai-ls">${fmtScore(l.scoreWhite)}</span>` +
     `<span class="ai-sub">${badges}<span class="ai-pv">${l.pv}</span></span></div>`;
@@ -996,14 +992,6 @@ function renderAnalysis() {
 }
 
 $('#analysis-body')?.addEventListener('click',(e)=>{
-  const masterLink=e.target.closest('[data-master-move]');if(masterLink){openPanel('library-panel');libraryUI?.showMove(masterLink.dataset.masterMove);return;}
-  if(e.target.closest('.ai-best-prev')&&history.current.parent&&lastAi.grade){
-    const g=lastAi.grade,parent=history.current.parent;
-    history.goToNode(parent);
-    const move=g.bestMove;
-    if(move){showToast('Лучший: '+g.bestSan+(g.bestPV?' · '+g.bestPV:''));}
-    return;
-  }
   const line = e.target.closest('.ai-line[data-ai]'); if (!line) return;
   const l = lastAi.result?.lines?.[Number(line.dataset.ai)];
   if (l?.move && lastAi.fen === stateToFEN(history.currentState)) playAiMove(l.move);
@@ -1060,7 +1048,6 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
   reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n),onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
-  $('#analysis-refine').addEventListener('click',()=>scheduleAnalysis(true));
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
