@@ -804,12 +804,13 @@ window.addEventListener('keydown', (e) => {
 
 /* ── ИИ-анализ (локальный движок в воркере, устойчивый к ошибкам) ── */
 let workerUnavailable=false,aiWorker=null,aiSeq=0,aiTimer=null,pendingFen=null,aiPending=0;
-let requestedTb4=null,tb4Token=0,tb4Ready=false;
+let workerReady=false;
 const lastAi={result:null,grade:null,book:[],stats:[]};
-const tbStatus=t=>{const el=$('#tb-status');if(el)el.textContent=t;};
-const smallStatus=t=>{const el=$('#tb-small-status');if(el)el.textContent=t;};
 function stopSearch(){
-  if(aiWorker&&aiPending>0){aiWorker.terminate();aiWorker=null;aiPending=0;tb4Ready=false;}
+  if(!aiWorker||aiPending===0)return;
+  if(workerReady){aiWorker.terminate();aiWorker=null;workerReady=false;}
+  else aiWorker.postMessage({type:'cancel'});
+  aiPending=0;
 }
 function ensureAi(){
   if(workerUnavailable)return null;
@@ -820,26 +821,20 @@ function ensureAi(){
     w.onmessage=e=>{if(aiWorker===w)onAi(e);};
     w.onerror=()=>{
       if(aiWorker!==w)return;
-      w.terminate();aiWorker=null;workerUnavailable=true;aiPending=0;tb4Ready=false;lastAi.result=null;lastAi.grade=null;
+      w.terminate();aiWorker=null;workerUnavailable=true;aiPending=0;workerReady=false;lastAi.result=null;lastAi.grade=null;
       scheduleAnalysis();
     };
-    if(requestedTb4)w.postMessage({cmd:'tb4-load',blob:requestedTb4,token:tb4Token});
     document.dispatchEvent(new CustomEvent('ai-ready'));
   }catch{aiWorker=null;workerUnavailable=true;}
   return aiWorker;
 }
 function onAi(e){
-  const {id,result,grade,error,type,token,ok}=e.data||{};
-  if(type==='tb-small'){smallStatus(ok?'Проверенная база 1–3 фигур подключена':'База 1–3 фигур недоступна; поиск работает без неё');return;}
-  if(type==='tb4-ready'&&token===tb4Token){tb4Ready=true;tbStatus('Проверенная база 4 фигур подключена');return;}
-  if(type==='tb4-error'&&token===tb4Token){
-    requestedTb4=null;tb4Ready=false;tbStatus('Ошибка базы 4 фигур: '+error);
-    aiWorker?.postMessage({cmd:'tb4-clear'});return;
-  }
+  const {id,result,grade,error,type}=e.data||{};
+  if(type==='ready'){workerReady=true;if(aiPending>0)$('#analysis-body').textContent='Считаем…';return;}
   if(id!==aiSeq)return;
   aiPending=Math.max(0,aiPending-1);
   if(pendingFen!==stateToFEN(history.currentState))return;
-  if(error){$('#analysis-body').textContent='Ошибка анализа: '+error;drawAiArrow();return;}
+  if(error){aiPending=0;$('#analysis-body').textContent='Ошибка анализа: '+error;drawAiArrow();return;}
   if(result){lastAi.result=result;lastAi.fen=pendingFen;}
   if(grade!==undefined)lastAi.grade=grade;
   renderAnalysis();
@@ -848,7 +843,6 @@ function scheduleAnalysis(){
   clearTimeout(aiTimer);aiSeq++;stopSearch();
   lastAi.result=null;lastAi.grade=null;lastAi.fen=null;drawAiArrow();
   if(mode==='setup'||$('#analysis-panel')?.hidden||!analysisPrefs(loadPrefs()).enabled){
-    if(requestedTb4&&!tb4Ready)ensureAi();
     if($('#analysis-body'))$('#analysis-body').textContent='Анализ отключён или панель скрыта';
     return;
   }
@@ -870,21 +864,11 @@ async function doAnalysis(id){
   const gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
   if(ensureAi()){
     aiPending=parent&&opts.grade?2:1;
-    aiWorker.postMessage({id,type:'analyze',state,opts});
-    if(parent&&opts.grade)aiWorker.postMessage({id,type:'grade',before:parent.state,after:state,opts:gradeOpts});
+    if(!workerReady)body.textContent='Загрузка встроенных баз…';
+    aiWorker.postMessage({id,type:'analyze',state,opts,before:parent&&opts.grade?parent.state:null,gradeOpts});
   }else{
-    // Same engine, same limits. No second evaluator or search implementation.
-    try{
-      const [ai,tb]=await Promise.all([import('./ai.js'),import('./verified-tablebase.js')]);
-      const ok=await tb.initializeTablebase();
-      smallStatus(ok?'Проверенная база 1–3 фигур подключена':'База 1–3 фигур недоступна');
-      if(requestedTb4&&!tb4Ready){await tb.installDense4(requestedTb4);tb4Ready=true;tbStatus('Проверенная база 4 фигур подключена');}
-      if(!requestedTb4)tb.clearDense4();
-      if(id!==aiSeq)return;
-      lastAi.result=ai.analyze(state,opts);lastAi.fen=fen;
-      lastAi.grade=parent&&opts.grade?ai.gradeMove(parent.state,state,gradeOpts):null;
-      renderAnalysis();
-    }catch(err){if(id===aiSeq)body.textContent='Ошибка анализа: '+err.message;}
+    // Do not freeze the UI for up to 10 seconds with a main-thread fallback.
+    body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
   }
 }
 
@@ -895,14 +879,14 @@ function renderAnalysis() {
   if (!r) { drawAiArrow(); return; }
   if (r.over) { body.innerHTML = `<div class="lib-empty">Партия окончена${r.winner ? ' · победа ' + (r.winner === 'w' ? 'белых' : 'чёрных') : ' · ничья'}</div>`; drawAiArrow(); return; }
   const p = r.scoreWhite / 100;
-  const who=r.scoreWhite>90000?'выигрыш белых':r.scoreWhite< -90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':'равная борьба';
-  let html = `<div class="ai-eval"><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="ai-who">${who}</span><span class="ai-meta">${r.depth ? "глубина " + r.depth : "статическая оценка"} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}</span></div>`;
+  const who=r.scoreWhite>90000?'выигрыш белых':r.scoreWhite< -90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
+  let html = `<div class="ai-eval"><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth ? "глубина " + r.depth : "статическая оценка"} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}</span></div>`;
   if (g) {
     const delta = -g.loss;
     const pos = 50 + Math.max(-1, Math.min(1, delta / 200)) * 50;
     const cls = g.loss <= 15 ? 'good' : g.loss <= 40 ? 'ok' : g.loss <= 90 ? 'bad' : 'blunder';
     const val = (delta > 0 ? '+' : '') + (delta / 100).toFixed(2);
-    html += `<div class="ai-movebar ${cls}" title="Изменение оценки последним ходом"><span class="ai-movebar-mark" style="left:${pos.toFixed(1)}%"></span></div><div class="ai-movebar-note">${val} · ${g.label} (гл. ${g.depth})${g.loss > 40 && g.bestSan ? ` · сильнее ${g.bestSan}` : ''}</div>`;
+    html += `<div class="ai-movebar ${cls}" title="Изменение оценки последним ходом"><span class="ai-movebar-mark" style="left:${pos.toFixed(1)}%"></span></div><div class="ai-movebar-note">${val} · ${g.label} (${g.exact?'точно':'гл. '+g.depth})${g.loss > 40 && g.bestSan ? ` · сильнее ${g.bestSan}` : ''}</div>`;
   }
   
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
@@ -964,39 +948,6 @@ function drawAiArrow() {
 window.addEventListener('resize', () => drawAiArrow());
 
 
-
-/* ── Только проверенные базы выбранного движка ── */
-async function connectVerified4(blob){
-  stopSearch();
-  requestedTb4=blob;const token=++tb4Token;tb4Ready=false;
-  tbStatus('Проверка базы 4 фигур…');
-  if(aiWorker)aiWorker.postMessage({cmd:'tb4-load',blob,token});
-  else if(!ensureAi()){
-    try{
-      const tb=await import('./verified-tablebase.js');
-      await tb.installDense4(blob);
-      if(token!==tb4Token)return;
-      tb4Ready=true;tbStatus('Проверенная база 4 фигур подключена');
-    }catch(err){if(token===tb4Token){requestedTb4=null;tbStatus('Ошибка базы 4 фигур: '+err.message);}}
-  }
-  scheduleAnalysis();
-}
-$('#tb-bundled4')?.addEventListener('click',async e=>{
-  const button=e.currentTarget;button.disabled=true;
-  try{
-    tbStatus('Чтение встроенной базы 4 фигур…');
-    const r=await fetch('data/01-endgames-4.jstb2');
-    if(!r.ok)throw new Error('Встроенная база недоступна');
-    connectVerified4(await r.blob());
-  }catch(err){tbStatus(err.message);showToast(err.message,'error');}
-  finally{button.disabled=false;}
-});
-$('#tb-import')?.addEventListener('change',e=>{
-  const f=e.target.files?.[0];e.target.value='';if(f)connectVerified4(f);
-});
-$('#tb-clear4')?.addEventListener('click',()=>{
-  requestedTb4=null;tb4Token++;tb4Ready=false;aiWorker?.postMessage({cmd:'tb4-clear'});tbStatus('База 4 фигур отключена');scheduleAnalysis();
-});
 
 /* ── запуск ── */
 (function boot() {

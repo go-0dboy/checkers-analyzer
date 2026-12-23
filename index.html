@@ -459,12 +459,18 @@
   <label class="set-check"><input type="checkbox" data-pref="aiGrade"> Оценивать предыдущий ход (отдельный расчёт до 0,7 с)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiKnowledge"> Показывать статистику дебютов и партий (не менять оценку)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiArrow"> Стрелка лучшего хода на доске</label>
-  <label class="set-row"><span class="set-speed-label">Максимальная глубина (полуходов)</span>
-    <input type="number" class="gdb-base-select" id="ai-depth" min="1" max="32" step="1" value="12"></label>
-  <label class="set-row"><span class="set-speed-label">Вариантов (MultiPV)</span>
-    <select id="ai-lines" class="gdb-base-select"><option>1</option><option>3</option><option>5</option><option>8</option><option>12</option></select></label>
-  <label class="set-row"><span class="set-speed-label">Таблица транспозиций (МБ)</span>
-    <select id="ai-hash" class="gdb-base-select"><option>4</option><option>8</option><option>16</option><option>32</option></select></label>
+  <div class="set-speed">
+    <div class="set-speed-head"><label class="set-speed-label" for="ai-depth">Максимальная глубина (полуходов)</label><output class="set-speed-val" id="ai-depth-val" for="ai-depth">12</output></div>
+    <input type="range" class="set-range" id="ai-depth" min="1" max="64" step="1" value="12">
+  </div>
+  <div class="set-speed">
+    <div class="set-speed-head"><label class="set-speed-label" for="ai-lines">Вариантов (MultiPV)</label><output class="set-speed-val" id="ai-lines-val" for="ai-lines">8</output></div>
+    <input type="range" class="set-range" id="ai-lines" min="1" max="12" step="1" value="8">
+  </div>
+  <div class="set-speed">
+    <div class="set-speed-head"><label class="set-speed-label" for="ai-hash">Таблица транспозиций</label><output class="set-speed-val" id="ai-hash-val" for="ai-hash">8 МБ</output></div>
+    <input type="range" class="set-range" id="ai-hash" min="0" max="3" step="1" value="1" aria-valuetext="8 МБ">
+  </div>
   <div class="set-speed">
     <div class="set-speed-head"><span class="set-speed-label">Лимит времени на позицию</span><span class="set-speed-val" id="ai-time-val">1.2 с</span></div>
     <input type="range" class="set-range" id="ai-time-range" min="300" max="10000" step="100">
@@ -472,17 +478,7 @@
   </div>
 </section>
 
-<section class="set-section">
-  <h4>Проверенные эндшпильные базы · JS 0.4.1</h4>
-  <label class="set-check"><input type="checkbox" data-pref="aiTablebase"> Использовать базы в поиске</label>
-  <div class="set-hint" id="tb-small-status">Проверка базы 1–3 фигур…</div>
-  <div class="set-grid">
-    <label class="set-opt">Импорт базы 4 фигур<input type="file" id="tb-import" accept=".jstb2" hidden></label>
-    <button type="button" class="set-opt" id="tb-clear4">Отключить 4 фигуры</button>
-  </div>
-  <div class="set-hint" id="tb-status">База 4 фигур не подключена</div>
-  <div class="set-hint">Принимается только проверенная база JSTBD201 из релиза JS 0.4.1. 1–3 фигуры входят в программу.</div>
-</section>
+
 
         <section class="set-section">
           <h4>Панели · анализ партии</h4>

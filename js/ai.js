@@ -25,32 +25,60 @@ function pvText(state,pv,max=8){
 }
 export function evaluate(state){const p=toPosition(state);return (state.turn==='w'?1:-1)*evaluator(p);}
 function getSearcher(opts,clock){
-  const k=opts.hashMb+':'+(opts.useTablebase?tablebaseRevision():-1);
-  if(k!==searchKey){searcher=new rd.Searcher(opts.hashMb,evaluator,{tablebase:opts.useTablebase?verifiedTablebase:null});searchKey=k;}
+  const k=opts.hashMb+':'+tablebaseRevision();
+  if(k!==searchKey){searcher=new rd.Searcher(opts.hashMb,evaluator,{tablebase:verifiedTablebase});searchKey=k;}
   else if(lastClock!==clock)searcher.clear(true);
   lastClock=clock;
   return searcher;
 }
-function scoreFallback(p,m,useTablebase){
+// Score a child directly, without creating a searcher or touching its TT.
+function exactChild(p,m){
   p.doMove64(m.lo,m.hi);
   try {
     const list=new rd.MoveList();rd.generateAllMoves(p,p.sideToMove,list);
-    if(!list.count)return 99999;
-    const tb=useTablebase?verifiedTablebase.probeScore(p,1):null;
-    return tb?-tb.score:-evaluator(p);
+    if(!list.count)return {score:99999,tb:false};
+    if(p.reversiblePly>=30)return {score:0,tb:false};
+    const tb=verifiedTablebase.probeScore(p,1);
+    return tb?{score:tb.score===0?0:-tb.score,tb:true}:null;
   }finally{p.undoMove();}
 }
+function scoreFallback(p,m){
+  const exact=exactChild(p,m);
+  if(exact)return exact.score;
+  p.doMove64(m.lo,m.hi);
+  try {return -evaluator(p);}
+  finally{p.undoMove();}
+}
 function fullAnalysis(state,options={},single=false){
-  const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines,useTablebase}=opts;
+  const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines}=opts;
   const start=performance.now(),deadline=start+budget;
   const p=toPosition(state),sign=state.turn==='w'?1:-1;
-  const common={engine:'Russian Draughts JS 0.4.1',evaluator:'strategic',hashMb:opts.hashMb,useTablebase};
+  const common={engine:'Russian Draughts JS 0.4.1',evaluator:'strategic',hashMb:opts.hashMb};
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',scoreWhite:-sign*100000,lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
+  const resolved=new Map();
+  // A root with <=4 pieces (or a forced capture into the base) is often
+  // completely solved by its children. Exact results must not be searched
+  // repeatedly to the requested depth. A missing/clock-incompatible record
+  // is not a draw and is never advertised as exact.
+  if(rd.popcount(p.allPieces())<=4||root.some(m=>m.hi)){
+    for(const m of root){
+      if(rd.popcount(p.allPieces())-rd.popcount(m.hi)>4)continue;
+      const exact=exactChild(p,m);
+      if(exact)resolved.set(key(m.lo,m.hi),exact);
+    }
+    if(resolved.size===root.length){
+      const ranked=root.map(m=>({...m,...resolved.get(key(m.lo,m.hi))})).sort((a,b)=>b.score-a.score);
+      const allLines=ranked.map(m=>({move:m.move,san:moveToString(m.move),scoreWhite:sign*m.score||0,pv:moveToString(m.move)}));
+      return {...common,source:ranked.some(m=>m.tb)?'tablebase':'terminal',exact:true,over:false,
+        scoreWhite:allLines[0].scoreWhite,lines:allLines.slice(0,lines),allLines,depth:0,nodes:0,
+        tbHits:ranked.filter(m=>m.tb).length,timeMs:performance.now()-start};
+    }
+  }
   const s=getSearcher(opts,p.reversiblePly);
   // Single-PV uses the engine's native PVS/aspiration search. For move
   // grading and MultiPV, compare all candidates at a completed common depth.
-  if(single&&lines===1&&performance.now()<deadline){
+  if(single&&lines===1&&!resolved.size&&performance.now()<deadline){
     const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now())});
     nodes=r.nodes||0;tbHits=r.tbHits||0;
     const m=root.find(x=>x.lo===r.moveLo&&x.hi===r.moveHi);
@@ -64,6 +92,8 @@ function fullAnalysis(state,options={},single=false){
   for(let d=1;d<=top;d++){
     const round=[];
     for(const m of root){
+      const known=resolved.get(key(m.lo,m.hi));
+      if(known){round.push({...m,score:known.score,pv:[m]});if(known.tb&&d===1)tbHits++;continue;}
       const left=deadline-performance.now();if(left<=0)break;
       const r=s.searchRootMove(p,m.lo,m.hi,d,left);
       nodes+=r.nodes||0;tbHits+=r.tbHits||0;
@@ -77,7 +107,7 @@ function fullAnalysis(state,options={},single=false){
   }
   // A tight budget can fail before depth 1. Return a clearly marked static
   // ordering, never fabricate searched depth or use it to grade a move.
-  if(!best)best=root.map(m=>({...m,score:scoreFallback(p,m,useTablebase),pv:[m]})).sort((a,b)=>b.score-a.score);
+  if(!best)best=root.map(m=>({...m,score:scoreFallback(p,m),pv:[m]})).sort((a,b)=>b.score-a.score);
   const cap=lines;
   const allLines=best.map((r,i)=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,pv:i<cap?pvText(state,r.pv):''}));
   return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,lines:allLines.slice(0,cap),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
@@ -88,7 +118,7 @@ export function analyze(state,opts={},_extra=null){
 export function gradeMove(before,after,opts={}){
   if(before.turn===after.turn)return null;
   const result=fullAnalysis(before,opts);
-  if(!result.depth||!result.allLines.length)return null;
+  if((!result.depth&&!result.exact)||!result.allLines.length)return null;
   const actual=result.allLines.find(l=>{const s=makeMove(before,l.move);return s.turn===after.turn&&s.board.every((p,i)=>p===after.board[i]);});
   if(!actual)return null;
   const best=result.allLines[0],sign=before.turn==='w'?1:-1;
@@ -98,5 +128,5 @@ export function gradeMove(before,after,opts={}){
     loss=outcome(best.scoreWhite)>outcome(actual.scoreWhite)?400:0;
   }
   const [label,cls]=loss<=15?['на уровне лучшего','good']:loss<=40?['небольшая потеря','ok']:loss<=90?['потеря оценки','bad']:['существенная потеря','blunder'];
-  return {loss,label,cls,bestSan:best.san,depth:result.depth};
+  return {loss,label,cls,bestSan:best.san,depth:result.depth,exact:result.exact===true};
 }

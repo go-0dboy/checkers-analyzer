@@ -21,26 +21,34 @@ export async function installSmall(bytes){
   if(bytes.byteLength!==651008||await sha(bytes)!==SMALL_HASH)throw new Error('Неверная контрольная сумма базы 1–3 фигур');
   small=new Uint8Array(bytes);revision++;
 }
+async function fetchVerifiedBytes(path,rawLength){
+  const r=await fetch(new URL(path,import.meta.url));
+  if(!r.ok)throw new Error('Не удалось загрузить встроенную базу');
+  let bytes=await r.arrayBuffer();
+  if(bytes.byteLength!==rawLength){
+    // Web distribution is gzip; Android uses raw assets (APK compression).
+    bytes=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  }
+  if(bytes.byteLength!==rawLength)throw new Error('Неверный размер встроенной базы');
+  return bytes;
+}
 export function initializeTablebase(){
   if(!loading)loading=(async()=>{
-    const r=await fetch(new URL('../data/rd-tb-123.gz',import.meta.url));
-    if(!r.ok)throw new Error('База 1–3 фигур недоступна');
-    let bytes=await r.arrayBuffer();
-    if(bytes.byteLength!==651008)bytes=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-    await installSmall(bytes);
-  })().then(()=>true).catch(e=>{console.warn('verified tablebase:',e);return false;});
+    await installSmall(await fetchVerifiedBytes('../data/rd-tb-123.gz',651008));
+    await installDense4(await fetchVerifiedBytes('../data/rd-tb-4.gz',55234624));
+    return true;
+  })().catch(e=>{loading=null;throw e;});
   return loading;
 }
 export async function verifyDense4(blob){
-  if(blob.size!==55234624)throw new Error('Нужен проверенный файл 01-endgames-4.jstb2 из релиза v0.4.1');
-  const bytes=await blob.arrayBuffer();
+  if((blob.byteLength??blob.size)!==55234624)throw new Error('Нужен проверенный файл 01-endgames-4.jstb2 из релиза v0.4.1');
+  const bytes=blob instanceof ArrayBuffer?blob:await blob.arrayBuffer();
   if(await sha(bytes)!==DENSE4_HASH)throw new Error('Контрольная сумма четырёхфигурной базы не совпадает');
   const h=new DataView(bytes);
   if(new TextDecoder().decode(new Uint8Array(bytes,0,8))!=='JSTBD201'||h.getUint32(12,true)!==4||h.getUint32(40,true)!==1||h.getUint32(44,true)!==2)throw new Error('Неподдерживаемая база');
   return h;
 }
 export async function installDense4(blob){const next=await verifyDense4(blob);dense4=next;revision++;}
-export function clearDense4(){if(dense4){dense4=null;revision++;}}
 export const verifiedTablebase={
   maxPieces:4,
   probeScore(position,ply=0){

@@ -5,7 +5,7 @@
  * поведение: автоход, автобой, скорость автобоя (слайдер).
  */
 import { savePrefs, loadPrefs } from './storage.js';
-import { analysisPrefs } from './analysis-options.js';
+import { analysisPrefs, HASH_SIZES } from './analysis-options.js';
 import { THEME_IDS, BOARD_IDS, updateThemeMenu, updateBoardMenu } from './themes.js';
 
 const DEFAULT_PANELS = { players: false, notation: true, library: true, openings: true, gamesdb: true, setupTags: true, setupFen: true, analysis: true };
@@ -64,21 +64,26 @@ export function initSettings() {
     savePrefs(cb.dataset.auto === 'move' ? { autoMove: cb.checked } : { autoCapture: cb.checked });
   }));
   
-  const depthInput=modal.querySelector('#ai-depth');
-  const linesInput=modal.querySelector('#ai-lines');
-  const hashInput=modal.querySelector('#ai-hash');
+  const sliders=[
+    {id:'ai-depth',pref:'analysisDepth',read:p=>p.depth,value:Number,label:v=>String(v)},
+    {id:'ai-lines',pref:'aiLines',read:p=>p.lines,value:Number,label:v=>String(v)},
+    {id:'ai-hash',pref:'aiHashMb',read:p=>HASH_SIZES.indexOf(p.hashMb),value:v=>HASH_SIZES[Number(v)],label:v=>v+' МБ'},
+  ].map(s=>({...s,input:modal.querySelector('#'+s.id),output:modal.querySelector('#'+s.id+'-val')}));
+  function showSlider(s){
+    const label=s.label(s.value(s.input.value));
+    s.output.textContent=label;s.input.setAttribute('aria-valuetext',label);
+  }
   function syncSearchOptions(){
     const p=analysisPrefs(loadPrefs());
-    depthInput.value=p.depth;
-    linesInput.value=[1,3,5,8,12].includes(p.lines)?p.lines:8;
-    hashInput.value=p.hashMb;
+    for(const s of sliders){s.input.value=s.read(p);showSlider(s);}
   }
-  depthInput.addEventListener('change',()=>{
-    const depth=Math.max(1,Math.min(32,Math.trunc(Number(depthInput.value)||12)));
-    savePrefs({analysisDepth:depth});syncSearchOptions();document.dispatchEvent(new CustomEvent('app:settings'));
-  });
-  linesInput.addEventListener('change',()=>{savePrefs({aiLines:Number(linesInput.value)});document.dispatchEvent(new CustomEvent('app:settings'));});
-  hashInput.addEventListener('change',()=>{savePrefs({aiHashMb:Number(hashInput.value)});document.dispatchEvent(new CustomEvent('app:settings'));});
+  for(const s of sliders){
+    s.input.addEventListener('input',()=>showSlider(s));
+    s.input.addEventListener('change',()=>{
+      savePrefs({[s.pref]:s.value(s.input.value)});
+      syncSearchOptions();document.dispatchEvent(new CustomEvent('app:settings'));
+    });
+  }
   const aiRange = modal.querySelector('#ai-time-range');
   const aiVal = modal.querySelector('#ai-time-val');
   const aiHint = modal.querySelector('#ai-time-hint');
@@ -100,7 +105,7 @@ export function initSettings() {
   });
   
 
-  const PREF_DEFAULTS = { compact: true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiGrade:true, aiTablebase:true };
+  const PREF_DEFAULTS = { compact: true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiGrade:true };
   modal.querySelectorAll('input[data-pref]').forEach((cb) => cb.addEventListener('change', () => {
     savePrefs({ [cb.dataset.pref]: cb.checked });
     document.dispatchEvent(new CustomEvent('app:settings'));

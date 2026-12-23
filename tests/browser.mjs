@@ -14,18 +14,18 @@ try{
  const ctx=await browser.newContext({viewport:{width:1440,height:900}});
  const page=await ctx.newPage(),errors=[];
  page.on('pageerror',e=>{errors.push(e.message);console.log('pageerror:',e.message)});page.on('requestfailed',r=>console.log('requestfailed:',r.url(),r.failure()));page.on('console',m=>{if(m.type()==='error')console.log('console:',m.text());});
- await page.addInitScript(()=>localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:300,aiArrow:true,aiKnowledge:true,orientFix:2,aiWeights:{adv:9999},tbDoneK:4})));
+ await page.addInitScript(()=>localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:300,aiArrow:true,aiKnowledge:true,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false})));
  await page.goto(url);await page.locator('[data-tab="analysis-panel"]').click();try{await page.locator('.ai-line').first().waitFor({timeout:15000});}catch(e){console.log('body',await page.locator('body').innerText(), 'analysis',await page.locator('#analysis-body').innerText().catch(()=>''));throw e;}
  assert.equal(await page.locator('.ai-line').count(),7);
- assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK');}),false);
+ assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK')||Object.hasOwn(p,'aiTablebase');}),false);
  await page.locator('#settings-toggle').click();
  assert.equal(await page.locator('#train-run,#tb-run,#tb-k').count(),0);
- await page.locator('#ai-lines').selectOption('3');
- await page.locator('#ai-hash').selectOption('16');
- await page.locator('#ai-depth').fill('4');await page.locator('#ai-depth').dispatchEvent('change');
+ await page.locator('#ai-lines').fill('3');
+ await page.locator('#ai-hash').fill('2');assert.equal(await page.locator('#ai-hash-val').textContent(),'16 МБ');
+ await page.locator('#ai-depth').fill('64');assert.equal(await page.locator('#ai-depth-val').textContent(),'64');await page.locator('#ai-depth').fill('4');
  await page.locator('#settings-modal [data-close]').first().click();
  await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===3);
- await page.locator('#settings-toggle').click();await page.locator('#ai-lines').selectOption('8');
+ await page.locator('#settings-toggle').click();await page.locator('#ai-lines').fill('8');
  await page.locator('#settings-modal [data-close]').first().click();
  await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
  console.log('PASS migrated prefs and effective new engine controls');
@@ -43,13 +43,15 @@ try{
  assert((await page.locator('#notation-panel').innerText()).includes('note'));
  await page.locator('[data-tab="analysis-panel"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  console.log('PASS UI PDN file import and variation/comment preservation');
- if(process.env.DENSE4){await page.locator('#tb-import').setInputFiles(process.env.DENSE4);
-  await page.waitForFunction(()=>document.querySelector('#tb-status').textContent.includes('4 фигур подключена'));
-  console.log('PASS actual verified 4-piece base imported through UI');
- }
-
+ assert.equal(await page.locator('#tb-import,#tb-clear4,#tb-status,[data-pref="aiTablebase"]').count(),0);
+ await page.locator('[data-toggle="load-menu"]').click();
+ const tbChooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
+ await (await tbChooser).setFiles({name:'endgame.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Exact"]\n[SetUp "1"]\n[FEN "W:WK29-30:BK3-4"]\n[Result "*"]\n\n*')});
+ await page.waitForFunction(()=>document.querySelector('.ai-meta')?.textContent.includes('точно по базе'));
+ assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
+ console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v11-rd041-clean');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v12-rd041-r3');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

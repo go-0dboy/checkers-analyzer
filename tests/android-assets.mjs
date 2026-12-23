@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 const root = resolve(process.argv[2] || 'android/build/stage/web');
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip'};
-const browser = await chromium.launch({args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
+const browser = await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
 try {
  const context = await browser.newContext({viewport:{width:390,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'});
  const external=[], errors=[];
@@ -24,7 +24,7 @@ try {
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(m.type()==='error')console.log('console',m.text());});
  await page.addInitScript(()=>{
-   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2,aiWeights:{adv:9999},tbDoneK:4}));
+   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
    window.saved={};
    let chunks=[];
    window.CheckersAndroid={
@@ -40,7 +40,7 @@ try {
  await page.locator('.ai-line').first().waitFor({timeout:30000});
  assert.equal(await page.locator('.ai-line').count(),7);
  assert.equal(await page.locator('#train-run,#tb-run,#tb-k').count(),0);
- assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK');}),false);
+ assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK')||Object.hasOwn(p,'aiTablebase');}),false);
  console.log('PASS offline secure asset origin, mobile UI, actual module worker and new engine');
  // Import and preserve user PDN.
  if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#menu-toggle').click();
@@ -65,12 +65,36 @@ try {
  assert.equal(await page.evaluate(()=>window.saved.text.length===300000&&[0,98303,98304,196608,299999].every(i=>window.saved.text.charCodeAt(i)===i%256)),true);
  assert.equal(await page.evaluate(async()=>{window.saveResult='cancel';return (await import('/js/storage.js')).downloadText('cancel.pdn','x');}),null);
  console.log('PASS Android bridge contract: UTF-8 text/binary chunking, cancellation');
- // The actual bundled 4-piece table is loaded through the same UI event as on phone.
- await page.locator('#tb-bundled4').evaluate(el=>el.click());
- await page.waitForFunction(()=>document.querySelector('#tb-status').textContent==='Проверенная база 4 фигур подключена',{},{timeout:60000});
- await page.locator('#tb-clear4').evaluate(el=>el.click());
- await page.waitForFunction(()=>document.querySelector('#tb-status').textContent==='База 4 фигур отключена');
- console.log('PASS pinned bundled 4-piece table SHA-256, activation and disable');
+ // Exact base result through the actual worker entry point, without user controls.
+ assert.equal(await page.locator('#tb-import,#tb-clear4,#tb-bundled4,[data-pref="aiTablebase"]').count(),0);
+ const r=await page.evaluate(async()=>{
+   const {fenToState}=await import('/js/rules.js');
+   const state=fenToState('w:WK29-30:BK3-4');
+   // Worker must load both raw APK assets, even without DecompressionStream.
+   return new Promise((resolve,reject)=>{
+     const w=new Worker('/js/ai-worker.js',{type:'module'});
+     w.onmessage=e=>{if(e.data.error){w.terminate();reject(Error(e.data.error));}if(e.data.result){w.terminate();resolve(e.data.result);}};
+     w.onerror=e=>{w.terminate();reject(Error(e.message));};
+     w.postMessage({id:1,type:'analyze',state,opts:{depth:64,lines:12,timeMs:10000}});
+   });
+ });
+ assert.equal(r.source,'tablebase');assert(r.exact&&r.tbHits>0);assert.equal(r.nodes,0);
+ console.log('PASS automatically loaded bundled 4-piece base through worker; zero search nodes');
+ if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#menu-toggle').click();
+ await page.locator('[data-toggle="load-menu"]').click();
+ const tbChooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
+ await (await tbChooser).setFiles({name:'endgame.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Exact"]\n[SetUp "1"]\n[FEN "W:WK29-30:BK3-4"]\n[Result "*"]\n\n*')});
+ if(!(await page.locator('#analysis-panel').isVisible())) await page.locator('[data-tab="analysis-panel"]').first().click();
+ await page.waitForFunction(()=>document.querySelector('.ai-meta')?.textContent.includes('точно по базе'));
+ assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
+ await page.locator('#settings-toggle').click();
+ for(const id of ['ai-depth','ai-lines','ai-hash','ai-time-range'])assert.equal(await page.locator('#'+id).getAttribute('type'),'range');
+ await page.locator('#ai-depth').fill('64');await page.locator('#ai-lines').fill('12');await page.locator('#ai-hash').fill('3');
+ assert.equal(await page.locator('#ai-depth-val').textContent(),'64');assert.equal(await page.locator('#ai-lines-val').textContent(),'12');assert.equal(await page.locator('#ai-hash-val').textContent(),'32 МБ');
+ await page.locator('#settings-modal [data-close]').first().click();
+ await page.waitForFunction(()=>document.querySelector('.ai-meta')?.textContent.includes('точно по базе'));
+ assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
+ console.log('PASS endgame UI after PDN import and mobile sliders at maxima');
  assert.deepEqual(external,[]);
  assert.deepEqual(errors,[]);
  console.log('PASS no external network requests, no JS errors');
