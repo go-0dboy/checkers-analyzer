@@ -10,6 +10,9 @@ import android.os.Bundle;
 import android.os.Build;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.AnimationDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.util.Log;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -45,6 +48,7 @@ public final class MainActivity extends Activity {
     private static final int OPEN = 101, SAVE = 102;
     private static final long EXPORT_LIMIT = 256L * 1024 * 1024;
     private WebView web;
+    private AnimationDrawable loadingAnimation;
     private ValueCallback<Uri[]> fileCallback;
     private final NativeFiles files = new NativeFiles();
     private SharedPreferences startup;
@@ -77,10 +81,42 @@ public final class MainActivity extends Activity {
             web.setAlpha(0f);
             setContentView(web);
             configureWeb();
+            startLoadingIndicator();
         } catch (RuntimeException | LinkageError failure) {
             Log.e(TAG, "WebView initialization failed", failure);
             showRecovery("Не удалось открыть WebView", failure.toString());
         }
+    }
+
+    /** Optional animation of the existing window background. No extra
+     * Activity view, deferred initialization, or modified readiness timing. */
+    private AnimationDrawable findLoadingAnimation(Drawable background){
+        if(background instanceof AnimationDrawable)return (AnimationDrawable)background;
+        if(background instanceof LayerDrawable){
+            LayerDrawable layers=(LayerDrawable)background;
+            for(int i=0;i<layers.getNumberOfLayers();i++){
+                AnimationDrawable child=findLoadingAnimation(layers.getDrawable(i));
+                if(child!=null)return child;
+            }
+        }
+        return null;
+    }
+    private void startLoadingIndicator(){
+        try{
+            Drawable background=getWindow().getDecorView().getBackground();
+            AnimationDrawable animation=findLoadingAnimation(background);
+            if(animation==null){
+                int id=getResources().getIdentifier("loading_window","drawable",getPackageName());
+                if(id==0)return;
+                background=getDrawable(id);animation=findLoadingAnimation(background);
+                if(animation!=null)getWindow().setBackgroundDrawable(background);
+            }
+            if(animation!=null){loadingAnimation=animation;animation.start();}
+        }catch(RuntimeException|LinkageError failure){Log.w(TAG,"Loading decoration unavailable",failure);}
+    }
+    private void stopLoadingIndicator(){
+        AnimationDrawable animation=loadingAnimation;loadingAnimation=null;
+        if(animation!=null)try{animation.stop();}catch(RuntimeException ignored){}
     }
 
     private void configureWeb() {
@@ -186,11 +222,12 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R12 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        return "R13 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 
     private void releaseWeb() {
+        stopLoadingIndicator();
         if (fileCallback != null) { try { fileCallback.onReceiveValue(null); } catch (RuntimeException ignored) {} fileCallback = null; }
         files.abort();
         WebView old=web; web=null;
@@ -300,14 +337,14 @@ public final class MainActivity extends Activity {
                         try {
                             readyView.postVisualStateCallback(1L,new WebView.VisualStateCallback(){
                                 @Override public void onComplete(long id){
-                                    if(web==readyView&&!recoveryShown)readyView.setAlpha(1f);
+                                    if(web==readyView&&!recoveryShown){stopLoadingIndicator();readyView.setAlpha(1f);}
                                 }
                             });
                         } catch (RuntimeException | LinkageError failure) {
                             Log.w(TAG, "Visual-state callback unavailable", failure);
                         }
                         // Some providers skip callbacks while fully transparent.
-                        readyView.postDelayed(()->{if(web==readyView&&!recoveryShown)readyView.setAlpha(1f);},1200);
+                        readyView.postDelayed(()->{if(web==readyView&&!recoveryShown){stopLoadingIndicator();readyView.setAlpha(1f);}},1200);
                     },180);
                 });
             });

@@ -44,7 +44,7 @@ export function continuationHTML(pv,state,kind,index,key='',opened=false){
 export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect,onExamples,onAlternative,beforeRun,onBoardUpdate}){
  const panel=$('#review-panel'),list=$('#review-list'),progress=$('#review-progress'),summary=$('#review-summary');
  let report=null,nodes=[],running=false,worker=null,request=0,generation=0,persistKey=null,active=false;
- let pendingReject=null,stage=null,loading=false,lastSelected=null;
+ let pendingReject=null,stage=null,loading=false,starting=false,lastSelected=null;
  const optsFor=mode=>reviewOptions(getOptions(),mode);
  const setProgress=(done,total,n=0)=>{
    progress.max=Math.max(1,total);progress.value=done;
@@ -167,11 +167,10 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  async function run(mode){
    if(running||loading||history.isEmpty)return;
-   loading=true;draw();let loaded=false;const root=history.root;
-   try{await beforeRun?.();if(history.root===root)loaded=await load(mode,true);}catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}finally{loading=false;draw();}
-   if(!loaded)return;
-   if(!belongs())return;
-   stopLive();running=true;draw();const token=++generation;
+   loading=true;starting=true;stopLive();$('#review-progress-label').textContent='Подготовка разбора';draw();let loaded=false;const root=history.root;
+   try{await beforeRun?.();if(history.root===root)loaded=await load(mode,true);}catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}finally{loading=false;starting=false;draw();}
+   if(!loaded||!belongs()||report.complete){onUpdate();return;}
+   running=true;draw();const token=++generation;
    try{
      const todo=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>!row||!row.baseDone||(criticalReview(row,report.rows[i-1],mode)&&!row.verification));
      stage={done:nodes.length-todo.length,total:nodes.length};
@@ -231,7 +230,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  $('#review-next-error').addEventListener('click',nextError);
  list.addEventListener('click',e=>{const alt=e.target.closest('[data-review-alternative]');if(alt){const i=Number(alt.dataset.reviewAlternative),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g)onAlternative?.(nodes[i],g.bestPV||g.bestSan);return;}const ref=e.target.closest('[data-review-examples]');if(ref){const i=Number(ref.dataset.reviewExamples);if(belongs()&&nodes[i])onExamples?.(nodes[i],report.rows[i].grade.bestSan);return;}const el=e.target.closest('[data-review-index]');if(el)select(Number(el.dataset.reviewIndex));});
  return {
-   open, nextError, get running(){return running;},
+   open, nextError, get running(){return running;},get busy(){return starting||running;},
    navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
    lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;return {result:report.rows[i]?.result,grade:i>0?report.rows[i-1]?.grade:null};},
    boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i];return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},

@@ -215,9 +215,22 @@ function applyLayout() {
   const app = document.querySelector('.app');
   app.classList.toggle('rail-left', left.classList.contains('collapsed'));
   app.classList.toggle('rail-right', right.classList.contains('collapsed'));
+  updateReviewBlocking();
 }
 
+function updateReviewBlocking(){
+ const blocked=!!reviewUI?.busy;
+ for(const tab of document.querySelectorAll('[data-tab="analysis-panel"]')){
+   tab.classList.toggle('review-blocked',blocked);
+   if(blocked)tab.setAttribute('aria-disabled','true');else tab.removeAttribute('aria-disabled');
+ }
+}
+function blockAnalysis(id){
+ if(id==='analysis-panel'&&reviewUI?.busy){showToast('Идёт разбор партии');return true;}
+ return false;
+}
 function openPanel(id){
+ if(blockAnalysis(id))return;
  if(id==='review-panel'||id==='analysis-panel')arrowSource=id==='review-panel'?'review':'analysis';
  const key=SIDE_FOR[id],prefs=loadPrefs();
  if(getPanelPrefs()[key]===false){savePrefs({panels:{...prefs.panels,[key]:true}});applyModeVisibility();}
@@ -231,7 +244,7 @@ function wireColumnTabs() {
     col?.addEventListener('click', (e) => {
       if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); return; }
       const t = e.target.closest('.col-tab');
-      if (t) { if(t.dataset.tab==='review-panel'||t.dataset.tab==='analysis-panel')arrowSource=t.dataset.tab==='review-panel'?'review':'analysis'; col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); if(t.dataset.tab==='review-panel')reviewUI?.open();drawAiArrow(); }
+      if (t) { if(blockAnalysis(t.dataset.tab))return; if(t.dataset.tab==='review-panel'||t.dataset.tab==='analysis-panel')arrowSource=t.dataset.tab==='review-panel'?'review':'analysis'; col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); if(t.dataset.tab==='review-panel')reviewUI?.open();drawAiArrow(); }
     });
   }
 }
@@ -1011,7 +1024,7 @@ function scheduleAnalysis(force=false){
   if(grade&&parent)grade=decorateGrade(grade,parent.state,history.current.move);
   if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.position=positionKey(state);lastAi.grade=grade||null;lastAi.refining=!finished;renderAnalysis();}
   if(grade){lastAi.grade=grade;history.current.reviewGrade=grade;history.render();}
-  if(reviewUI?.running){
+  if(reviewUI?.busy){
     if(!cached)$('#analysis-body').innerHTML='<div class="analysis-empty">Выполняется разбор партии</div>';
     return;
   }
@@ -1090,7 +1103,7 @@ function playAiMove(mv) {
 function drawAiArrow() {
   const svg = document.getElementById('ai-arrow'); if (!svg) return;
   const boardEl = $('#board'),prefs=loadPrefs();
-  const live=!$('#analysis-panel')?.hidden&&prefs.analysisOn!==false;
+  const live=!reviewUI?.busy&&!$('#analysis-panel')?.hidden&&prefs.analysisOn!==false;
   const reviewing=!$('#review-panel')?.hidden;
   if(mode==='setup'||prefs.aiArrow===false||(!live&&!reviewing)){svg.replaceChildren();svg.style.display='none';return;}
   // The blue arrow is the recorded *next* half-move from the position on
@@ -1102,12 +1115,12 @@ function drawAiArrow() {
   const useReview=reviewing&&(!live||arrowSource==='review');
   const limit=Math.max(1,Math.min(5,Number(prefs.aiArrowCount)||3));
   const recommendations=useReview?(review?.best?[review.best]:[]):(legalResult||[]).slice(0,limit).map(l=>l.move);
-  // Board skin owns its palette, not the unrelated application theme.
-  const skin=getComputedStyle(document.documentElement);
-  const greens=Array.from({length:5},(_,i)=>skin.getPropertyValue('--arrow-rank-'+(i+1)).trim()||'#8ec46f');
-  const playedColor=skin.getPropertyValue('--arrow-played').trim()||'#55bafa';
+  // Rank is encoded by a neutral greyscale, independent of board/theme.
+  // Played move remains blue and overrides a coincident recommendation.
+  const rankColors=['#000000','#353535','#606060','#858585','#a5a5a5'];
+  const playedColor='#35aaf2';
   const samePath=(a,b)=>a&&b&&a.path.length===b.path.length&&a.path.every((sq,i)=>sq===b.path[i]);
-  const arrows=recommendations.map((move,i)=>({move,color:greens[i],kind:'recommended',rank:i+1})).filter(a=>!samePath(a.move,played)).reverse();
+  const arrows=recommendations.map((move,i)=>({move,color:rankColors[i],kind:'recommended',rank:i+1})).filter(a=>!samePath(a.move,played)).reverse();
   if(played)arrows.push({move:played,color:playedColor,kind:'played',rank:0});
   if(!arrows.length){svg.replaceChildren();svg.style.display='none';return;}
   const squares=[...boardEl.children].filter(el=>el.classList.contains('square'));
@@ -1115,25 +1128,28 @@ function drawAiArrow() {
   const bounds=boardEl.getBoundingClientRect();
   const ox=bounds.left+boardEl.clientLeft,oy=bounds.top+boardEl.clientTop;
   if(!W||!H)return;
-  const defs=[],paths=[];
+  const paths=[];
   arrows.forEach(({move,color,kind,rank})=>{
     const points=move.path.map(sq=>squares.findIndex(el=>Number(el.dataset.sq)===sq));
     if(points.length<2||points.some(i=>i<0))return;
     const coords=points.map(i=>{const r=squares[i].getBoundingClientRect();return [r.left+r.width/2-ox,r.top+r.height/2-oy];});
     const tip=coords.at(-1),prev=coords.at(-2),dx=tip[0]-prev[0],dy=tip[1]-prev[1],len=Math.hypot(dx,dy);
     if(!len)return;
-    // Reuse the original analyzer's round cap, opacity and marker geometry.
-    // refX=7 leaves 30% of the triangle beyond the shaft endpoint:
-    // shorten by that exact amount so the visible tip hits the cell centre.
-    const markerScale=Math.min(4.2,len/(sw*1.4));
-    const inset=markerScale*sw*.3,ux=dx/len,uy=dy/len;
-    const shaft=[...coords.slice(0,-1),[tip[0]-ux*inset,tip[1]-uy*inset]].map(p=>p.join(',')).join(' ');
-    const route=coords.map(p=>p.join(',')).join(' '),id='ai-arrow-head-'+kind+'-'+rank;
-    defs.push(`<marker id="${id}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="${markerScale}" markerHeight="${markerScale}" orient="auto"><path data-arrowhead="${kind}" data-rank="${rank}" data-tip="${tip.join(',')}" d="M 0 0 L 10 5 L 0 10 z" fill="${color}" fill-opacity=".85"/></marker>`);
-    paths.push(`<polyline data-arrow="${kind}" data-rank="${rank}" data-route="${route}" points="${shaft}" fill="none" stroke="${color}" stroke-opacity=".8" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#${id})"/>`);
+    const ux=dx/len,uy=dy/len;
+    const headLength=Math.min(sw*3.4,len*.65),half=sw*1.7;
+    const base=[tip[0]-ux*headLength,tip[1]-uy*headLength];
+    const left=[base[0]-uy*half,base[1]+ux*half],right=[base[0]+uy*half,base[1]-ux*half];
+    // Shaft ends just 2 CSS pixels inside the triangle. Draw both
+    // white outlines first, then opaque shaft and opaque head; the
+    // white base edge is covered at the shaft junction.
+    const overlap=Math.min(2,headLength*.15),end=[base[0]+ux*overlap,base[1]+uy*overlap];
+    const shaft=[...coords.slice(0,-1),end].map(p=>p.join(',')).join(' ');
+    const route=coords.map(p=>p.join(',')).join(' '),d=`M${left.join(',')} L${tip.join(',')} L${right.join(',')} Z`;
+    const outline=Math.max(1.3,sw*.24);
+    paths.push(`<g data-arrow-group="${kind}" data-rank="${rank}"><polyline data-arrow-outline="shaft" points="${shaft}" fill="none" stroke="#ffffff" stroke-width="${sw+2*outline}" stroke-linecap="round" stroke-linejoin="round"/><path data-arrow-outline="head" d="${d}" fill="#ffffff" stroke="#ffffff" stroke-width="${2*outline}" stroke-linejoin="round"/><polyline data-arrow="${kind}" data-rank="${rank}" data-route="${route}" data-overlap="${overlap}" points="${shaft}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="butt" stroke-linejoin="round"/><circle cx="${coords[0][0]}" cy="${coords[0][1]}" r="${sw/2}" fill="${color}"/><path data-arrowhead="${kind}" data-rank="${rank}" data-tip="${tip.join(',')}" data-base="${base.join(',')}" d="${d}" fill="${color}"/></g>`);
   });
   svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display=paths.length?'block':'none';
-  svg.innerHTML='<defs>'+defs.join('')+'</defs>'+paths.join('');
+  svg.innerHTML=paths.join('');
 
 }
 
@@ -1154,7 +1170,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:drawAiArrow,onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv);if(!r.alternative){history.goToNode(node);showToast('Лучший вариант совпадает с партией');return;}openPanel('notation-panel');showToast(r.changed?'Вариант добавлен в нотацию':'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv);if(!r.alternative){history.goToNode(node);showToast('Лучший вариант совпадает с партией');return;}openPanel('notation-panel');showToast(r.changed?'Вариант добавлен в нотацию':'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();

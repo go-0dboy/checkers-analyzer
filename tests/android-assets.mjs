@@ -78,7 +78,7 @@ try {
  const cherry=await page.locator('#ai-arrow [data-arrow="recommended"]').first().getAttribute('stroke');
  await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('[data-pref="showCoordinates"]').uncheck();await page.locator('#settings-modal [data-close]').click();
  await page.waitForFunction(()=>document.querySelector('#ai-arrow [data-arrow="recommended"]'));
- assert.notEqual(await page.locator('#ai-arrow [data-arrow="recommended"]').first().getAttribute('stroke'),cherry);
+ assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').first().getAttribute('stroke'),cherry);
  const oldFEN=await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';'));
  const oldGap=await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom);
  await page.locator('#menu-toggle').click();await page.locator('[data-action="setup"]').click();
@@ -90,21 +90,28 @@ try {
  assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';')),oldFEN);
  await page.locator('#settings-toggle').click();await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
  console.log('PASS board palettes, centered sharp arrows, setup geometry, same position after returning and stable settings');
- const paletteSeen=new Map();
+ const palettes=[];
+ await page.locator('#settings-toggle').click();await page.locator('#ai-arrow-count').fill('5');await page.locator('#settings-modal [data-close]').click();
  for(const skin of ['classic','marble','green','cherry','ocean','graphite','sand']){
    await page.locator('#settings-toggle').click();await page.locator('[data-set-board="'+skin+'"]').click();await page.locator('#settings-modal [data-close]').click();
-   await page.waitForFunction(()=>document.querySelector('#ai-arrow [data-rank="1"][data-arrow]'));
-   const palette=await page.evaluate(()=>{
-     const svg=document.querySelector('#ai-arrow'),p=svg.querySelector('[data-arrow="recommended"][data-rank="1"]'),m=svg.querySelector('marker[id$="recommended-1"]'),css=getComputedStyle(document.documentElement);
-     const route=p.getAttribute('data-route').split(' ').at(-1),tip=m.querySelector('path').dataset.tip;
-     return {skin:document.documentElement.dataset.board,color:p.getAttribute('stroke'),expected:css.getPropertyValue('--arrow-rank-1').trim(),played:css.getPropertyValue('--arrow-played').trim(),cap:p.getAttribute('stroke-linecap'),ref:m.getAttribute('refX'),tip,route};
+   await page.waitForFunction(()=>document.querySelectorAll('#ai-arrow [data-arrow="recommended"]').length===5);
+   const result=await page.evaluate(()=>{
+     const arrows=[...document.querySelectorAll('#ai-arrow [data-arrow="recommended"]')].sort((a,b)=>Number(a.dataset.rank)-Number(b.dataset.rank));
+     const colors=arrows.map(p=>p.getAttribute('stroke'));
+     const shape=arrows.every(p=>{
+       const g=p.parentElement,h=g.querySelector('[data-arrowhead]'),tip=h.dataset.tip,route=p.dataset.route.split(' ').at(-1);
+       const [ex,ey]=p.getAttribute('points').split(' ').at(-1).split(',').map(Number),[bx,by]=h.dataset.base.split(',').map(Number),[tx,ty]=tip.split(',').map(Number);
+       const overlap=Math.hypot(ex-bx,ey-by),length=Math.hypot(tx-bx,ty-by);
+       return tip===route&&overlap<=2.001&&overlap>0&&Math.hypot(tx-ex,ty-ey)<length&&h.getAttribute('fill')===p.getAttribute('stroke')&&!h.hasAttribute('fill-opacity')&&!p.hasAttribute('stroke-opacity')&&[...g.querySelectorAll('[data-arrow-outline]')].every(o=>o.getAttribute('stroke')==='#ffffff');
+     });
+     return {skin:document.documentElement.dataset.board,colors,shape};
    });
-   assert.equal(palette.skin,skin);assert.equal(palette.color,palette.expected);assert.equal(palette.cap,'round');assert.equal(palette.ref,'7');assert.equal(palette.tip,palette.route);
-   paletteSeen.set(skin,palette.color);
+   assert.equal(result.skin,skin);assert.deepEqual(result.colors,['#000000','#353535','#606060','#858585','#a5a5a5']);assert(result.shape);
+   palettes.push(result.colors.join());
  }
- assert.equal(new Set(paletteSeen.values()).size,7);
- await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('#settings-modal [data-close]').click();
- console.log('PASS seven distinct live arrow palettes and original rounded arrow shape with exact tips');
+ assert.equal(new Set(palettes).size,1);
+ await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('#ai-arrow-count').fill('3');await page.locator('#settings-modal [data-close]').click();
+ console.log('PASS opaque greyscale ranks on all seven boards, white outlines, exact tip and 2px shaft overlap');
 
 
  assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=[...document.querySelectorAll('#menu-toggle span')].map(e=>e.getBoundingClientRect());return Math.abs((s[0].top+s[2].bottom)/2-(b.top+b.bottom)/2)<1;}));
@@ -180,11 +187,18 @@ try {
  await page.locator('#settings-modal [data-close]').click();
  await page.locator('#review-deep').click();
  await page.waitForFunction(dc=>window.reviewRequests>dc,deepCount);
+ const analysisTab=page.locator('[data-tab="analysis-panel"]');await page.waitForFunction(()=>document.querySelector('[data-tab="analysis-panel"]').getAttribute('aria-disabled')==='true');
+ const beforeBlocked=await page.evaluate(()=>window.liveRequests);
+ await analysisTab.click({force:true});assert(await page.locator('#review-panel').isVisible());assert(!(await page.locator('#analysis-panel').isVisible()));
+ assert.equal(await page.locator('#toast').textContent(),'Идёт разбор партии');assert.equal(await page.evaluate(()=>window.liveRequests),beforeBlocked);
+
  await page.locator('#review-pause').click();
  assert.equal(await page.locator('#review-progress-label').textContent(),'Разбор остановлен');
- assert(await page.locator('#review-run').isEnabled());assert(await page.locator('#review-pause').isDisabled());
+ assert(await page.locator('#review-run').isEnabled());assert(await page.locator('#review-pause').isDisabled());assert.equal(await analysisTab.getAttribute('aria-disabled'),null);
  await page.locator('#review-deep').click();await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
- const finished=await page.evaluate(()=>window.reviewRequests);await page.locator('#review-deep').click();await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'));assert.equal(await page.evaluate(()=>window.reviewRequests),finished);
+ const finished=await page.evaluate(()=>window.reviewRequests);await page.locator('#review-deep').click();await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён')&&!document.querySelector('[data-tab="analysis-panel"]').hasAttribute('aria-disabled'));assert.equal(await page.evaluate(()=>window.reviewRequests),finished);
+ assert.equal(await analysisTab.getAttribute('aria-disabled'),null);
+ console.log('PASS analysis tab blocked during review, bottom toast, unlock after cancellation/completion');
  console.log('PASS row-wise report persistence, cancellation/resume, completed cache reuse');
  console.log('PASS mobile whole-game review, three distinct modes, cancellation and no horizontal overflow');
  // Invoke the native storage adapter with text and multi-chunk binary.
