@@ -48,8 +48,8 @@ export function initLibraryUI({ history, openGame }) {
   body?.addEventListener('click', async (e) => {
     if(e.target.closest('[data-library-reset]')){libraryFilter=null;renderLibrary();return;}
     const examples=e.target.closest('[data-library-examples]');if(examples){await showExamples(examples);return;}
-    const builtin=e.target.closest('[data-library-game]');if(builtin){const item=currentExamples[Number(builtin.dataset.libraryGame)];if(item&&(historyRef.isEmpty||confirm('Открыть партию из библиотеки? Сохраните текущую партию перед заменой.'))){try{openGameRef?.(libraryPDN(item.g),item.p);}catch(err){showToast(err.message,'error');}}return;}
-    const game=e.target.closest('[data-master-game]');if(game){const g=await masterGame(game.dataset.masterGame);if(g&&(historyRef.isEmpty||confirm('Открыть партию из библиотеки? Сохраните текущую партию перед заменой.')))openGameRef?.(g.pdn,Number(game.dataset.masterPly));return;}
+    const builtin=e.target.closest('[data-library-game]');if(builtin){const item=currentExamples[Number(builtin.dataset.libraryGame)];if(item){try{await openGameRef?.(libraryPDN(item.g),item.p);}catch(err){showToast(err.message,'error');}}return;}
+    const game=e.target.closest('[data-master-game]');if(game){const g=await masterGame(game.dataset.masterGame);if(g)await openGameRef?.(g.pdn,Number(game.dataset.masterPly));return;}
     const h = e.target.closest('.open-help');
     if (h) {
       e.stopPropagation();

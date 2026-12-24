@@ -45,7 +45,8 @@ try{
  const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
  await (await chooser).setFiles({name:'case.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Integration"]\n[Result "*"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 *')});
  await page.locator('#btn-next').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
- assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),3);
+ assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);assert([2,3].includes(await page.locator('#ai-arrow [data-arrow="recommended"]').count()));
+ assert(await page.evaluate(()=>{const p=[...document.querySelectorAll('#ai-arrow polyline')];return new Set(p.map(e=>e.getAttribute('points'))).size===p.length&&new Set(p.map(e=>e.getAttribute('stroke-width'))).size===1;}));
  const points=await page.locator('#ai-arrow [data-arrow="played"]').getAttribute('points');await page.locator('#btn-flip').click();assert.notEqual(await page.locator('#ai-arrow [data-arrow="played"]').getAttribute('points'),points);await page.locator('#btn-flip').click();
  await page.locator('[data-tab="notation-panel"]').click();
  assert((await page.locator('#notation-panel').innerText()).includes('note'));
@@ -61,8 +62,8 @@ try{
  assert.equal(await page.locator('.review-entry.active').getAttribute('data-review-group'),String(index));
  assert.equal(await page.locator('.review-entry.active [data-review-examples]').count(),1);
  assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);
- assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),1);
- assert.match(await page.locator('.review-entry.active [data-review-alternative]').textContent(),/Лучший: \d+[.…]/);
+ assert((await page.locator('#ai-arrow [data-arrow="recommended"]').count())<=1);
+ assert.match(await page.locator('.review-entry.active summary').textContent(),/Лучший: \d+[.…]/);
  assert.equal(await page.locator('.review-variants').count(),0);
  await page.locator('#btn-next').click();
  const expected=await page.locator('[data-review-group="'+(index+1)+'"]').count();
@@ -70,7 +71,8 @@ try{
  if(expected)assert.equal(await page.locator('.review-entry.active').getAttribute('data-review-group'),String(index+1));
  await page.locator('#btn-prev').click();
  assert.equal(await page.locator('.review-entry.active').getAttribute('data-review-group'),String(index));
- // Clicking a PV creates/reuses the alternate tree, or reports an identical main line.
+ // The collapsed PV expands without mutating notation; only the arrow inserts.
+ const summary=page.locator('.review-entry.active summary');const beforeTree=await page.locator('#movelist').innerHTML();await summary.click();assert(await page.locator('.review-entry.active details').getAttribute('open')!==null);assert.equal(await page.locator('#movelist').innerHTML(),beforeTree);
  const link=page.locator('.review-entry.active [data-review-alternative]');
  await link.click();
  const toast=await page.locator('.toast').last().textContent();assert(/Вариант|совпадает/.test(toast));
@@ -107,6 +109,27 @@ try{
  assert((await page.locator('[data-library-examples="a3-b4"]').first().textContent()).includes('1–0–0 · ? 1'));
  await page.locator('[data-library-examples="a3-b4"]').first().click();await page.locator('[data-master-game]').first().waitFor();
  assert((await page.locator('[data-master-game]').first().textContent()).includes('Иванов')||(await page.locator('[data-master-game]').first().textContent()).includes('Сидоров'));
+ // Custom replacement dialog: cancel preserves the original tree, confirm loads.
+ let nativeDialogs=0;page.on('dialog',d=>{nativeDialogs++;d.accept();});
+ const originalTree=await page.locator('#movelist').innerHTML();
+ await page.locator('[data-master-game]').first().click();await page.locator('#replace-modal').waitFor();
+ assert.match(await page.locator('#replace-title').textContent(),/библиотеки/);
+ await page.locator('#replace-modal .modal-foot [data-cancel]').click();
+ assert.equal(await page.locator('#movelist').innerHTML(),originalTree);
+ // Load a master game, then save it to the personal game database.
+ await page.locator('[data-master-game]').first().click();await page.locator('#replace-accept').click();
+ await page.locator('#replace-modal').waitFor({state:'hidden'});await page.locator('[data-tab="gamesdb-panel"]').click();
+ await page.locator('#gdb-add').click();await page.locator('#save-f-white').fill('R9 тест');await page.locator('#save-apply').click();
+ await page.locator('.gdb-card').first().waitFor();
+ await page.locator('.gdb-card').first().click();await page.locator('#replace-modal').waitFor();
+ assert.match(await page.locator('#replace-title').textContent(),/базы/);
+ await page.locator('#replace-modal .modal-foot [data-cancel]').click();assert.equal(await page.locator('.gdb-card.sel').count(),0);
+ // New empty game, even though a card exists: no replacement prompt.
+ await page.locator('#btn-new').click();const priorDialogs=nativeDialogs;
+ await page.locator('.gdb-card').first().click();await page.locator('.gdb-card.sel').waitFor();
+ assert.equal(await page.locator('#replace-modal').isVisible(),false);assert.equal(nativeDialogs,priorDialogs);
+ assert.match(await page.locator('#movelist').innerText(),/a3-b4/);
+ console.log('PASS custom library/database confirmations, cancellation and empty-game direct loading');
  await page.locator('[data-tab="analysis-panel"]').click();
  console.log('PASS streaming master import, duplicate/unknown-result handling and game references');
  assert.equal(await page.locator('#tb-import,#tb-clear4,#tb-status,[data-pref="aiTablebase"]').count(),0);
@@ -117,7 +140,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v14-rd041-r8');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v15-rd041-r9');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         startup = getSharedPreferences("launch_recovery", MODE_PRIVATE);
-        fullScreen = startup.getBoolean("fullscreen", true) && !startup.getBoolean("boot_pending", false);
+        fullScreen = !startup.getBoolean("boot_pending", false);
         // Never change system insets before the content view is attached.
         startWeb();
     }
@@ -163,7 +163,7 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R8 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        return "R9 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 
@@ -266,7 +266,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void ready() {
             runOnUiThread(() -> {
                 if (web == null || recoveryShown) return;
-                pageReady=true;stage("ready");
+                pageReady=true;fullScreen=true;stage("ready");
                 startup.edit().putBoolean("boot_pending",false).putBoolean("fullscreen",fullScreen).apply();
                 final WebView readyView=web;
                 web.post(() -> {
@@ -292,12 +292,6 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void startupError(String message) {
             final String brief=message==null?"unknown JavaScript error":message.substring(0,Math.min(400,message.length()));
             runOnUiThread(()->{if(!pageReady)showRecovery("Ошибка запуска интерфейса",brief);});
-        }
-        @JavascriptInterface public boolean isFullscreen() { return fullScreen; }
-        @JavascriptInterface public void setFullscreen(boolean enabled) {
-            runOnUiThread(()->{
-                fullScreen=enabled;startup.edit().putBoolean("fullscreen",enabled).apply();applySystemBars();
-            });
         }
         @JavascriptInterface public boolean copy(String value) {
             if (value == null || value.length() > 1024 * 1024) return false;

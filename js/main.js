@@ -50,7 +50,7 @@ const boardUI = new BoardUI({
 const history = new GameHistory({ container: $('#movelist') });
 
 /* ── мутабельное состояние UI ── */
-let mode = 'analyze';
+let mode = 'analyze',arrowSource='analysis';
 let reviewUI=null,masterUI=null,libraryUI=null;
 let selected = null;
 let activeHints = null;
@@ -161,7 +161,9 @@ function applyModeVisibility() {
   $('#player-top').hidden = setup || !show.players;
   $('#player-bottom').hidden = setup || !show.players;
   $('#controls').hidden = setup;
-  document.body.classList.toggle('compact', loadPrefs().compact !== false);
+  document.body.classList.add('compact');
+  document.body.classList.toggle('no-coordinates',loadPrefs().showCoordinates===false);
+  $('#mode-title').textContent=setup?'Расстановка позиции':'Анализ партии';
   document.body.classList.toggle('setup-mode',setup);
   document.body.classList.toggle('players-visible',!setup&&show.players);
   applyLayout();
@@ -216,6 +218,7 @@ function applyLayout() {
 }
 
 function openPanel(id){
+ if(id==='review-panel'||id==='analysis-panel')arrowSource=id==='review-panel'?'review':'analysis';
  const key=SIDE_FOR[id],prefs=loadPrefs();
  if(getPanelPrefs()[key]===false){savePrefs({panels:{...prefs.panels,[key]:true}});applyModeVisibility();}
  const panel=document.getElementById(id),col=panel.closest('.side-panel');
@@ -228,7 +231,7 @@ function wireColumnTabs() {
     col?.addEventListener('click', (e) => {
       if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); return; }
       const t = e.target.closest('.col-tab');
-      if (t) { col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); if(t.dataset.tab==='review-panel')reviewUI?.open(); }
+      if (t) { if(t.dataset.tab==='review-panel'||t.dataset.tab==='analysis-panel')arrowSource=t.dataset.tab==='review-panel'?'review':'analysis'; col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); if(t.dataset.tab==='review-panel')reviewUI?.open();drawAiArrow(); }
     });
   }
 }
@@ -741,6 +744,27 @@ function loadPDNText(text) {
     showToast(parsed.result ? `Партия загружена · результат ${parsed.result}` : 'Партия загружена');
   }
 }
+let replacementPending=null;
+function confirmReplacement(source){
+ if(history.isEmpty)return Promise.resolve(true);
+ if(replacementPending)return Promise.resolve(false);
+ const modal=$('#replace-modal');$('#replace-title').textContent='Открыть партию из '+source+'?';modal.hidden=false;
+ return new Promise(resolve=>{
+   const finish=yes=>{modal.hidden=true;replacementPending=null;modal.removeEventListener('click',click);document.removeEventListener('keydown',key);resolve(yes);};
+   const click=e=>{if(e.target.closest('#replace-accept'))finish(true);else if(e.target===modal||e.target.closest('[data-cancel]'))finish(false);};
+   const key=e=>{if(e.key==='Escape')finish(false);};
+   replacementPending=finish;modal.addEventListener('click',click);document.addEventListener('keydown',key);modal.querySelector('[data-cancel]').focus();
+ });
+}
+async function loadSelectedGame(pdn,ply,source){
+ const root=history.root;
+ if(!await confirmReplacement(source)||history.root!==root)return false;
+ try{
+   if(mode==='setup')exitSetup();loadPDNText(pdn);
+   let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];
+   history.goToNode(node);if(source==='библиотеки')openPanel('notation-panel');return true;
+ }catch(e){showToast(e.message,'error');return false;}
+}
 function currentPDN() { return generatePDN(history, gameHeaders); }
 
 /* ── меню и команды ── */
@@ -898,7 +922,7 @@ function onAi(e){
     const decorated=history.current.parent?decorateGrade(grade,history.current.parent.state,history.current.move):grade;
     lastAi.grade=decorated;
     if(pendingKeys?.grade&&decorated)gradeCache.set(pendingKeys.grade,decorated);
-    if(decorated){history.current.reviewGrade=decorated;history.render();}
+    if(decorated&&!reviewUI?.lookup(history.current)?.grade){history.current.reviewGrade=decorated;history.render();}
   }
   renderAnalysis();
 }
@@ -1025,28 +1049,34 @@ function drawAiArrow() {
   const played=idx>=0?line[idx+1]?.move:null;
   const review=reviewing?reviewUI?.boardMoves(node):null;
   const legalResult=live&&lastAi.position===positionKey(history.currentState)&&!lastAi.result?.over?lastAi.result?.lines:null;
-  const recommendations=legalResult?legalResult.slice(0,3).map(l=>l.move):review?.best?[review.best]:[];
-  const greens=['#8bd16b','#69b18b','#458565'];
-  const samePath=(a,b)=>a?.path?.length===b?.path?.length&&a.path.every((sq,i)=>sq===b.path[i]);
-  const arrows=recommendations.map((move,i)=>({move,color:greens[i],kind:'recommended',rank:i+1,scale:[1,.82,.7][i]})).reverse();
-  if(played)arrows.unshift({move:played,color:'#55bafa',kind:'played',rank:0,scale:recommendations.some(m=>samePath(m,played))?1.8:1.16});
+  const useReview=reviewing&&(!live||arrowSource==='review');
+  const limit=Math.max(1,Math.min(5,Number(prefs.aiArrowCount)||3));
+  const recommendations=useReview?(review?.best?[review.best]:[]):(legalResult||[]).slice(0,limit).map(l=>l.move);
+  const greens=['#8bd16b','#69b18b','#458565','#39716a','#315b55'];
+  const samePath=(a,b)=>a&&b&&a.path.length===b.path.length&&a.path.every((sq,i)=>sq===b.path[i]);
+  const arrows=recommendations.map((move,i)=>({move,color:greens[i],kind:'recommended',rank:i+1})).filter(a=>!samePath(a.move,played)).reverse();
+  if(played)arrows.push({move:played,color:'#55bafa',kind:'played',rank:0});
   if(!arrows.length){svg.replaceChildren();svg.style.display='none';return;}
   const squares=[...boardEl.children].filter(el=>el.classList.contains('square'));
-  const W=boardEl.clientWidth||600,H=boardEl.clientHeight||600,sw=Math.max(4,W*.018);
+  const W=boardEl.clientWidth,H=boardEl.clientHeight,sw=Math.max(4,W*.018);
+  const bounds=boardEl.getBoundingClientRect();
+  const ox=bounds.left+boardEl.clientLeft,oy=bounds.top+boardEl.clientTop;
   const defs=[],paths=[];
-  arrows.forEach(({move,color,kind,rank,scale})=>{
+  arrows.forEach(({move,color,kind,rank})=>{
     const points=move.path.map(sq=>squares.findIndex(el=>Number(el.dataset.sq)===sq));
     if(points.length<2||points.some(i=>i<0))return;
-    const coords=points.map(i=>(((i&7)+.5)/8*W)+','+(((i>>3)+.5)/8*H)).join(' ');
-    const id='ai-arrow-head-'+kind+'-'+rank,width=sw*scale;
-    defs.push(`<marker id="${id}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`);
-    paths.push(`<polyline data-arrow="${kind}" data-rank="${rank}" points="${coords}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#${id})"/>`);
+    const coords=points.map(i=>{const r=squares[i].getBoundingClientRect();return (r.left+r.width/2-ox)+','+(r.top+r.height/2-oy);}).join(' ');
+    const id='ai-arrow-head-'+kind+'-'+rank,width=sw;
+    defs.push(`<marker id="${id}" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`);
+    paths.push(`<polyline data-arrow="${kind}" data-rank="${rank}" points="${coords}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#${id})"/>`);
   });
-  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display=paths.length?'block':'none';
+  svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display=paths.length?'block':'none';
   svg.innerHTML='<defs>'+defs.join('')+'</defs>'+paths.join('');
 }
 
 window.addEventListener('resize', () => drawAiArrow());
+if(globalThis.ResizeObserver)new ResizeObserver(drawAiArrow).observe($('#board'));
+for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis']])$('#'+id).addEventListener('pointerdown',()=>{arrowSource=source;drawAiArrow();});
 const portraitChanged=()=>{applyLayout();scheduleAnalysis();};
 if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portraitChanged);else portraitPhone.addListener(portraitChanged);
 
@@ -1060,7 +1090,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>history.goToNode(n),onBoardUpdate:drawAiArrow,onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv);if(!r.alternative){history.goToNode(node);showToast('Лучший вариант совпадает с партией');return;}openPanel('notation-panel');showToast(r.changed?'Вариант добавлен в нотацию':'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:drawAiArrow,onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv);if(!r.alternative){history.goToNode(node);showToast('Лучший вариант совпадает с партией');return;}openPanel('notation-panel');showToast(r.changed?'Вариант добавлен в нотацию':'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
@@ -1072,13 +1102,9 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   syncMetaPanel();
   updateThemeMenu();
   updateBoardMenu();
-  libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>{if(mode==='setup')exitSetup();loadPDNText(pdn);let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];history.goToNode(node);openPanel('notation-panel');}});
-  initGamesDBUI({ history, loadPdn: (text) => { if (mode === 'setup') exitSetup(); loadPDNText(text); } });
+  libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>loadSelectedGame(pdn,ply,'библиотеки')});
+  initGamesDBUI({history,loadPdn:text=>loadSelectedGame(text,0,'базы')});
   const native=globalThis.CheckersAndroid;
-  if(native?.isFullscreen&&native?.setFullscreen){
-    const cb=$('#native-fullscreen');$('#native-fullscreen-row').hidden=false;cb.checked=native.isFullscreen();
-    cb.addEventListener('change',()=>native.setFullscreen(cb.checked));
-  }
   // Paint only after final layout, no detached panels or delayed fade-in.
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     document.documentElement.removeAttribute('data-booting');

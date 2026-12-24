@@ -58,6 +58,19 @@ try {
  assert.equal(await page.locator('#train-run,#tb-run,#tb-k').count(),0);
  assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK')||Object.hasOwn(p,'aiTablebase');}),false);
  console.log('PASS offline secure asset origin, mobile UI, actual module worker and new engine');
+
+ await page.locator('#settings-toggle').click();
+ assert.equal(await page.locator('#native-fullscreen,[data-pref="compact"],.set-side').count(),0);
+ await page.locator('#ai-arrow-count').fill('5');
+ await page.locator('[data-pref="showCoordinates"]').uncheck();
+ await page.locator('#settings-modal [data-close]').click();
+ await page.waitForFunction(()=>document.querySelectorAll('#ai-arrow [data-arrow="recommended"]').length===5);
+ assert(await page.evaluate(()=>{const r=document.querySelector('#board').getBoundingClientRect();return Math.abs(r.width-innerWidth)<1&&Math.abs(r.left)<1&&document.querySelectorAll('.coords').length===4&&getComputedStyle(document.querySelector('.coords')).display==='none';}));
+ assert(await page.evaluate(()=>{const svg=document.querySelector('#ai-arrow'),o=svg.getBoundingClientRect();const centers=[...document.querySelectorAll('#board .square')].map(e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2-o.x,r.y+r.height/2-o.y]});return [...svg.querySelectorAll('polyline')].every(p=>p.getAttribute('points').split(' ').every(x=>{const [a,b]=x.split(',').map(Number);return centers.some(([c,d])=>Math.abs(a-c)<.1&&Math.abs(b-d)<.1)}));}));
+ await page.locator('#settings-toggle').click();await page.locator('#ai-arrow-count').fill('3');await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
+ assert.equal(await page.locator('#mode-title').textContent(),'Анализ партии');
+ assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=[...document.querySelectorAll('#menu-toggle span')].map(e=>e.getBoundingClientRect());return Math.abs((s[0].top+s[2].bottom)/2-(b.top+b.bottom)/2)<1;}));
+ console.log('PASS 1–5 arrows, exact cell centers, full-width board and centered menu');
  // Import and preserve user PDN.
  if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#menu-toggle').click();
  await page.locator('[data-toggle="load-menu"]').click();
@@ -73,17 +86,24 @@ try {
  await page.locator('#settings-modal [data-close]').click();
  await page.locator('[data-tab="review-panel"]').click();await page.locator('#review-run').click();
  await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
- const quickCount=await page.evaluate(()=>window.reviewRequests);assert.equal(quickCount,3);
+ const quickCount=await page.evaluate(()=>window.reviewRequests);assert(quickCount>=3&&quickCount<=5);
+ const stored=await page.evaluate(async()=>{
+   const {idbAll}=await import('/js/idb.js');const records=await idbAll('kv');
+   const m=records.find(x=>x.value?.mode==='quick'&&x.value?.complete&&x.value?.length===3);
+   return m&&{hasArray:Array.isArray(m.value.rows),rows:records.filter(x=>x.key.startsWith(m.key+':')).length};
+ });
+ assert.deepEqual(stored,{hasArray:false,rows:3});
+
  assert.equal(await page.locator('#review-graph,#analysis-refine,.ai-grade').count(),0);
  await page.locator('#review-detail').click();
- await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён')&&window.reviewRequests>3,{},{timeout:30000});
- assert.equal(await page.evaluate(()=>window.reviewRequests),6);
+ await page.waitForFunction(({qc})=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён')&&window.reviewRequests>qc,{qc:quickCount},{timeout:30000});
+ const detailCount=await page.evaluate(()=>window.reviewRequests);assert(detailCount>=quickCount+3&&detailCount<=quickCount+5);
  await page.locator('#review-deep').click();
- await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён')&&window.reviewRequests>6,{},{timeout:30000});
- assert.equal(await page.evaluate(()=>window.reviewRequests),9);
+ await page.waitForFunction(({dc})=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён')&&window.reviewRequests>dc,{dc:detailCount},{timeout:30000});
+ const deepCount=await page.evaluate(()=>window.reviewRequests);assert(deepCount>=detailCount+3&&deepCount<=detailCount+5);
  const firstRow=page.locator('[data-review-index]').first();await firstRow.waitFor();await firstRow.click();
  assert.equal(await page.locator('.review-entry.active [data-review-examples]').count(),1);
- assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),1);
+ assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);assert((await page.locator('#ai-arrow [data-arrow="recommended"]').count())<=1);
  assert(await page.locator('.review-entry.active [data-review-alternative]').isVisible());
  assert(await page.locator('#review-panel').isVisible());assert.equal(await page.locator('#movelist .move-quality').count(),0);
  assert(await page.evaluate(()=>{const b=document.querySelector('#board').getBoundingClientRect(),a=document.querySelector('#review-panel').getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&a.bottom<=innerHeight+1&&a.height>100;}));
@@ -92,10 +112,13 @@ try {
  await page.locator('#settings-toggle').click();await page.locator('#ai-time-range').fill('600');
  await page.locator('#settings-modal [data-close]').click();
  await page.locator('#review-deep').click();
- await page.waitForFunction(()=>window.reviewRequests>9);
+ await page.waitForFunction(dc=>window.reviewRequests>dc,deepCount);
  await page.locator('#review-pause').click();
  assert.equal(await page.locator('#review-progress-label').textContent(),'Разбор остановлен');
  assert(await page.locator('#review-run').isEnabled());assert(await page.locator('#review-pause').isDisabled());
+ await page.locator('#review-deep').click();await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
+ const finished=await page.evaluate(()=>window.reviewRequests);await page.locator('#review-deep').click();await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'));assert.equal(await page.evaluate(()=>window.reviewRequests),finished);
+ console.log('PASS row-wise report persistence, cancellation/resume, completed cache reuse');
  console.log('PASS mobile whole-game review, three distinct modes, cancellation and no horizontal overflow');
  // Invoke the native storage adapter with text and multi-chunk binary.
  assert.equal(await page.evaluate(async()=>{

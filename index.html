@@ -31,29 +31,28 @@
   <div class="ambient" aria-hidden="true"></div>
 
   <header class="topbar">
+    <div class="topbar-actions">
+      <button id="settings-toggle" class="icon-btn" title="Настройки" aria-label="Настройки">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82 1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+    </div>
+
     <button id="menu-toggle" class="icon-btn hamburger" aria-label="Открыть меню" aria-expanded="false">
       <span></span><span></span><span></span>
     </button>
 
-    <a class="brand" href="#" onclick="return false">
-      <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
-        <circle cx="24" cy="24" r="21" class="bm-outer"></circle>
-        <circle cx="24" cy="24" r="13.5" class="bm-mid"></circle>
-        <circle cx="24" cy="24" r="6.5" class="bm-core"></circle>
-      </svg>
-      <span class="brand-text">
-        <strong>Русские шашки</strong>
-        <em>анализатор партий · PDN</em>
-      </span>
-    </a>
+    <span class="brand-text"><strong id="mode-title">Анализ партии</strong></span>
 
     <nav id="main-menu" class="menu" aria-label="Главное меню">
-      <button class="menu-btn" data-action="analyze">Анализировать партию</button>
-      <button class="menu-btn" data-action="setup">Расстановка позиции</button>
+      <button class="menu-btn" data-action="analyze"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h18M5 15l5-6 4 3 5-8M15 4h4v4"/></svg>Анализировать партию</button>
+      <button class="menu-btn" data-action="setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/></svg>Расстановка позиции</button>
 
       <div class="menu-group">
         <button class="menu-btn" data-toggle="load-menu" aria-haspopup="true">
-          Загрузить PDN <span class="caret">▾</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h7l2-2h9v13H3zM12 9v7m-3-3 3 3 3-3"/></svg>Загрузить PDN <span class="caret">▾</span>
         </button>
         <div class="submenu" id="load-menu" role="menu">
           <button role="menuitem" data-action="load-file">Из файла…</button>
@@ -63,7 +62,7 @@
 
       <div class="menu-group">
         <button class="menu-btn" data-toggle="save-menu" aria-haspopup="true">
-          Сохранить PDN <span class="caret">▾</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h13l3 3v15H4zM8 3v6h8V3M8 21v-8h8v8"/></svg>Сохранить PDN <span class="caret">▾</span>
         </button>
         <div class="submenu" id="save-menu" role="menu">
           <button role="menuitem" data-action="save-file">В файл…</button>
@@ -75,14 +74,6 @@
     
     </nav>
 
-    <div class="topbar-actions">
-      <button id="settings-toggle" class="icon-btn" title="Настройки" aria-label="Настройки">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82 1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-        </svg>
-      </button>
-    </div>
   </header>
 
   <main class="app">
@@ -351,6 +342,13 @@
     </aside>
   </main>
 
+  <div class="modal-backdrop" id="replace-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="replace-title">
+      <header class="modal-head"><h3 id="replace-title">Загрузить партию?</h3><button class="modal-close" data-cancel aria-label="Закрыть">✕</button></header>
+      <div class="settings-body">Сохраните текущую партию перед заменой.</div>
+      <footer class="modal-foot"><button class="btn-secondary" data-cancel>Отмена</button><button class="btn-primary" id="replace-accept">Загрузить</button></footer>
+    </div>
+  </div>
   <!-- Модалка загрузки PDN -->
   <div class="modal-backdrop" id="pdn-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pdn-modal-title">
@@ -464,8 +462,7 @@
         </section>
         <section class="set-section">
           <h4>Поведение</h4>
-          <label class="set-check" id="native-fullscreen-row" hidden><input type="checkbox" id="native-fullscreen"> Полноэкранный режим</label>
-          <label class="set-check"><input type="checkbox" data-pref="compact"> Компактный режим (меньше отступов и шрифты)</label>
+          <label class="set-check"><input type="checkbox" data-pref="showCoordinates"> Отображать координаты</label>
           <label class="set-check"><input type="checkbox" data-pref="gdbAutosave"> Автосохранение базы партий в файл</label>
           <div class="set-row"><label class="set-check"><input type="checkbox" data-auto="move"> Автоход (единственный ход — сразу)</label></div>
           <div class="set-row"><label class="set-check"><input type="checkbox" data-auto="capture"> Автобой (серия взятий до выбора)</label></div>
@@ -486,7 +483,8 @@
   <label class="set-check"><input type="checkbox" data-pref="analysisOn"> Включить анализ позиции</label>
   <label class="set-check"><input type="checkbox" data-pref="aiGrade"> Оценивать предыдущий ход (отдельный расчёт до 0,7 с)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiKnowledge"> Показывать статистику дебютов и партий (не менять оценку)</label>
-  <label class="set-check"><input type="checkbox" data-pref="aiArrow"> Стрелка лучшего хода на доске</label>
+  <label class="set-check"><input type="checkbox" data-pref="aiArrow"> Стрелки ходов на доске</label>
+  <div class="set-speed"><div class="set-speed-head"><label class="set-speed-label" for="ai-arrow-count">Лучших ходов на доске</label><output class="set-speed-val" id="ai-arrow-count-val">3</output></div><input type="range" class="set-range" id="ai-arrow-count" min="1" max="5" step="1" value="3"></div>
   <div class="set-speed">
     <div class="set-speed-head"><label class="set-speed-label" for="ai-depth">Максимальная глубина (полуходов)</label><output class="set-speed-val" id="ai-depth-val" for="ai-depth">12</output></div>
     <input type="range" class="set-range" id="ai-depth" min="1" max="64" step="1" value="12">

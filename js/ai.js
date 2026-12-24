@@ -43,6 +43,29 @@ function exactChild(p,m){
     return tb?{score:tb.score===0?0:-tb.score,tb:true}:null;
   }finally{p.undoMove();}
 }
+// Extend only with a proved continuation. A verified current WDL lets us
+// choose a known child preserving that WDL even when other children exceed
+// the reversible-clock allowance. Do not substitute a heuristic move.
+function exactContinuation(state,first){
+  let next=makeMove(state,first),moves=[moveToString(first)],end='unknown';
+  const seen=new Set(),outcome=score=>score>90000?1:score< -90000?-1:0;
+  while(moves.length<128){
+    const pos=toPosition(next),candidates=legalPairs(next);
+    if(!candidates.length){end='terminal';break;}
+    if(pos.reversiblePly>=30){end='draw-limit';break;}
+    if(rd.popcount(pos.allPieces())>4)break;
+    const k=next.turn+':'+next.board.join(',')+':'+pos.reversiblePly;
+    if(seen.has(k))break;seen.add(k);
+    const current=verifiedTablebase.probeScore(pos);
+    const ranked=candidates.map(m=>({...m,known:exactChild(pos,m)}));
+    const allKnown=ranked.every(m=>m.known);
+    const safe=ranked.filter(m=>m.known&&(allKnown||current&&outcome(m.known.score)===current.wdl));
+    if(!safe.length)break;
+    safe.sort((a,b)=>b.known.score-a.known.score);
+    const best=safe[0].move;moves.push(moveToString(best));next=makeMove(next,best);
+  }
+  return {pv:moves.join(' '),pvEnd:end};
+}
 function scoreFallback(p,m){
   const exact=exactChild(p,m);
   if(exact)return exact.score;
@@ -77,7 +100,7 @@ function fullAnalysis(state,options={},single=false,onProgress=null){
     }
     if(resolved.size===root.length){
       const ranked=root.map(m=>({...m,...resolved.get(key(m.lo,m.hi))})).sort((a,b)=>b.score-a.score);
-      const allLines=ranked.map(m=>({move:m.move,san:moveToString(m.move),scoreWhite:sign*m.score||0,pv:moveToString(m.move)}));
+      const allLines=ranked.map((m,i)=>({move:m.move,san:moveToString(m.move),scoreWhite:sign*m.score||0,...(i<lines?exactContinuation(state,m.move):{pv:moveToString(m.move)})}));
       return {...common,source:ranked.some(m=>m.tb)?'tablebase':'terminal',exact:true,over:false,
         scoreWhite:allLines[0].scoreWhite,lines:allLines.slice(0,lines),allLines,depth:0,nodes:0,
         tbHits:ranked.filter(m=>m.tb).length,timeMs:performance.now()-start};
@@ -121,7 +144,7 @@ function fullAnalysis(state,options={},single=false,onProgress=null){
   // ordering, never fabricate searched depth or use it to grade a move.
   if(!best)best=root.map(m=>({...m,score:scoreFallback(p,m),pv:[m]})).sort((a,b)=>b.score-a.score);
   const cap=lines;
-  const allLines=best.map((r,i)=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,pv:pvText(state,r.pv)}));
+  const allLines=best.map((r,i)=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,...(i<cap&&resolved.has(key(r.lo,r.hi))?exactContinuation(state,r.move):{pv:pvText(state,r.pv)})}));
   return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,lines:allLines.slice(0,cap),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
 }
 export function analyze(state,opts={},_extra=null,onProgress=null){
@@ -136,7 +159,7 @@ export function gradeFromAnalysis(before,after,result){
   // capture in its PV; the conservative default is never to guess a sacrifice.
   const combination=best.scoreWhite*sign>0&&best.pv.split(' ').some((x,i)=>i%2===0&&(x.match(/[:x]/g)||[]).length>=2);
   const g=classifyMove({best:sign*best.scoreWhite,actual:sign*actual.scoreWhite,second:result.allLines[1]?sign*result.allLines[1].scoreWhite:null,count:result.allLines.length,exact:result.exact===true,combination});
-  return {...g,bestSan:best.san,playedSan:actual.san,bestMove:best.move,bestPV:best.pv,playedPV:actual.pv,depth:result.depth,bestWhite:best.scoreWhite,playedWhite:actual.scoreWhite};
+  return {...g,bestSan:best.san,playedSan:actual.san,bestMove:best.move,bestPV:best.pv,bestPVEnd:best.pvEnd,playedPV:actual.pv,depth:result.depth,bestWhite:best.scoreWhite,playedWhite:actual.scoreWhite};
 }
 export function gradeMove(before,after,opts={},onProgress=null){
   if(before.turn===after.turn)return null;

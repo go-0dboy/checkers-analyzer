@@ -926,3 +926,26 @@ body.compact .col-tab { padding: .3rem .55rem; }
 
 
 @media(max-width:920px) and (orientation:portrait){.review-panel .review-content{gap:.35rem}.review-counts{margin-top:.25rem}.review-entry .review-detail{padding:.3rem 0}}
+
+/* R9: single mobile toolbar, no coordinate frame when disabled. */
+.topbar-actions{margin:0;flex:none;order:-2}
+.topbar .brand-text{min-width:0}
+.menu-btn{display:flex;align-items:center;gap:.55rem}
+.menu-btn svg{width:19px;height:19px;flex:none;color:var(--accent-2)}
+.hamburger{flex:none;align-items:center;justify-content:center;padding:0}
+#ai-arrow{inset:0 auto auto 0;overflow:visible}
+.no-coordinates .board-frame,body.compact.no-coordinates .board-frame{grid-template: "board" 1fr / 1fr;padding:0;border:0;border-radius:0;box-shadow:none;width:100%;background:none}
+.no-coordinates .coords{display:none}
+.no-coordinates .board{border:0;box-shadow:none}
+@media(max-width:920px) and (orientation:portrait){
+ .topbar .brand-text{flex:1;text-align:center}
+ .topbar .hamburger{order:2;z-index:91}
+ body.no-coordinates .board-shell{margin-inline:calc(-1 * .55rem);width:calc(100% + 1.1rem)}
+ body.setup-mode.no-coordinates .board-shell{margin-inline:0;width:100%}
+ body.setup-mode.no-coordinates .app{padding-inline:0}
+}
+.review-pv-row{display:flex;align-items:center;gap:.35rem}
+.review-pv-row details{flex:1;min-width:0}
+.review-pv-row summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.review-pv-row details[open] summary{white-space:normal;overflow-wrap:anywhere}
+.review-pv-row .nt-btn{flex:none}

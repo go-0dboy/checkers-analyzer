@@ -104,3 +104,36 @@ test('R8 adding a PV validates atomically, preserves mainline and deduplicates a
  const r=h.addAnalysisLine(root,'a3-b4 '+moveToString(alternative));assert(r.alternative&&r.node.parent===shared);
  assert.deepEqual(mainLine(root),original);
 });
+
+test('R9 critical positions are selected and deeper results supersede doubtful grades',async()=>{
+ const {criticalReview,verificationOptions,reconcileReview}=await import('../js/game-review.js');
+ const row=(type,depth,loss=0,score=0,exact=false)=>({result:{depth,scoreWhite:score,exact},grade:{type,loss,bestWhite:score,playedWhite:score-loss}});
+ const bad=row('blunder',8,120);
+ assert(criticalReview(bad,null,'quick'));assert(!criticalReview(row('best',8),null,'quick'));
+ assert(criticalReview(row('best',8,0,100),row('best',8,0,0),'deep'));
+ assert(!criticalReview(row('blunder',0,120,99000,true),null,'deep'));
+ assert.equal(verificationOptions({timeMs:400},'quick').timeMs,1200);
+ assert.equal(verificationOptions({timeMs:10000},'deep').timeMs,10000);
+ assert.equal(reconcileReview(bad,row('best',11)).verification.status,'revised');
+ assert.equal(reconcileReview(bad,row('blunder',11)).verification.status,'confirmed');
+ const incomplete=reconcileReview(bad,row('best',7));assert.equal(incomplete.verification.status,'limited');assert.equal(incomplete.grade.type,'blunder');
+});
+
+test('R9 exact tablebase PV reaches legal terminal or modeled draw boundary',async()=>{
+ const {readFile}=await import('node:fs/promises');const {gunzipSync}=await import('node:zlib');
+ const {installSmall,installDense4}=await import('../js/verified-tablebase.js');
+ const {fenToState,getGameStatus,moveToString}=await import('../js/rules.js');
+ const small=gunzipSync(await readFile(new URL('../data/rd-tb-123.gz',import.meta.url)));
+ await installSmall(small.buffer.slice(small.byteOffset,small.byteOffset+small.byteLength));
+ const dense=gunzipSync(await readFile(new URL('../data/rd-tb-4.gz',import.meta.url)));
+ await installDense4(dense.buffer.slice(dense.byteOffset,dense.byteOffset+dense.byteLength));
+ const s=fenToState('W:WK29-30:BK3-4');
+ const r=analyze(s,{depth:64,timeMs:300,lines:5});
+ assert(r.exact&&r.nodes===0&&r.lines.length>0);
+ assert(r.lines.some(l=>l.pv.split(' ').length>1));
+ for(const l of r.lines){
+   let pos=s;for(const san of l.pv.split(' ')){const m=getLegalMoves(pos).find(m=>moveToString(m)===san);assert(m,san);pos=makeMove(pos,m);}
+   assert.equal(l.pvEnd,'draw-limit');assert(pos.reversiblePly>=30);
+ }
+ const win=fenToState('W:WK29,K30,K31:BK3');const proof=analyze(win,{depth:64,timeMs:300,lines:1});assert(proof.exact&&proof.scoreWhite>90000);assert.equal(proof.lines[0].pvEnd,'terminal');let pos=win;for(const san of proof.lines[0].pv.split(' ')){const m=getLegalMoves(pos).find(m=>moveToString(m)===san);assert(m);pos=makeMove(pos,m);}assert.equal(getGameStatus(pos).winner,'w');
+});

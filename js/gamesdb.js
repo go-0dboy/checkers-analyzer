@@ -231,12 +231,11 @@ function wire() {
     showToast('Партия удалена из базы');
   });
 
-  $('#gdb-list')?.addEventListener('click', (e) => {
+  $('#gdb-list')?.addEventListener('click', async (e) => {
     const card = e.target.closest('.gdb-card'); if (!card) return;
     const base = curBase(); if (!base) return;
     const g = base.games.find((x) => x.id === Number(card.dataset.id)); if (!g) return;
-    selectedId = g.id; renderList();
-    loadPdnRef?.(g.pdn);
+    if(await loadPdnRef?.(g.pdn)){selectedId = g.id; renderList();}
   });
 }
 
