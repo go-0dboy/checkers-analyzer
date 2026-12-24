@@ -29,7 +29,7 @@ try {
    Worker.prototype.postMessage=function(m,...args){if(m?.type==='review')window.reviewRequests++;if(m?.type==='analyze')window.liveRequests++;if(m?.type==='cancel')window.cancelRequests++;return original.call(this,m,...args);};
    window.saved={};window.nativeReady=0;window.nativeError=null;
    let chunks=[];
-   window.CheckersAndroid={ready(){window.nativeReady++},rememberAppearance(bg,accent){window.loaderAppearance={bg,accent}},startupError(e){window.nativeError=e},isFullscreen(){return true},setFullscreen(v){window.fullscreenValue=v},
+   window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},
      begin(name,mime){window.saved={name,mime};chunks=[];return true;},
      append(data){chunks.push(atob(data));return true;},
      finish(){window.saved.text=chunks.join('');queueMicrotask(()=>window.__checkersSaveFinished(window.saveResult||'saved'));return true;},
@@ -39,7 +39,7 @@ try {
  await page.goto('https://appassets.androidplatform.net/index.html');
  assert.equal(await page.evaluate(()=>isSecureContext&&!!crypto.subtle),true);
  await page.waitForFunction(()=>window.nativeReady===1);
- assert.equal(await page.evaluate(()=>window.nativeError),null);assert(await page.evaluate(()=>document.documentElement.classList.contains('android-app')&&!!window.loaderAppearance?.bg));
+ assert.equal(await page.evaluate(()=>window.nativeError),null);assert(await page.evaluate(()=>document.documentElement.classList.contains('android-app')));
  assert(!requested.some(p=>p.includes('rd-tb-4.pack')||p.includes('/data/library-')));
  await page.locator('#settings-toggle').click();
  await page.waitForFunction(()=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===11368);

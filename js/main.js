@@ -1170,8 +1170,6 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   initGamesDBUI({history,loadPdn:text=>loadSelectedGame(text,0,'базы')});
   const native=globalThis.CheckersAndroid;
   if(native)document.documentElement.classList.add('android-app');
-  const rememberAppearance=()=>{const css=getComputedStyle(document.documentElement);native?.rememberAppearance?.(css.getPropertyValue('--bg').trim(),css.getPropertyValue('--accent-2').trim());};
-  rememberAppearance();document.addEventListener('app:theme-style',rememberAppearance);
   // Paint only after final layout, no detached panels or delayed fade-in.
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     document.documentElement.removeAttribute('data-booting');

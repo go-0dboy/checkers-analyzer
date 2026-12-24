@@ -37,7 +37,7 @@ const PANEL_LABELS = {
   analysis: 'Панель анализа', review: 'Панель разбора',
 };
 
-function applyTheme(id) { if (!THEME_IDS.includes(id)) return; document.documentElement.dataset.theme = id; savePrefs({ theme: id }); updateThemeMenu();document.dispatchEvent(new CustomEvent('app:theme-style')); }
+function applyTheme(id) { if (!THEME_IDS.includes(id)) return; document.documentElement.dataset.theme = id; savePrefs({ theme: id }); updateThemeMenu(); }
 function applyBoard(id) { if (!BOARD_IDS.includes(id)) return; document.documentElement.dataset.board = id; savePrefs({ board: id }); updateBoardMenu(); document.dispatchEvent(new CustomEvent('app:board-style')); }
 
 export function initSettings() {
