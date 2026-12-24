@@ -10,6 +10,12 @@ import android.os.Bundle;
 import android.os.Build;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.SystemClock;
+import android.widget.FrameLayout;
+import android.view.ViewGroup;
 import android.util.Log;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -45,6 +51,8 @@ public final class MainActivity extends Activity {
     private static final int OPEN = 101, SAVE = 102;
     private static final long EXPORT_LIMIT = 256L * 1024 * 1024;
     private WebView web;
+    private FrameLayout bootHost;
+    private LoadingView loadingView;
     private ValueCallback<Uri[]> fileCallback;
     private final NativeFiles files = new NativeFiles();
     private SharedPreferences startup;
@@ -68,19 +76,85 @@ public final class MainActivity extends Activity {
     }
 
     private void startWeb() {
-        recoveryShown = false; pageReady = false;
-        startup.edit().putBoolean("boot_pending", true).putString("stage", "webview-init").commit();
-        try {
-            stage("webview-init");
-            web = new WebView(this);
-            web.setBackgroundColor(Color.rgb(23,16,9));
-            web.setAlpha(0f);
-            setContentView(web);
-            configureWeb();
-        } catch (RuntimeException | LinkageError failure) {
-            Log.e(TAG, "WebView initialization failed", failure);
-            showRecovery("Не удалось открыть WebView", failure.toString());
+        recoveryShown=false;pageReady=false;
+        startup.edit().putBoolean("boot_pending",true).putString("stage","loading-view").commit();
+        final FrameLayout host=new FrameLayout(this);
+        final LoadingView splash=new LoadingView(this);
+        bootHost=host;loadingView=splash;
+        host.addView(splash,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(host);
+        // Draw the native loading view before creating WebView, which can
+        // take several seconds to initialize on an older device.
+        host.postOnAnimation(()->host.post(()->{
+            if(bootHost!=host||recoveryShown||isFinishing()||isDestroyed())return;
+            try{
+                stage("webview-init");
+                web=new WebView(this);
+                web.setBackgroundColor(splash.background);
+                web.setAlpha(0f);
+                host.addView(web,0,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+                configureWeb();
+            }catch(RuntimeException|LinkageError failure){
+                Log.e(TAG,"WebView initialization failed",failure);
+                showRecovery("Не удалось открыть WebView",failure.toString());
+            }
+        }));
+    }
+
+    private int savedColor(String key,int fallback){
+        try{return Color.parseColor(startup.getString(key,""));}catch(IllegalArgumentException e){return fallback;}
+    }
+    private static int blend(int a,int b,float t){
+        return Color.rgb(Math.round(Color.red(a)*(1-t)+Color.red(b)*t),
+            Math.round(Color.green(a)*(1-t)+Color.green(b)*t),Math.round(Color.blue(a)*(1-t)+Color.blue(b)*t));
+    }
+
+    /** Native indeterminate loader: 4×4 board with two alternating discs.
+     * No bitmap allocation, network, WebView dependency or artificial progress. */
+    final class LoadingView extends View {
+        final int background,accent;
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final long born=SystemClock.uptimeMillis();
+        LoadingView(Context context){
+            super(context);
+            background=savedColor("loader_bg",Color.rgb(23,16,9));
+            accent=savedColor("loader_accent",Color.rgb(245,199,101));
+            setContentDescription("Загрузка шашечного анализатора");
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         }
+        private void disc(Canvas c,float x,float y,float r,int color,int rim){
+            paint.setStyle(Paint.Style.FILL);paint.setColor(color);c.drawCircle(x,y,r,paint);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(Math.max(1f,r*.12f));paint.setColor(rim);c.drawCircle(x,y,r*.72f,paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);c.drawColor(background);
+            float density=getResources().getDisplayMetrics().density;
+            float size=Math.min(112*density,Math.min(getWidth(),getHeight())*.4f),cell=size/4f;
+            float x=(getWidth()-size)/2f,y=(getHeight()-size)/2f-12*density;
+            paint.setStyle(Paint.Style.FILL);paint.setColor(blend(background,accent,.55f));
+            c.drawRoundRect(new RectF(x-5*density,y-5*density,x+size+5*density,y+size+5*density),9*density,9*density,paint);
+            int light=blend(accent,Color.WHITE,.6f),dark=blend(background,accent,.32f);
+            for(int row=0;row<4;row++)for(int col=0;col<4;col++){
+                paint.setColor((row+col)%2==0?light:dark);
+                c.drawRect(x+col*cell,y+row*cell,x+(col+1)*cell,y+(row+1)*cell,paint);
+            }
+            float elapsed=(SystemClock.uptimeMillis()-born)%2600/650f;
+            int phase=(int)elapsed;float t=elapsed-phase;t=t*t*(3-2*t);
+            float w=phase==0?t:phase==1?1:phase==2?1-t:0;
+            float b=phase==0?0:phase==1?t:phase==2?1:1-t;
+            disc(c,x+(.5f+w)*cell,y+(3.5f-w)*cell,cell*.35f,Color.rgb(247,239,215),blend(accent,background,.35f));
+            disc(c,x+(3.5f-b)*cell,y+(.5f+b)*cell,cell*.35f,blend(background,Color.BLACK,.45f),blend(accent,Color.WHITE,.2f));
+            paint.setColor(accent);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(14*density);
+            c.drawText("Загрузка анализатора…",getWidth()/2f,y+size+34*density,paint);
+            if(isShown()&&isAttachedToWindow())postInvalidateDelayed(32);
+        }
+    }
+    private void finishLoading(WebView readyView){
+        if(web!=readyView||recoveryShown||isFinishing()||isDestroyed())return;
+        readyView.setAlpha(1f);
+        if(loadingView!=null&&bootHost!=null)bootHost.removeView(loadingView);
+        loadingView=null;
     }
 
     private void configureWeb() {
@@ -186,13 +260,15 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R10 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        return "R11 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 
     private void releaseWeb() {
         if (fileCallback != null) { try { fileCallback.onReceiveValue(null); } catch (RuntimeException ignored) {} fileCallback = null; }
         files.abort();
+        if(loadingView!=null&&bootHost!=null)bootHost.removeView(loadingView);
+        loadingView=null;bootHost=null;
         WebView old=web; web=null;
         if (old != null) {
             try { if (old.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)old.getParent()).removeView(old); } catch (RuntimeException ignored) {}
@@ -292,25 +368,31 @@ public final class MainActivity extends Activity {
                 pageReady=true;fullScreen=true;stage("ready");
                 startup.edit().putBoolean("boot_pending",false).putBoolean("fullscreen",fullScreen).apply();
                 final WebView readyView=web;
-                web.post(() -> {
+                web.post(()->{
                     applySystemBars();
-                    // Let Android apply insets before exposing the first complete frame.
-                    readyView.postDelayed(() -> {
+                    // Keep the loader on top, but let the real WebView render
+                    // underneath it so providers can complete visual callbacks.
+                    readyView.setAlpha(1f);
+                    readyView.postOnAnimation(()->{
                         if(web!=readyView||recoveryShown)return;
-                        try {
+                        try{
                             readyView.postVisualStateCallback(1L,new WebView.VisualStateCallback(){
-                                @Override public void onComplete(long id){
-                                    if(web==readyView&&!recoveryShown)readyView.setAlpha(1f);
-                                }
+                                @Override public void onComplete(long id){finishLoading(readyView);}
                             });
-                        } catch (RuntimeException | LinkageError failure) {
-                            Log.w(TAG, "Visual-state callback unavailable", failure);
+                        }catch(RuntimeException|LinkageError failure){
+                            Log.w(TAG,"Visual-state callback unavailable",failure);
+                            readyView.postOnAnimation(()->finishLoading(readyView));
                         }
-                        // Some providers skip callbacks while fully transparent.
-                        readyView.postDelayed(()->{if(web==readyView&&!recoveryShown)readyView.setAlpha(1f);},1200);
-                    },180);
+                        // A provider may skip the visual callback. JS already
+                        // signalled a complete layout, so never wait indefinitely.
+                        readyView.postDelayed(()->finishLoading(readyView),700);
+                    });
                 });
             });
+        }
+        @JavascriptInterface public void rememberAppearance(String background,String accent){
+            if(background==null||accent==null||!background.matches("#[0-9a-fA-F]{6}")||!accent.matches("#[0-9a-fA-F]{6}"))return;
+            startup.edit().putString("loader_bg",background).putString("loader_accent",accent).apply();
         }
         @JavascriptInterface public void startupError(String message) {
             final String brief=message==null?"unknown JavaScript error":message.substring(0,Math.min(400,message.length()));

@@ -29,7 +29,7 @@ try {
    Worker.prototype.postMessage=function(m,...args){if(m?.type==='review')window.reviewRequests++;if(m?.type==='analyze')window.liveRequests++;if(m?.type==='cancel')window.cancelRequests++;return original.call(this,m,...args);};
    window.saved={};window.nativeReady=0;window.nativeError=null;
    let chunks=[];
-   window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},isFullscreen(){return true},setFullscreen(v){window.fullscreenValue=v},
+   window.CheckersAndroid={ready(){window.nativeReady++},rememberAppearance(bg,accent){window.loaderAppearance={bg,accent}},startupError(e){window.nativeError=e},isFullscreen(){return true},setFullscreen(v){window.fullscreenValue=v},
      begin(name,mime){window.saved={name,mime};chunks=[];return true;},
      append(data){chunks.push(atob(data));return true;},
      finish(){window.saved.text=chunks.join('');queueMicrotask(()=>window.__checkersSaveFinished(window.saveResult||'saved'));return true;},
@@ -39,7 +39,7 @@ try {
  await page.goto('https://appassets.androidplatform.net/index.html');
  assert.equal(await page.evaluate(()=>isSecureContext&&!!crypto.subtle),true);
  await page.waitForFunction(()=>window.nativeReady===1);
- assert.equal(await page.evaluate(()=>window.nativeError),null);
+ assert.equal(await page.evaluate(()=>window.nativeError),null);assert(await page.evaluate(()=>document.documentElement.classList.contains('android-app')&&!!window.loaderAppearance?.bg));
  assert(!requested.some(p=>p.includes('rd-tb-4.pack')||p.includes('/data/library-')));
  await page.locator('#settings-toggle').click();
  await page.waitForFunction(()=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===11368);
@@ -90,9 +90,38 @@ try {
  assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';')),oldFEN);
  await page.locator('#settings-toggle').click();await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
  console.log('PASS board palettes, centered sharp arrows, setup geometry, same position after returning and stable settings');
+ const paletteSeen=new Map();
+ for(const skin of ['classic','marble','green','cherry','ocean','graphite','sand']){
+   await page.locator('#settings-toggle').click();await page.locator('[data-set-board="'+skin+'"]').click();await page.locator('#settings-modal [data-close]').click();
+   await page.waitForFunction(()=>document.querySelector('#ai-arrow [data-rank="1"][data-arrow]'));
+   const palette=await page.evaluate(()=>{
+     const svg=document.querySelector('#ai-arrow'),p=svg.querySelector('[data-arrow="recommended"][data-rank="1"]'),m=svg.querySelector('marker[id$="recommended-1"]'),css=getComputedStyle(document.documentElement);
+     const route=p.getAttribute('data-route').split(' ').at(-1),tip=m.querySelector('path').dataset.tip;
+     return {skin:document.documentElement.dataset.board,color:p.getAttribute('stroke'),expected:css.getPropertyValue('--arrow-rank-1').trim(),played:css.getPropertyValue('--arrow-played').trim(),cap:p.getAttribute('stroke-linecap'),ref:m.getAttribute('refX'),tip,route};
+   });
+   assert.equal(palette.skin,skin);assert.equal(palette.color,palette.expected);assert.equal(palette.cap,'round');assert.equal(palette.ref,'7');assert.equal(palette.tip,palette.route);
+   paletteSeen.set(skin,palette.color);
+ }
+ assert.equal(new Set(paletteSeen.values()).size,7);
+ await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('#settings-modal [data-close]').click();
+ console.log('PASS seven distinct live arrow palettes and original rounded arrow shape with exact tips');
+
 
  assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=[...document.querySelectorAll('#menu-toggle span')].map(e=>e.getBoundingClientRect());return Math.abs((s[0].top+s[2].bottom)/2-(b.top+b.bottom)/2)<1;}));
  console.log('PASS 1–5 arrows, exact cell centers, equal board margins and centered menu');
+ // Fold and explicitly insert the live PV, never play it on summary tap.
+ await page.waitForFunction(()=>document.querySelector('.ai-line details')&&!document.querySelector('[data-refine]'));
+ const candidate=page.locator('.ai-line').first(),details=candidate.locator('details'),summary=candidate.locator('summary');
+ assert.equal(await details.getAttribute('open'),null);
+ const beforePV=await page.locator('#movelist .move').count();
+ const analysisFont=await page.locator('.ai-line .ai-mv').first().evaluate(e=>{const c=getComputedStyle(e);return [c.fontFamily,c.fontSize,c.fontWeight]});
+ assert.match(await summary.textContent(),/^1… /);
+ await summary.click();assert.notEqual(await details.getAttribute('open'),null);
+ assert.equal(await page.locator('#movelist .move').count(),beforePV);
+ const pathLength=(await summary.textContent()).match(/[a-h][1-8](?:[-:x][a-h][1-8])+/g).length;
+ await candidate.locator('[data-ai-alternative]').click();await page.locator('#notation-panel').waitFor();
+ assert(await page.locator('#movelist .move').count()>=pathLength+1);
+ console.log('PASS live PV folded, numbered and copied into notation only by arrow button');
  // Import and preserve user PDN.
  if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#menu-toggle').click();
  await page.locator('[data-toggle="load-menu"]').click();
@@ -141,6 +170,8 @@ try {
  assert.equal(await page.locator('.review-entry.active [data-review-examples]').count(),1);
  assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);assert((await page.locator('#ai-arrow [data-arrow="recommended"]').count())<=1);
  assert(await page.locator('.review-entry.active [data-review-alternative]').isVisible());
+ assert.deepEqual(await page.locator('.review-entry.active .ai-mv').evaluate(e=>{const c=getComputedStyle(e);return [c.fontFamily,c.fontSize,c.fontWeight]}),analysisFont);
+
  assert(await page.locator('#review-panel').isVisible());assert.equal(await page.locator('#movelist .move-quality').count(),0);
  assert(await page.evaluate(()=>{const b=document.querySelector('#board').getBoundingClientRect(),a=document.querySelector('#review-panel').getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&a.bottom<=innerHeight+1&&a.height>100;}));
  if(process.env.R8_SCREENSHOT){await page.waitForTimeout(250);await page.screenshot({path:process.env.R8_SCREENSHOT});}

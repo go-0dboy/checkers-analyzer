@@ -31,7 +31,7 @@ import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
 import { displayScore, whiteShare, QUALITY } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
-import { initGameReview } from './game-review.js';
+import { initGameReview,continuationHTML } from './game-review.js';
 import { initMasterUI } from './master-ui.js';
 import { lookupMaster, normalizedMove } from './master-index.js';
 
@@ -1036,6 +1036,8 @@ function renderAnalysis() {
   const body=$('#analysis-body');if(!body)return;
   const r=lastAi.result;
   if(!r){drawAiArrow();return;}
+  const state=history.currentState;
+  const expanded=body.dataset.position===lastAi.position?new Set([...body.querySelectorAll('details[open]')].map(e=>e.dataset.pvKey)):new Set();
   const p=r.scoreWhite/100;
   const who=r.over?('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья')):r.scoreWhite>90000?'выигрыш белых':r.scoreWhite<-90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
   let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
@@ -1051,14 +1053,20 @@ function renderAnalysis() {
     (ms.total ? `<span class="ai-badge stat" title="В базах: ${ms.total} записей (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
   return `<div class="ai-line" data-ai="${i}" title="Сыграть ход ${l.san}">` +
     `<span class="ai-n">${i + 1}.</span><b class="ai-mv">${l.san}</b><span class="ai-ls">${fmtScore(l.scoreWhite)}</span>` +
-    `<span class="ai-sub">${badges}<span class="ai-pv">${l.pv}</span></span></div>`;
+    `<div class="ai-sub">${badges}${continuationHTML(l.pv||l.san,state,'analysis',i,l.san,expanded.has(l.san))}</div></div>`;
 }).join('') + `</div>`;
 
-  const scroll=body.scrollTop;body.innerHTML = html;body.scrollTop=scroll;
+  const scroll=body.scrollTop;body.dataset.position=lastAi.position||'';body.innerHTML = html;body.scrollTop=scroll;
   drawAiArrow();
 }
 
 $('#analysis-body')?.addEventListener('click',(e)=>{
+  const alternative=e.target.closest('[data-ai-alternative]');
+  if(alternative){
+    const l=lastAi.result?.lines?.[Number(alternative.dataset.aiAlternative)];if(!l||lastAi.position!==positionKey(history.currentState))return;
+    try{const result=history.addAnalysisLine(history.current,l.pv||l.san,{allowExtend:true});if(result.changed||result.alternative||result.extended){openPanel('notation-panel');showToast(result.changed?(result.extended?'Продолжение добавлено в нотацию':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}else showToast('Вариант уже есть в нотации');}catch(err){showToast(err.message,'error');}return;
+  }
+  if(e.target.closest('details'))return;
   const line = e.target.closest('.ai-line[data-ai]'); if (!line) return;
   const l = lastAi.result?.lines?.[Number(line.dataset.ai)];
   if (l?.move && lastAi.position === positionKey(history.currentState)) playAiMove(l.move);
@@ -1094,45 +1102,38 @@ function drawAiArrow() {
   const useReview=reviewing&&(!live||arrowSource==='review');
   const limit=Math.max(1,Math.min(5,Number(prefs.aiArrowCount)||3));
   const recommendations=useReview?(review?.best?[review.best]:[]):(legalResult||[]).slice(0,limit).map(l=>l.move);
-  // Keep the semantic green/blue distinction, but select strong contrast
-  // against each board skin. Even the fifth ranked arrow is fully opaque.
-  const palettes={
-    classic:['#a5f06c','#80d65c','#b9e94b','#63d89d','#8fc84c','#37baff'],
-    marble:['#a8ed57','#63db79','#88e9a8','#bfef7d','#6dcc55','#168fe9'],
-    green:['#d9f45b','#b4f27a','#e5ed85','#8debb4','#c5dc54','#59ceff'],
-    cherry:['#9cf365','#67de83','#c6ed65','#8aecad','#7ed44c','#27b5ff'],
-    ocean:['#d2f76a','#a8ed7a','#e2ef8b','#8ce9b2','#b8da50','#67d6ff'],
-    graphite:['#a7f46f','#73dd8a','#c2ee67','#94ecad','#76c960','#5bcaff'],
-    sand:['#7cf17e','#a7f06b','#51d99b','#b0e44d','#6ed45d','#169ee9']
-  };
-  const palette=palettes[document.documentElement.dataset.board]||palettes.classic;
-  const greens=palette.slice(0,5);
+  // Board skin owns its palette, not the unrelated application theme.
+  const skin=getComputedStyle(document.documentElement);
+  const greens=Array.from({length:5},(_,i)=>skin.getPropertyValue('--arrow-rank-'+(i+1)).trim()||'#8ec46f');
+  const playedColor=skin.getPropertyValue('--arrow-played').trim()||'#55bafa';
   const samePath=(a,b)=>a&&b&&a.path.length===b.path.length&&a.path.every((sq,i)=>sq===b.path[i]);
   const arrows=recommendations.map((move,i)=>({move,color:greens[i],kind:'recommended',rank:i+1})).filter(a=>!samePath(a.move,played)).reverse();
-  if(played)arrows.push({move:played,color:palette[5],kind:'played',rank:0});
+  if(played)arrows.push({move:played,color:playedColor,kind:'played',rank:0});
   if(!arrows.length){svg.replaceChildren();svg.style.display='none';return;}
   const squares=[...boardEl.children].filter(el=>el.classList.contains('square'));
   const W=boardEl.clientWidth,H=boardEl.clientHeight,sw=Math.max(4,W*.018);
   const bounds=boardEl.getBoundingClientRect();
   const ox=bounds.left+boardEl.clientLeft,oy=bounds.top+boardEl.clientTop;
   if(!W||!H)return;
-  const paths=[];
+  const defs=[],paths=[];
   arrows.forEach(({move,color,kind,rank})=>{
     const points=move.path.map(sq=>squares.findIndex(el=>Number(el.dataset.sq)===sq));
     if(points.length<2||points.some(i=>i<0))return;
     const coords=points.map(i=>{const r=squares[i].getBoundingClientRect();return [r.left+r.width/2-ox,r.top+r.height/2-oy];});
     const tip=coords.at(-1),prev=coords.at(-2),dx=tip[0]-prev[0],dy=tip[1]-prev[1],len=Math.hypot(dx,dy);
     if(!len)return;
-    const ux=dx/len,uy=dy/len,head=Math.min(sw*3.1,len*.68),half=sw*1.55;
-    const base=[tip[0]-ux*head,tip[1]-uy*head],left=[base[0]-uy*half,base[1]+ux*half],right=[base[0]+uy*half,base[1]-ux*half];
-    const shaft=[...coords.slice(0,-1),[base[0]+ux*sw*.25,base[1]+uy*sw*.25]].map(p=>p.join(',')).join(' ');
-    const route=coords.map(p=>p.join(',')).join(' ');
-    // A trimmed shaft and an explicit triangle, so the stroke never
-    // protrudes through the tip. Thin dark outline remains legible on light cells.
-    paths.push(`<g><polyline points="${shaft}" fill="none" stroke="#142023" stroke-width="${sw+2}" stroke-linejoin="round" stroke-linecap="butt"/><polyline data-arrow="${kind}" data-rank="${rank}" data-route="${route}" points="${shaft}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="butt"/><path data-arrowhead="${kind}" data-rank="${rank}" data-tip="${tip.join(',')}" d="M${left.join(',')} L${tip.join(',')} L${right.join(',')} Z" fill="${color}" stroke="#142023" stroke-width=".85" stroke-linejoin="miter"/></g>`);
+    // Reuse the original analyzer's round cap, opacity and marker geometry.
+    // refX=7 leaves 30% of the triangle beyond the shaft endpoint:
+    // shorten by that exact amount so the visible tip hits the cell centre.
+    const markerScale=Math.min(4.2,len/(sw*1.4));
+    const inset=markerScale*sw*.3,ux=dx/len,uy=dy/len;
+    const shaft=[...coords.slice(0,-1),[tip[0]-ux*inset,tip[1]-uy*inset]].map(p=>p.join(',')).join(' ');
+    const route=coords.map(p=>p.join(',')).join(' '),id='ai-arrow-head-'+kind+'-'+rank;
+    defs.push(`<marker id="${id}" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="${markerScale}" markerHeight="${markerScale}" orient="auto"><path data-arrowhead="${kind}" data-rank="${rank}" data-tip="${tip.join(',')}" d="M 0 0 L 10 5 L 0 10 z" fill="${color}" fill-opacity=".85"/></marker>`);
+    paths.push(`<polyline data-arrow="${kind}" data-rank="${rank}" data-route="${route}" points="${shaft}" fill="none" stroke="${color}" stroke-opacity=".8" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#${id})"/>`);
   });
   svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display=paths.length?'block':'none';
-  svg.innerHTML=paths.join('');
+  svg.innerHTML='<defs>'+defs.join('')+'</defs>'+paths.join('');
 
 }
 
@@ -1168,6 +1169,9 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>loadSelectedGame(pdn,ply,'библиотеки')});
   initGamesDBUI({history,loadPdn:text=>loadSelectedGame(text,0,'базы')});
   const native=globalThis.CheckersAndroid;
+  if(native)document.documentElement.classList.add('android-app');
+  const rememberAppearance=()=>{const css=getComputedStyle(document.documentElement);native?.rememberAppearance?.(css.getPropertyValue('--bg').trim(),css.getPropertyValue('--accent-2').trim());};
+  rememberAppearance();document.addEventListener('app:theme-style',rememberAppearance);
   // Paint only after final layout, no detached panels or delayed fade-in.
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     document.documentElement.removeAttribute('data-booting');

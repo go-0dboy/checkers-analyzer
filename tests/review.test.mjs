@@ -152,3 +152,15 @@ test('R10 progressive analysis publishes complete increasing depths and cancels 
  const next=await analyzeProgressively(makeMove(s,getLegalMoves(s)[0]),{depth:4,timeMs:500,lines:3});
  assert(next&&next.depth>0&&next.lines.length===3);
 });
+
+test('R11 analysis insertion can extend a leaf, preserves existing branches and validates atomically',async()=>{
+ const {GameHistory}=await import('../js/history.js');const {moveToString}=await import('../js/rules.js');
+ const h=new GameHistory(),root=h.root;
+ const m=getLegalMoves(root.state)[0],after=makeMove(root.state,m),reply=getLegalMoves(after)[0],pv=moveToString(m)+' '+moveToString(reply);
+ assert.throws(()=>h.addAnalysisLine(root,pv+' a1-h8',{allowExtend:true}),/Недопустимый/);
+ assert.equal(root.children.length,0);
+ const r=h.addAnalysisLine(root,pv,{allowExtend:true});assert(r.changed&&r.extended&&!r.alternative);assert.equal(mainLine(root).length,3);
+ const saved=mainLine(root).slice();const duplicate=h.addAnalysisLine(root,pv,{allowExtend:true});assert(!duplicate.changed);
+ const alternative=getLegalMoves(root.state).find(x=>moveToString(x)!==moveToString(m));
+ const branch=h.addAnalysisLine(root,moveToString(alternative),{allowExtend:true});assert(branch.changed&&branch.alternative&&!branch.extended);assert.deepEqual(mainLine(root),saved);
+});

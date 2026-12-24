@@ -981,3 +981,22 @@ body.compact .col-tab { padding: .3rem .55rem; }
  body.compact .app{padding-bottom:calc(.4rem + env(safe-area-inset-bottom,0px))}
  .menu-btn{border-bottom:1px solid var(--line-soft)}
 }
+
+/* R11: original round-cap arrows, distinct board-specific colour families.
+   Played move remains recognizably blue; ranked alternatives share one palette. */
+[data-board="classic"]{--arrow-rank-1:#a8e879;--arrow-rank-2:#7bd75b;--arrow-rank-3:#c1ef94;--arrow-rank-4:#52c88b;--arrow-rank-5:#95d752;--arrow-played:#36bfff}
+[data-board="marble"]{--arrow-rank-1:#b5ef51;--arrow-rank-2:#8ddd38;--arrow-rank-3:#d2f680;--arrow-rank-4:#73ce36;--arrow-rank-5:#b2de6c;--arrow-played:#3caaff}
+[data-board="green"]{--arrow-rank-1:#ffd153;--arrow-rank-2:#f2b53e;--arrow-rank-3:#ffe78b;--arrow-rank-4:#ffc05e;--arrow-rank-5:#e9a732;--arrow-played:#6cd8ff}
+[data-board="cherry"]{--arrow-rank-1:#72f0cc;--arrow-rank-2:#35dfaa;--arrow-rank-3:#b7f7dd;--arrow-rank-4:#48d39f;--arrow-rank-5:#89e7bd;--arrow-played:#48b5ff}
+[data-board="ocean"]{--arrow-rank-1:#ffc05c;--arrow-rank-2:#f49c43;--arrow-rank-3:#ffe096;--arrow-rank-4:#f8b36a;--arrow-rank-5:#ed923f;--arrow-played:#77d9ff}
+[data-board="graphite"]{--arrow-rank-1:#a6f6a8;--arrow-rank-2:#65e47c;--arrow-rank-3:#cef8bf;--arrow-rank-4:#79dd96;--arrow-rank-5:#43c977;--arrow-played:#55c5ff}
+[data-board="sand"]{--arrow-rank-1:#71edbb;--arrow-rank-2:#38d893;--arrow-rank-3:#b0f4d1;--arrow-rank-4:#5cdaa6;--arrow-rank-5:#2ec582;--arrow-played:#269cf0}
+.review-detail .ai-mv{font-family:var(--font-mono);font-weight:700;font-size:.8rem}
+.ai-sub .review-pv-row{width:100%;min-width:0}
+.review-pv-row summary{display:block;font-family:var(--font-mono);font-size:.68rem;line-height:1.35;min-width:0}
+.review-pv-row summary::before{content:'▸ ';color:var(--text-faint)}
+.review-pv-row details[open] summary::before{content:'▾ '}
+.ai-sub .review-pv-row .review-pv{pointer-events:auto}
+@media(max-width:920px) and (orientation:portrait){
+ html.android-app .topbar{padding-top:.5rem}
+}

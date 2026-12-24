@@ -35,7 +35,7 @@ try{
  console.log('PASS migrated prefs and effective new engine controls');
  assert(await page.locator('#ai-arrow').isVisible());assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),3);const first=await page.locator('.ai-line').first().locator('.ai-mv').textContent();
  await page.waitForFunction(()=>document.querySelector('.ai-line')&&!document.querySelector('[data-refine]'));
- await page.locator('.ai-line').first().click();await page.locator('.position-balance').waitFor({timeout:15000});
+ await page.locator('.ai-line .ai-mv').first().click();await page.locator('.position-balance').waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);
  await page.waitForFunction(()=>document.querySelector('.ai-line')&&!document.querySelector('[data-refine]'));
  const beforeNav=await page.evaluate(()=>window.searchRequests);
@@ -147,7 +147,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v16-rd041-r10');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v17-rd041-r11');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);
