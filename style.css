@@ -515,7 +515,7 @@ body.is-dragging * { cursor: grabbing !important; }
   .side-panel.collapsed .col-tab-txt { display: inline; }
   .side-panel.collapsed .panel:not([hidden]) { display: flex !important; }
 }
-@media (max-width: 860px) {
+@media (max-width: 920px) {
   .hamburger { display: flex; }
   .menu { position: fixed; top: 0; right: 0; bottom: 0; z-index: 90; width: min(80vw, 320px); flex-direction: column; align-items: stretch; gap: .2rem; margin-left: 0; padding: 5.2rem 1rem 2rem; background: var(--bg-elev); border-left: 1px solid var(--line); box-shadow: -18px 0 44px var(--shadow); transform: translateX(102%); transition: transform .28s cubic-bezier(.3, 1, .4, 1); overflow-y: auto; }
   .menu.open { transform: translateX(0); }
@@ -928,7 +928,7 @@ body.compact .col-tab { padding: .3rem .55rem; }
 @media(max-width:920px) and (orientation:portrait){.review-panel .review-content{gap:.35rem}.review-counts{margin-top:.25rem}.review-entry .review-detail{padding:.3rem 0}}
 
 /* R9: single mobile toolbar, no coordinate frame when disabled. */
-.topbar-actions{margin:0;flex:none;order:-2}
+.topbar-actions{margin:0;flex:none;order:2}
 .topbar .brand-text{min-width:0}
 .menu-btn{display:flex;align-items:center;gap:.55rem}
 .menu-btn svg{width:19px;height:19px;flex:none;color:var(--accent-2)}
@@ -939,13 +939,45 @@ body.compact .col-tab { padding: .3rem .55rem; }
 .no-coordinates .board{border:0;box-shadow:none}
 @media(max-width:920px) and (orientation:portrait){
  .topbar .brand-text{flex:1;text-align:center}
- .topbar .hamburger{order:2;z-index:91}
- body.no-coordinates .board-shell{margin-inline:calc(-1 * .55rem);width:calc(100% + 1.1rem)}
- body.setup-mode.no-coordinates .board-shell{margin-inline:0;width:100%}
- body.setup-mode.no-coordinates .app{padding-inline:0}
+ .topbar .hamburger{order:-2;z-index:91}
+ .menu{left:0;right:auto;border-left:0;border-right:1px solid var(--line);transform:translateX(-102%);box-shadow:18px 0 44px var(--shadow);transition:none}
+ .menu.open{transform:translateX(0)}
+ body,body.setup-mode{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+ body .topbar{flex:0 0 auto}
+ body.compact .app,body.compact.setup-mode .app{flex:1 1 auto;min-height:0;grid-template-rows:auto minmax(0,1fr);gap:.35rem;padding:.4rem}
+ body .board-zone{gap:.3rem;min-width:0}
+ body .board-shell{margin:0;width:100%}
+ body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame{width:min(100%,max(160px,calc(100dvh - 305px)))}
+ body #side-right{overflow:hidden;min-height:0;gap:.25rem}
+ body #side-right .panel:not([hidden]){flex:1 1 auto;max-height:none;min-height:0;overflow:hidden}
+ .setup-tools{gap:.35rem}
+ .setup-tools .tool{width:42px;height:42px}
+ .setup-tools .tool-sep{display:block;margin:0;height:30px;align-self:center}
+ .setup-bar{gap:.4rem;padding:.1rem 0}
+ .setup-actions{display:flex;width:100%;gap:.5rem}
+ .setup-actions .compact{flex:1;min-width:0;padding:.4rem .5rem}
+ .setup-fen-bar{padding:.35rem .6rem}
+ .sm-body{padding:.55rem .65rem}
+ .setup-row{width:100%;gap:.35rem}
+ .setup-meta-panel .sm-body{overflow-y:auto}
+
 }
 .review-pv-row{display:flex;align-items:center;gap:.35rem}
 .review-pv-row details{flex:1;min-width:0}
 .review-pv-row summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .review-pv-row details[open] summary{white-space:normal;overflow-wrap:anywhere}
 .review-pv-row .nt-btn{flex:none}
+
+/* R10: the active tab already labels its panel. Retain actual controls. */
+.side-panel .panel-head{display:none}
+.side-panel .panel{min-width:0}
+.setup-actions{display:flex;justify-content:center;gap:.6rem}
+#settings-modal,#settings-modal .modal{animation:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+#settings-modal .set-section+.set-section{border-top:1px solid var(--line);padding-top:.75rem}
+#settings-modal .settings-body{overscroll-behavior:contain}
+#review-summary:empty{display:none}
+@media(max-width:920px) and (orientation:portrait){
+ .topbar{padding-top:calc(.5rem + env(safe-area-inset-top,0px));padding-left:calc(.7rem + env(safe-area-inset-left,0px));padding-right:calc(.7rem + env(safe-area-inset-right,0px))}
+ body.compact .app{padding-bottom:calc(.4rem + env(safe-area-inset-bottom,0px))}
+ .menu-btn{border-bottom:1px solid var(--line-soft)}
+}

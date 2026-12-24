@@ -15,6 +15,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Button;
 import android.view.WindowManager;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.Window;
 import android.view.View;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -138,18 +141,38 @@ public final class MainActivity extends Activity {
         }, 45000);
     }
 
-    /** The legacy immersive path is supported on the whole min/target SDK range.
-     * Apply only after a successful JS launch, on an attached focused view. */
+    /** Expand the actual application window, not just hide icons in reserved bars. */
     private void applySystemBars() {
         if (!pageReady || web == null || recoveryShown) return;
         try {
-            int flags = fullScreen ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0;
-            getWindow().getDecorView().setSystemUiVisibility(flags | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            Window window=getWindow();
+            if(Build.VERSION.SDK_INT>=28){
+                WindowManager.LayoutParams lp=window.getAttributes();
+                lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            if(Build.VERSION.SDK_INT>=29){window.setStatusBarContrastEnforced(false);window.setNavigationBarContrastEnforced(false);}
+            if(Build.VERSION.SDK_INT>=30){
+                window.setDecorFitsSystemWindows(false);
+                WindowInsetsController controller=window.getInsetsController();
+                if(controller!=null){
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(WindowInsets.Type.systemBars());
+                }else legacyImmersive(window);
+            }else legacyImmersive(window);
+            window.getDecorView().requestApplyInsets();
         } catch (RuntimeException | LinkageError failure) {
             fullScreen = false; startup.edit().putBoolean("fullscreen", false).apply();
             Log.w(TAG, "Fullscreen unavailable", failure);
         }
+    }
+
+    private void legacyImmersive(Window window) {
+        window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+            View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -163,7 +186,7 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R9 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        return "R10 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 
@@ -185,14 +208,14 @@ public final class MainActivity extends Activity {
         startup.edit().putBoolean("boot_pending",false).putBoolean("fullscreen",false)
             .putString("last_error",log).commit();
         releaseWeb();
-        try { getWindow().getDecorView().setSystemUiVisibility(0); } catch (RuntimeException ignored) {}
+        try { Window window=getWindow();if(Build.VERSION.SDK_INT>=30){window.setDecorFitsSystemWindows(true);WindowInsetsController c=window.getInsetsController();if(c!=null)c.show(WindowInsets.Type.systemBars());}window.getDecorView().setSystemUiVisibility(0); } catch (RuntimeException ignored) {}
         LinearLayout layout=new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(24*getResources().getDisplayMetrics().density);layout.setPadding(pad,pad,pad,pad);
         layout.setBackgroundColor(Color.rgb(35,24,16));
         TextView heading=new TextView(this);heading.setText(title);heading.setTextColor(Color.rgb(245,199,101));heading.setTextSize(20);
         layout.addView(heading);
-        TextView body=new TextView(this);body.setText("Данные партий не удалены. Можно повторить запуск без полноэкранного режима.\n\n"+log);body.setTextColor(Color.rgb(242,231,211));body.setTextSize(14);
+        TextView body=new TextView(this);body.setText("Данные партий не удалены. Можно повторить запуск.\n\n"+log);body.setTextColor(Color.rgb(242,231,211));body.setTextSize(14);
         layout.addView(body);
         Button retry=new Button(this);retry.setText("Повторить запуск");retry.setOnClickListener(v->startWeb());layout.addView(retry);
         Button copy=new Button(this);copy.setText("Скопировать диагностику");

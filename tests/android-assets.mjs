@@ -25,8 +25,8 @@ try {
  page.on('console',m=>{if(m.type()==='error')console.log('console',m.text());});
  await page.addInitScript(()=>{
    localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:"teal",board:"ocean",analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
-   window.reviewRequests=0;const original=Worker.prototype.postMessage;
-   Worker.prototype.postMessage=function(m,...args){if(m?.type==='review')window.reviewRequests++;return original.call(this,m,...args);};
+   window.reviewRequests=0;window.liveRequests=0;window.cancelRequests=0;const original=Worker.prototype.postMessage;
+   Worker.prototype.postMessage=function(m,...args){if(m?.type==='review')window.reviewRequests++;if(m?.type==='analyze')window.liveRequests++;if(m?.type==='cancel')window.cancelRequests++;return original.call(this,m,...args);};
    window.saved={};window.nativeReady=0;window.nativeError=null;
    let chunks=[];
    window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},isFullscreen(){return true},setFullscreen(v){window.fullscreenValue=v},
@@ -65,12 +65,34 @@ try {
  await page.locator('[data-pref="showCoordinates"]').uncheck();
  await page.locator('#settings-modal [data-close]').click();
  await page.waitForFunction(()=>document.querySelectorAll('#ai-arrow [data-arrow="recommended"]').length===5);
- assert(await page.evaluate(()=>{const r=document.querySelector('#board').getBoundingClientRect();return Math.abs(r.width-innerWidth)<1&&Math.abs(r.left)<1&&document.querySelectorAll('.coords').length===4&&getComputedStyle(document.querySelector('.coords')).display==='none';}));
- assert(await page.evaluate(()=>{const svg=document.querySelector('#ai-arrow'),o=svg.getBoundingClientRect();const centers=[...document.querySelectorAll('#board .square')].map(e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2-o.x,r.y+r.height/2-o.y]});return [...svg.querySelectorAll('polyline')].every(p=>p.getAttribute('points').split(' ').every(x=>{const [a,b]=x.split(',').map(Number);return centers.some(([c,d])=>Math.abs(a-c)<.1&&Math.abs(b-d)<.1)}));}));
+ assert(await page.evaluate(()=>{const r=document.querySelector('#board').getBoundingClientRect();return Math.abs(r.left-(innerWidth-r.right))<1&&r.left>2&&r.left<12&&document.querySelectorAll('.coords').length===4&&getComputedStyle(document.querySelector('.coords')).display==='none';}));
+ assert(await page.evaluate(()=>{const svg=document.querySelector('#ai-arrow'),o=svg.getBoundingClientRect();const centers=[...document.querySelectorAll('#board .square')].map(e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2-o.x,r.y+r.height/2-o.y]});return [...svg.querySelectorAll('[data-arrow]')].every(p=>p.getAttribute('data-route').split(' ').every(x=>{const [a,b]=x.split(',').map(Number);return centers.some(([c,d])=>Math.abs(a-c)<.1&&Math.abs(b-d)<.1)}));}));
  await page.locator('#settings-toggle').click();await page.locator('#ai-arrow-count').fill('3');await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
  assert.equal(await page.locator('#mode-title').textContent(),'Анализ партии');
+ assert(await page.evaluate(()=>document.querySelector('#menu-toggle').getBoundingClientRect().left<document.querySelector('#settings-toggle').getBoundingClientRect().left));
+ assert.equal(await page.locator('.side-panel .panel-head:visible').count(),0);
+ await page.locator('#settings-toggle').click();assert.equal(await page.locator('#settings-modal .set-divider').count(),2);
+ assert(await page.evaluate(()=>getComputedStyle(document.querySelector('#settings-modal')).animationName==='none'));
+ await page.locator('[data-set-board="cherry"]').click();await page.locator('#settings-modal [data-close]').click();
+ await page.waitForFunction(()=>document.querySelector('#ai-arrow [data-arrow="recommended"]')?.getAttribute('stroke')!==null&&document.documentElement.dataset.board==='cherry');
+ const cherry=await page.locator('#ai-arrow [data-arrow="recommended"]').first().getAttribute('stroke');
+ await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('[data-pref="showCoordinates"]').uncheck();await page.locator('#settings-modal [data-close]').click();
+ await page.waitForFunction(()=>document.querySelector('#ai-arrow [data-arrow="recommended"]'));
+ assert.notEqual(await page.locator('#ai-arrow [data-arrow="recommended"]').first().getAttribute('stroke'),cherry);
+ const oldFEN=await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';'));
+ const oldGap=await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom);
+ await page.locator('#menu-toggle').click();await page.locator('[data-action="setup"]').click();
+ assert.equal(await page.locator('#mode-title').textContent(),'Расстановка позиции');
+ assert(await page.evaluate(()=>{const a=document.querySelector('#btn-setup-apply').getBoundingClientRect(),c=document.querySelector('#btn-setup-cancel').getBoundingClientRect(),turn=document.querySelector('.turn-choice').getBoundingClientRect(),tab=document.querySelector('#side-right .col-tabs').getBoundingClientRect(),p=document.querySelector('#setup-meta-panel').getBoundingClientRect();return a.left<c.left&&Math.abs(a.top-c.top)<1&&a.top>=turn.bottom&&p.top-tab.bottom<6&&a.right<=innerWidth&&c.right<=innerWidth;}));
+ assert(Math.abs(await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom)-oldGap)<1);
+ if(process.env.R10_SETUP_SCREENSHOT){await page.waitForTimeout(300);await page.screenshot({path:process.env.R10_SETUP_SCREENSHOT});}
+ await page.locator('#menu-toggle').click();await page.locator('[data-action="analyze"]').click();assert.equal(await page.locator('#mode-title').textContent(),'Анализ партии');
+ assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';')),oldFEN);
+ await page.locator('#settings-toggle').click();await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
+ console.log('PASS board palettes, centered sharp arrows, setup geometry, same position after returning and stable settings');
+
  assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=[...document.querySelectorAll('#menu-toggle span')].map(e=>e.getBoundingClientRect());return Math.abs((s[0].top+s[2].bottom)/2-(b.top+b.bottom)/2)<1;}));
- console.log('PASS 1–5 arrows, exact cell centers, full-width board and centered menu');
+ console.log('PASS 1–5 arrows, exact cell centers, equal board margins and centered menu');
  // Import and preserve user PDN.
  if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#menu-toggle').click();
  await page.locator('[data-toggle="load-menu"]').click();
@@ -82,7 +104,21 @@ try {
  console.log('PASS PDN import/comments/variations');
  await page.locator('[data-tab="analysis-panel"]').first().click();
  await page.locator('#btn-next').click();await page.locator('.ai-line').first().waitFor({timeout:30000});
- await page.locator('#settings-toggle').click();await page.locator('#ai-depth').fill('64');
+ // Long live search: get a real provisional line, change positions repeatedly,
+ // ensure the newest position completes, with no unexpected stale results.
+ await page.locator('#settings-toggle').click();await page.locator('#ai-depth').fill('64');await page.locator('#ai-time-range').fill('2200');await page.locator('#settings-modal [data-close]').click();
+ await page.waitForFunction(()=>document.querySelector('.ai-line')&&document.querySelector('[data-refine]'),{},{timeout:12000});
+ const firstDepth=Number((await page.locator('.ai-meta').textContent()).match(/глубина (\d+)/)?.[1]);
+ assert(firstDepth>0);
+ const startCancels=await page.evaluate(()=>window.cancelRequests);
+ for(let i=0;i<6;i++){await page.locator('#btn-prev').click();await page.waitForTimeout(100);await page.locator('#btn-next').click();await page.waitForTimeout(100);}
+ await page.waitForFunction(()=>document.querySelector('.ai-line')&&!document.querySelector('[data-refine]'),{},{timeout:15000});
+ const finalDepth=Number((await page.locator('.ai-meta').textContent()).match(/глубина (\d+)/)?.[1]);
+ assert(finalDepth>=firstDepth);assert(await page.evaluate(()=>window.cancelRequests)>startCancels);
+ const legal=await page.evaluate(async()=>{const r=await import('/js/rules.js');const s=r.makeMove(r.initialState(),r.getLegalMoves(r.initialState()).find(m=>r.moveToString(m)==='a3-b4'));return r.getLegalMoves(s).map(r.moveToString)});
+ assert((await page.locator('.ai-line .ai-mv').allTextContents()).every(m=>legal.includes(m)));
+ console.log('PASS live progressive depth '+firstDepth+' → '+finalDepth+'; rapid navigation cancels stale searches');
+ await page.locator('#settings-toggle').click();await page.locator('#ai-time-range').fill('400');await page.locator('#ai-depth').fill('64');
  await page.locator('#settings-modal [data-close]').click();
  await page.locator('[data-tab="review-panel"]').click();await page.locator('#review-run').click();
  await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});

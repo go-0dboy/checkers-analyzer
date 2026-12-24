@@ -2,7 +2,7 @@
 <html lang="ru" data-theme="dark" data-board="classic" data-booting>
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Русские шашки — анализатор партий</title>
   <meta name="description" content="Анализатор партий в русские шашки: дерево ходов с вариациями и комментариями, PDN 3.0, расстановка позиций, экспорт в SVG, темы и скины доски.">
   <meta name="color-scheme" content="dark light">
@@ -180,8 +180,10 @@
               <button class="active" data-turn-choice="w">Белые</button>
               <button data-turn-choice="b">Чёрные</button>
             </div>
-            <button class="btn-secondary compact" id="btn-setup-cancel">Отмена</button>
+          </div>
+          <div class="setup-actions">
             <button class="btn-primary compact" id="btn-setup-apply">Применить</button>
+            <button class="btn-secondary compact" id="btn-setup-cancel">Отмена</button>
           </div>
           <div class="setup-fen-bar" id="setup-fen-bar" title="Текущая расстановка в формате FEN">
             <span class="sfen-label">

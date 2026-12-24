@@ -38,7 +38,7 @@ const PANEL_LABELS = {
 };
 
 function applyTheme(id) { if (!THEME_IDS.includes(id)) return; document.documentElement.dataset.theme = id; savePrefs({ theme: id }); updateThemeMenu(); }
-function applyBoard(id) { if (!BOARD_IDS.includes(id)) return; document.documentElement.dataset.board = id; savePrefs({ board: id }); updateBoardMenu(); }
+function applyBoard(id) { if (!BOARD_IDS.includes(id)) return; document.documentElement.dataset.board = id; savePrefs({ board: id }); updateBoardMenu(); document.dispatchEvent(new CustomEvent('app:board-style')); }
 
 export function initSettings() {
   const gear = document.getElementById('settings-toggle');
@@ -137,8 +137,13 @@ export function initSettings() {
   }
   function renderPanelRows(){
     const list=orderedTabs();
-    document.getElementById('set-analyze-rows').innerHTML=buildRow('players')+list.map(k=>buildRow(k,list)).join('');
-    document.getElementById('set-setup-rows').innerHTML=['setupFen','setupTags'].map(k=>buildRow(k)).join('');
+    const a=document.getElementById('set-analyze-rows'),b=document.getElementById('set-setup-rows');
+    const divider='<div class="set-divider" role="separator"></div>';
+    const next=buildRow('players')+divider+list.map(k=>buildRow(k,list)).join('');
+    const setup=buildRow('setupFen')+divider+buildRow('setupTags');
+    if(a.dataset.layout!==next){a.innerHTML=next;a.dataset.layout=next;}
+    if(b.dataset.layout!==setup){b.innerHTML=setup;b.dataset.layout=setup;}
+
   }
   modal.addEventListener('click',e=>{
     const b=e.target.closest('.set-order button');if(!b)return;
@@ -159,8 +164,8 @@ export function initSettings() {
     });
   }
 
-  const open = () => { syncSearchOptions(); syncAiTime(); syncArrowCount(); syncBoxes(); syncSpeed(); renderPanelRows(); refreshActive(); modal.hidden = false; };
-  const close = () => { modal.hidden = true; };
+  const open = () => { if(!modal.hidden)return; document.dispatchEvent(new CustomEvent('app:settings-open')); syncSearchOptions(); syncAiTime(); syncArrowCount(); syncSpeed(); renderPanelRows(); syncBoxes(); refreshActive(); modal.hidden = false; };
+  const close = () => { if(modal.hidden)return;modal.hidden = true;document.dispatchEvent(new CustomEvent('app:settings-close')); };
 
   gear.addEventListener('click', (e) => { e.stopPropagation(); open(); });
   modal.addEventListener('click', (e) => { if (e.target === modal || e.target.closest('[data-close]')) close(); });

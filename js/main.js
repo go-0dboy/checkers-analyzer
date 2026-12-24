@@ -50,7 +50,7 @@ const boardUI = new BoardUI({
 const history = new GameHistory({ container: $('#movelist') });
 
 /* ── мутабельное состояние UI ── */
-let mode = 'analyze',arrowSource='analysis';
+let mode = 'analyze',arrowSource='analysis',previousAnalyzeTabs=null;
 let reviewUI=null,masterUI=null,libraryUI=null;
 let selected = null;
 let activeHints = null;
@@ -414,6 +414,8 @@ function renderPending() {
 
 /* ── расстановка позиции ── */
 function enterSetup() {
+  if(mode==='setup')return;
+  previousAnalyzeTabs=[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab];
   clearTimeout(aiTimer);aiSeq++;stopSearch();lastAi.result=null;lastAi.grade=null;drawAiArrow();
   mode = 'setup';
   setupBoard = history.currentState.board.slice();
@@ -426,10 +428,10 @@ function enterSetup() {
   boardUI.setSetupMode(true);
   headersSnapshot = { ...gameHeaders };
   fillSetupMetaFields();
-  sync();
+  window.scrollTo(0,0);sync();
 }
 
-function exitSetup() { mode = 'analyze'; boardUI.setSetupMode(false); sync(); syncMetaPanel(); }
+function exitSetup() { mode = 'analyze'; boardUI.setSetupMode(false); if(previousAnalyzeTabs){[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab]=previousAnalyzeTabs;previousAnalyzeTabs=null;}window.scrollTo(0,0);sync(); syncMetaPanel(); }
 function syncSetup() { renderSetupBoard(); renderSetupMetaPreview(); $('#board').classList.remove('game-over'); }
 function renderSetupBoard() { boardUI.render({ board: setupBoard, turn: setupTurn, plies: 0 }, {}); updateSetupFen(); }
 function updateSetupFen() {
@@ -500,7 +502,7 @@ $('#btn-setup-apply').addEventListener('click', () => {
   if (!hasWhite || !hasBlack) { showToast('На доске нужны шашки обоих цветов', 'error'); return; }
   if(['w','b'].some(c=>setupBoard.filter(p=>p&&colorOf(p)===c).length>12)){showToast('У каждого цвета не более 12 шашек','error');return;}
   collectSetupMetaFields();
-  history.reset(createState(setupBoard, setupTurn));
+  if(setupTurn!==history.currentState.turn||setupBoard.some((p,i)=>p!==history.currentState.board[i]))history.reset(createState(setupBoard, setupTurn));
   exitSetup();
   showToast(`Позиция применена — ход ${setupTurn === WHITE ? 'белых' : 'чёрных'}`);
 });
@@ -797,7 +799,7 @@ document.addEventListener('app:gdb-add', () => { pendingSave = 'gdb'; openSaveMo
 document.addEventListener('app:settings', () => { applyLayout(); sync(); });
 async function runAction(action) {
   switch (action) {
-    case 'analyze': if (mode === 'setup') exitSetup(); history.toEnd(); break;
+    case 'analyze': if (mode === 'setup') {gameHeaders=headersSnapshot?{...headersSnapshot}:gameHeaders;exitSetup();} break;
     case 'setup': enterSetup(); break;
     case 'load-file': {
       let text;
@@ -850,10 +852,11 @@ window.addEventListener('keydown', (e) => {
 });
 
 /* ── ИИ-анализ (локальный движок в воркере, устойчивый к ошибкам) ── */
-let workerUnavailable=false,aiWorker=null,aiSeq=0,aiTimer=null,pendingFen=null,aiPending=0;
+let aiWorker=null,aiSeq=0,aiTimer=null,pendingFen=null,aiPending=0;
+let cancelTimer=null,cancelSeq=0,jobTimer=null,activeJob=null,settingsOpen=false;
 let workerReady=false;
 const lastAi={result:null,grade:null,book:[],stats:[],masters:[]};
-const positionCache=new LruCache(1200),gradeCache=new LruCache(1200);
+const positionCache=new LruCache(1200),previewCache=new LruCache(1200),gradeCache=new LruCache(1200);
 let pendingKeys=null,lastOptionKey=null;
 function showProgress(percent=0,nodes=0,phase='analysis'){
  const box=$('#analysis-body');if(!box)return;
@@ -867,32 +870,51 @@ function showProgress(percent=0,nodes=0,phase='analysis'){
  bar.querySelector('.analysis-progress-fill').style.width=percent+'%';
  bar.querySelector('.analysis-progress-track').setAttribute('aria-valuenow',percent);
 }
+function clearWorker(){
+ clearTimeout(cancelTimer);clearTimeout(jobTimer);cancelTimer=null;jobTimer=null;
+ aiWorker?.terminate();aiWorker=null;workerReady=false;aiPending=0;
+}
 function stopLiveForReview(){
- clearTimeout(aiTimer);aiSeq++;aiPending=0;
- aiWorker?.terminate();aiWorker=null;workerReady=false;pendingKeys=null;
+ clearTimeout(aiTimer);aiSeq++;activeJob=null;clearWorker();pendingKeys=null;
+}
+function retryActive(why){
+ const queued=activeJob;clearWorker();
+ if(!queued||queued.id!==aiSeq)return;
+ activeJob=null;
+ if(queued.attempt>=1){
+   $('#analysis-body').textContent='Анализ прерван: '+why+'. Выберите позицию для повторной попытки.';return;
+ }
+ doAnalysis(queued.id,queued.job,queued.attempt+1);
+}
+function watchJob(){
+ clearTimeout(jobTimer);
+ if(!activeJob||aiPending===0)return;
+ jobTimer=setTimeout(()=>retryActive('движок не отвечает'),workerReady?4000:15000);
 }
 function stopSearch(){
-  if(!aiWorker||aiPending===0)return;
-  if(workerReady){aiWorker.terminate();aiWorker=null;workerReady=false;}
-  else aiWorker.postMessage({type:'cancel'});
-  aiPending=0;
+ clearTimeout(aiTimer);clearTimeout(jobTimer);jobTimer=null;
+ activeJob=null;
+ if(!aiWorker||aiPending===0)return;
+ aiPending=0;
+ const n=++cancelSeq,w=aiWorker;
+ clearTimeout(cancelTimer);
+ w.postMessage({type:'cancel',cancelId:n});
+ // A root search is synchronous inside the engine. If it hasn't reached
+ // a cooperative yield, kill only this stale worker rather than queue behind it.
+ cancelTimer=setTimeout(()=>{if(aiWorker===w&&n===cancelSeq){const next=activeJob;clearWorker();if(next&&next.id===aiSeq)doAnalysis(next.id,next.job,next.attempt);}},350);
 }
 function ensureAi(){
-  if(workerUnavailable)return null;
-  if(aiWorker!==null)return aiWorker;
-  try{
-    const w=new Worker('js/ai-worker.js',{type:'module'});
-    aiWorker=w;
-    w.onmessage=e=>{if(aiWorker===w)onAi(e);};
-    w.onerror=()=>{
-      if(aiWorker!==w)return;
-      w.terminate();aiWorker=null;workerUnavailable=true;aiPending=0;workerReady=false;lastAi.result=null;lastAi.grade=null;
-      scheduleAnalysis();
-    };
-    document.dispatchEvent(new CustomEvent('ai-ready'));
-  }catch{aiWorker=null;workerUnavailable=true;}
-  return aiWorker;
+ if(aiWorker!==null)return aiWorker;
+ try{
+   const w=new Worker('js/ai-worker.js',{type:'module'});aiWorker=w;
+   w.onmessage=e=>{if(aiWorker===w)onAi(e);};
+   w.onerror=()=>{if(aiWorker===w)retryActive('ошибка воркера');};
+   document.dispatchEvent(new CustomEvent('ai-ready'));
+ }catch{aiWorker=null;}
+ return aiWorker;
 }
+document.addEventListener('app:settings-open',()=>{settingsOpen=true;aiSeq++;stopSearch();});
+document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();});
 function decorateGrade(g,before,move){
  if(!g)return g;
  const played=move?moveToString(move):g.playedSan;
@@ -905,18 +927,34 @@ function decorateGrade(g,before,move){
 }
 function onAi(e){
   const {id,result,grade,error,type}=e.data||{};
-  if(type==='ready'){workerReady=true;return;}
-  if(id!==aiSeq)return;
+  if(type==='ready'){workerReady=true;watchJob();return;}
+  if(type==='cancelAck'){if(e.data.cancelId===cancelSeq){clearTimeout(cancelTimer);cancelTimer=null;}return;}
+  if(id!==aiSeq||pendingFen!==positionKey(history.currentState))return;
+  watchJob();
   if(type==='progress'){
-    if(e.data.phase==='analysis'&&!lastAi.result)showProgress(e.data.percent,e.data.nodes);
+    if(e.data.phase==='analysis'){
+      lastAi.percent=e.data.percent;
+      if(!lastAi.result)showProgress(e.data.percent,e.data.nodes);
+      else {const el=$('#analysis-body [data-refine]');if(el)el.textContent=' · '+e.data.percent+'%';}
+    }
     return;
   }
+  if(type==='partial'){
+    if(result?.depth&&(!lastAi.result||!lastAi.result.exact&&result.depth>=lastAi.result.depth)){
+      lastAi.result=result;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);
+      lastAi.refining=true;
+      if(pendingKeys?.position)previewCache.set(pendingKeys.position,result);
+      renderAnalysis();
+    }return;
+  }
+  if(error){retryActive(error);return;}
   aiPending=Math.max(0,aiPending-1);
-  if(pendingFen!==positionKey(history.currentState))return;
-  if(error){aiPending=0;$('#analysis-body').textContent='Ошибка анализа: '+error;drawAiArrow();return;}
+  if(!aiPending){clearTimeout(jobTimer);activeJob=null;}
   if(result){
-    lastAi.result=result;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);
-    if(pendingKeys?.position&&(result.depth||result.exact||result.over))positionCache.set(pendingKeys.position,result);
+    const prior=lastAi.result;
+    const best=prior&&(prior.exact&&!result.exact||!result.exact&&prior.depth>result.depth)?prior:result;
+    lastAi.result=best;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);lastAi.refining=false;
+    if(pendingKeys?.position&&(best.depth||best.exact||best.over)){positionCache.set(pendingKeys.position,best);previewCache.delete(pendingKeys.position);}
   }
   if(grade!==undefined){
     const decorated=history.current.parent?decorateGrade(grade,history.current.parent.state,history.current.move):grade;
@@ -928,11 +966,12 @@ function onAi(e){
 }
 function scheduleAnalysis(force=false){
   clearTimeout(aiTimer);aiSeq++;stopSearch();
-  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];drawAiArrow();
+  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];lastAi.refining=false;lastAi.percent=0;drawAiArrow();
   const opts=analysisPrefs(loadPrefs());
   const ok=optionKey(opts);
   if(lastOptionKey!==null&&lastOptionKey!==ok)reviewUI?.deactivate();
   lastOptionKey=ok;
+  if(settingsOpen)return;
   if(mode==='setup'||$('#analysis-panel')?.hidden||!opts.enabled){
     if($('#analysis-body'))$('#analysis-body').textContent='Анализ отключён или панель скрыта';
     return;
@@ -940,9 +979,9 @@ function scheduleAnalysis(force=false){
   const state=history.currentState,parent=history.current.parent;
   const fen=stateToFEN(state),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
   const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parent.state,state,gradeOpts):null;
-  if(force){positionCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
+  if(force){positionCache.delete(pkey);previewCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
   // A fresh standard initial position is idle until a move.
-  if(!force&&!parent&&fen===stateToFEN(initialState())&&!positionCache.has(pkey)&&!reviewUI?.lookup(history.current)?.result){
+  if(!force&&history.isEmpty&&!parent&&fen===stateToFEN(initialState())&&!positionCache.has(pkey)&&!reviewUI?.lookup(history.current)?.result){
     $('#analysis-body').innerHTML='<div class="lib-empty">Сделайте первый ход.</div>';return;
   }
   if(opts.knowledge){
@@ -957,7 +996,10 @@ function scheduleAnalysis(force=false){
   }
   const reviewed=!force?reviewUI?.lookup(history.current):null;
   const prior=positionCache.get(pkey),fromReview=reviewed?.result;
-  const cached=prior&&fromReview?(prior.exact&&!fromReview.exact||!fromReview.exact&&prior.depth>fromReview.depth?prior:fromReview):(fromReview||prior);
+  const preview=previewCache.get(pkey);
+  const choose=(a,b)=>a&&b?(a.exact&&!b.exact||!b.exact&&a.depth>=b.depth?a:b):(a||b);
+  const cached=choose(choose(prior,fromReview),preview);
+  const finished=!!prior||!!cached&&(cached.exact||cached.over||cached.depth>=opts.depth||cached.timeMs>=opts.timeMs*.95);
   let grade=gkey?(reviewed?.grade||gradeCache.get(gkey)):null;
   if(gkey&&!grade&&!force){
     const parentResult=positionCache.get(analysisKey(parent.state,opts));
@@ -967,24 +1009,24 @@ function scheduleAnalysis(force=false){
     }
   }
   if(grade&&parent)grade=decorateGrade(grade,parent.state,history.current.move);
-  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.position=positionKey(state);lastAi.grade=grade||null;renderAnalysis();}
+  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.position=positionKey(state);lastAi.grade=grade||null;lastAi.refining=!finished;renderAnalysis();}
   if(grade){lastAi.grade=grade;history.current.reviewGrade=grade;history.render();}
   if(reviewUI?.running){
     if(!cached)$('#analysis-body').innerHTML='<div class="analysis-empty">Выполняется разбор партии</div>';
     return;
   }
-  if(cached&&(!gkey||grade))return;
+  if(finished&&(!gkey||grade))return;
   if(!cached)showProgress();
   const id=aiSeq;
-  aiTimer=setTimeout(()=>doAnalysis(id,{state,parent,opts,gradeOpts,pkey,gkey,skip:!!cached,needGrade:!!gkey&&!grade}),150);
+  aiTimer=setTimeout(()=>doAnalysis(id,{state,parent,opts,gradeOpts,pkey,gkey,skip:finished,needGrade:!!gkey&&!grade}),60);
 }
-function doAnalysis(id,job){
+function doAnalysis(id,job,attempt=0){
   if(id!==aiSeq)return;
-  const body=$('#analysis-body');if(!body||mode==='setup'||$('#analysis-panel')?.hidden)return;
+  const body=$('#analysis-body');if(!body||settingsOpen||mode==='setup'||$('#analysis-panel')?.hidden)return;
   const {state,parent,opts,gradeOpts,pkey,gkey,skip,needGrade}=job;
   pendingFen=positionKey(state);pendingKeys={position:pkey,grade:gkey};
   if(ensureAi()){
-    aiPending=(skip?0:1)+(needGrade?1:0);
+    aiPending=(skip?0:1)+(needGrade?1:0);activeJob={id,job,attempt};watchJob();
     aiWorker.postMessage({id,type:'analyze',state,opts,skipAnalysis:skip,before:needGrade?parent.state:null,gradeOpts});
   }else body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
 }
@@ -996,7 +1038,7 @@ function renderAnalysis() {
   if(!r){drawAiArrow();return;}
   const p=r.scoreWhite/100;
   const who=r.over?('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья')):r.scoreWhite>90000?'выигрыш белых':r.scoreWhite<-90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
-  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}</span></div>
+  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
    <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${fmtScore(r.scoreWhite)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="position-black-label">Ч</span></div>`;
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
@@ -1012,7 +1054,7 @@ function renderAnalysis() {
     `<span class="ai-sub">${badges}<span class="ai-pv">${l.pv}</span></span></div>`;
 }).join('') + `</div>`;
 
-  body.innerHTML = html;
+  const scroll=body.scrollTop;body.innerHTML = html;body.scrollTop=scroll;
   drawAiArrow();
 }
 
@@ -1052,29 +1094,50 @@ function drawAiArrow() {
   const useReview=reviewing&&(!live||arrowSource==='review');
   const limit=Math.max(1,Math.min(5,Number(prefs.aiArrowCount)||3));
   const recommendations=useReview?(review?.best?[review.best]:[]):(legalResult||[]).slice(0,limit).map(l=>l.move);
-  const greens=['#8bd16b','#69b18b','#458565','#39716a','#315b55'];
+  // Keep the semantic green/blue distinction, but select strong contrast
+  // against each board skin. Even the fifth ranked arrow is fully opaque.
+  const palettes={
+    classic:['#a5f06c','#80d65c','#b9e94b','#63d89d','#8fc84c','#37baff'],
+    marble:['#a8ed57','#63db79','#88e9a8','#bfef7d','#6dcc55','#168fe9'],
+    green:['#d9f45b','#b4f27a','#e5ed85','#8debb4','#c5dc54','#59ceff'],
+    cherry:['#9cf365','#67de83','#c6ed65','#8aecad','#7ed44c','#27b5ff'],
+    ocean:['#d2f76a','#a8ed7a','#e2ef8b','#8ce9b2','#b8da50','#67d6ff'],
+    graphite:['#a7f46f','#73dd8a','#c2ee67','#94ecad','#76c960','#5bcaff'],
+    sand:['#7cf17e','#a7f06b','#51d99b','#b0e44d','#6ed45d','#169ee9']
+  };
+  const palette=palettes[document.documentElement.dataset.board]||palettes.classic;
+  const greens=palette.slice(0,5);
   const samePath=(a,b)=>a&&b&&a.path.length===b.path.length&&a.path.every((sq,i)=>sq===b.path[i]);
   const arrows=recommendations.map((move,i)=>({move,color:greens[i],kind:'recommended',rank:i+1})).filter(a=>!samePath(a.move,played)).reverse();
-  if(played)arrows.push({move:played,color:'#55bafa',kind:'played',rank:0});
+  if(played)arrows.push({move:played,color:palette[5],kind:'played',rank:0});
   if(!arrows.length){svg.replaceChildren();svg.style.display='none';return;}
   const squares=[...boardEl.children].filter(el=>el.classList.contains('square'));
   const W=boardEl.clientWidth,H=boardEl.clientHeight,sw=Math.max(4,W*.018);
   const bounds=boardEl.getBoundingClientRect();
   const ox=bounds.left+boardEl.clientLeft,oy=bounds.top+boardEl.clientTop;
-  const defs=[],paths=[];
+  if(!W||!H)return;
+  const paths=[];
   arrows.forEach(({move,color,kind,rank})=>{
     const points=move.path.map(sq=>squares.findIndex(el=>Number(el.dataset.sq)===sq));
     if(points.length<2||points.some(i=>i<0))return;
-    const coords=points.map(i=>{const r=squares[i].getBoundingClientRect();return (r.left+r.width/2-ox)+','+(r.top+r.height/2-oy);}).join(' ');
-    const id='ai-arrow-head-'+kind+'-'+rank,width=sw;
-    defs.push(`<marker id="${id}" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`);
-    paths.push(`<polyline data-arrow="${kind}" data-rank="${rank}" points="${coords}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="butt" marker-end="url(#${id})"/>`);
+    const coords=points.map(i=>{const r=squares[i].getBoundingClientRect();return [r.left+r.width/2-ox,r.top+r.height/2-oy];});
+    const tip=coords.at(-1),prev=coords.at(-2),dx=tip[0]-prev[0],dy=tip[1]-prev[1],len=Math.hypot(dx,dy);
+    if(!len)return;
+    const ux=dx/len,uy=dy/len,head=Math.min(sw*3.1,len*.68),half=sw*1.55;
+    const base=[tip[0]-ux*head,tip[1]-uy*head],left=[base[0]-uy*half,base[1]+ux*half],right=[base[0]+uy*half,base[1]-ux*half];
+    const shaft=[...coords.slice(0,-1),[base[0]+ux*sw*.25,base[1]+uy*sw*.25]].map(p=>p.join(',')).join(' ');
+    const route=coords.map(p=>p.join(',')).join(' ');
+    // A trimmed shaft and an explicit triangle, so the stroke never
+    // protrudes through the tip. Thin dark outline remains legible on light cells.
+    paths.push(`<g><polyline points="${shaft}" fill="none" stroke="#142023" stroke-width="${sw+2}" stroke-linejoin="round" stroke-linecap="butt"/><polyline data-arrow="${kind}" data-rank="${rank}" data-route="${route}" points="${shaft}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="butt"/><path data-arrowhead="${kind}" data-rank="${rank}" data-tip="${tip.join(',')}" d="M${left.join(',')} L${tip.join(',')} L${right.join(',')} Z" fill="${color}" stroke="#142023" stroke-width=".85" stroke-linejoin="miter"/></g>`);
   });
   svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display=paths.length?'block':'none';
-  svg.innerHTML='<defs>'+defs.join('')+'</defs>'+paths.join('');
+  svg.innerHTML=paths.join('');
+
 }
 
 window.addEventListener('resize', () => drawAiArrow());
+document.addEventListener('app:board-style',drawAiArrow);
 if(globalThis.ResizeObserver)new ResizeObserver(drawAiArrow).observe($('#board'));
 for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis']])$('#'+id).addEventListener('pointerdown',()=>{arrowSource=source;drawAiArrow();});
 const portraitChanged=()=>{applyLayout();scheduleAnalysis();};

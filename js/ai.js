@@ -73,7 +73,7 @@ function scoreFallback(p,m){
   try {return -evaluator(p);}
   finally{p.undoMove();}
 }
-function fullAnalysis(state,options={},single=false,onProgress=null){
+function* analysisSteps(state,options={},single=false,onProgress=null,stream=false){
   const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines}=opts;
   const start=performance.now(),deadline=start+budget;
   let lastProgress=0,lastPercent=0;
@@ -110,7 +110,7 @@ function fullAnalysis(state,options={},single=false,onProgress=null){
   s.progressHook=onProgress?(n)=>report(nodes+n,finalDepth):null;
   // Single-PV uses the engine's native PVS/aspiration search. For move
   // grading and MultiPV, compare all candidates at a completed common depth.
-  if(single&&lines===1&&!resolved.size&&performance.now()<deadline){
+  if(!stream&&single&&lines===1&&!resolved.size&&performance.now()<deadline){
     const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>report(r.nodes,r.depth)});
     nodes=r.nodes||0;tbHits=r.tbHits||0;
     s.progressHook=null;
@@ -120,32 +120,56 @@ function fullAnalysis(state,options={},single=false,onProgress=null){
       return {...common,over:false,scoreWhite:line.scoreWhite,lines:[line],allLines:[line],depth:r.depth,nodes,tbHits,timeMs:performance.now()-start};
     }
   }
-  // Every root move gets a full-window score at the same completed depth.
-  // Never publish a mixture of bounds/depths after a timeout.
-  for(let d=1;d<=top;d++){
-    const round=[];
-    for(const m of root){
-      const known=resolved.get(key(m.lo,m.hi));
-      if(known){round.push({...m,score:known.score,pv:[m]});if(known.tb&&d===1)tbHits++;continue;}
-      const left=deadline-performance.now();if(left<=0)break;
-      s.progressHook=onProgress?(n)=>report(nodes+n,d-1):null;
-      const r=s.searchRootMove(p,m.lo,m.hi,d,left);
-      nodes+=r.nodes||0;tbHits+=r.tbHits||0;report(nodes,d-1);
-      if(!r.completed||!r.exact)break;
-      round.push({...m,score:r.score,pv:r.pv});
+  const snapshot=(final=false)=>{
+    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m),pv:[m]})).sort((a,b)=>b.score-a.score);
+    const allLines=ranking.map((r,i)=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,...(final&&i<lines&&resolved.has(key(r.lo,r.hi))?exactContinuation(state,r.move):{pv:pvText(state,r.pv)})}));
+    return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,lines:allLines.slice(0,lines),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
+  };
+  // Only complete full-window rounds are published. Yield between roots
+  // so the worker can receive a newer position and abandon the old one.
+  try{
+    for(let d=1;d<=top;d++){
+      const round=[];
+      for(const m of root){
+        const known=resolved.get(key(m.lo,m.hi));
+        if(known){round.push({...m,score:known.score,pv:[m]});if(known.tb&&d===1)tbHits++;continue;}
+        const left=deadline-performance.now();if(left<=0)break;
+        s.progressHook=onProgress?(n)=>report(nodes+n,d-1):null;
+        const r=s.searchRootMove(p,m.lo,m.hi,d,left);
+        nodes+=r.nodes||0;tbHits+=r.tbHits||0;report(nodes,d-1);
+        if(!r.completed||!r.exact)break;
+        round.push({...m,score:r.score,pv:r.pv});
+        if(stream)yield null;
+      }
+      if(round.length!==root.length)break;
+      round.sort((a,b)=>b.score-a.score);
+      best=round;finalDepth=d;root=round;
+      if(stream)yield snapshot();
+      if(performance.now()>=deadline)break;
     }
-    if(round.length!==root.length)break;
-    round.sort((a,b)=>b.score-a.score);
-    best=round;finalDepth=d;root=round;
-    if(performance.now()>=deadline)break;
-  }
-  s.progressHook=null;
-  // A tight budget can fail before depth 1. Return a clearly marked static
-  // ordering, never fabricate searched depth or use it to grade a move.
-  if(!best)best=root.map(m=>({...m,score:scoreFallback(p,m),pv:[m]})).sort((a,b)=>b.score-a.score);
-  const cap=lines;
-  const allLines=best.map((r,i)=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,...(i<cap&&resolved.has(key(r.lo,r.hi))?exactContinuation(state,r.move):{pv:pvText(state,r.pv)})}));
-  return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,lines:allLines.slice(0,cap),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
+    // A fallback is labelled static, not a completed search depth.
+    return snapshot(true);
+  }finally{s.progressHook=null;}
+}
+function fullAnalysis(state,opts,single,onProgress){
+ const it=analysisSteps(state,opts,single,onProgress);let r;
+ do{r=it.next();}while(!r.done);return r.value;
+}
+// One iterative search: no restarting at depth 1 for each preview. The
+// time budget stays the user setting; yield to worker messages periodically.
+export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false){
+ const it=analysisSteps(state,opts,false,onProgress,true);
+ let lastYield=performance.now(),lastPartial=-Infinity,first=true;
+ const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
+ try{
+   while(!cancelled()){
+     const r=it.next();if(r.done){if(cancelled())return null;onProgress?.({nodes:r.value.nodes,depth:r.value.depth,percent:100});return r.value;}
+     const now=performance.now();
+     if(r.value&&(first||now-lastPartial>=80)){first=false;lastPartial=now;onPartial?.(r.value);}
+     if(now-lastYield>=25||r.value&&lastPartial===now){await pause();lastYield=performance.now();}
+   }
+   return null;
+ }finally{it.return();}
 }
 export function analyze(state,opts={},_extra=null,onProgress=null){
   const result=fullAnalysis(state,opts,true,onProgress);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;

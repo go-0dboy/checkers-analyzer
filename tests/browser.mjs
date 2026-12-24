@@ -34,8 +34,10 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
  console.log('PASS migrated prefs and effective new engine controls');
  assert(await page.locator('#ai-arrow').isVisible());assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),3);const first=await page.locator('.ai-line').first().locator('.ai-mv').textContent();
+ await page.waitForFunction(()=>document.querySelector('.ai-line')&&!document.querySelector('[data-refine]'));
  await page.locator('.ai-line').first().click();await page.locator('.position-balance').waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);
+ await page.waitForFunction(()=>document.querySelector('.ai-line')&&!document.querySelector('[data-refine]'));
  const beforeNav=await page.evaluate(()=>window.searchRequests);
  await page.locator('#btn-prev').click();await page.waitForFunction(()=>document.querySelectorAll('.ai-line').length===7);
  await page.locator('#btn-end').click();await page.locator('.position-balance').waitFor({timeout:15000});
@@ -45,8 +47,13 @@ try{
  const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
  await (await chooser).setFiles({name:'case.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Integration"]\n[Result "*"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 *')});
  await page.locator('#btn-next').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
+ assert(await page.locator('#btn-next').isEnabled());
+ const beforeSetup=await page.locator('#movelist .move.active').getAttribute('data-nid');
+ await page.locator('[data-action="setup"]').click();await page.locator('[data-action="analyze"]').click();
+ assert.equal(await page.locator('#movelist .move.active').getAttribute('data-nid'),beforeSetup);
+ assert(await page.locator('#btn-next').isEnabled());await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert.equal(await page.locator('#ai-arrow [data-arrow="played"]').count(),1);assert([2,3].includes(await page.locator('#ai-arrow [data-arrow="recommended"]').count()));
- assert(await page.evaluate(()=>{const p=[...document.querySelectorAll('#ai-arrow polyline')];return new Set(p.map(e=>e.getAttribute('points'))).size===p.length&&new Set(p.map(e=>e.getAttribute('stroke-width'))).size===1;}));
+ assert(await page.evaluate(()=>{const p=[...document.querySelectorAll('#ai-arrow [data-arrow]')];return new Set(p.map(e=>e.getAttribute('data-route'))).size===p.length&&new Set(p.map(e=>e.getAttribute('stroke-width'))).size===1;}));
  const points=await page.locator('#ai-arrow [data-arrow="played"]').getAttribute('points');await page.locator('#btn-flip').click();assert.notEqual(await page.locator('#ai-arrow [data-arrow="played"]').getAttribute('points'),points);await page.locator('#btn-flip').click();
  await page.locator('[data-tab="notation-panel"]').click();
  assert((await page.locator('#notation-panel').innerText()).includes('note'));
@@ -140,7 +147,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v15-rd041-r9');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v16-rd041-r10');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

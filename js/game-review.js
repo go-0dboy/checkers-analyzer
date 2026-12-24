@@ -72,11 +72,8 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  function draw(){
    const rows=report?.rows||[];
-   const done=rows.filter(x=>x?.result).length;
    const errors=rows.filter(x=>isError(x?.grade)).length;
-   const w=rows.filter((x,i)=>nodes[i]?.state.turn==='w'&&isError(x?.grade)).length;
-   const b=rows.filter((x,i)=>nodes[i]?.state.turn==='b'&&isError(x?.grade)).length;
-   summary.textContent=report?('Позиций: '+done+' · плохих ходов: '+errors+' (белые '+w+', чёрные '+b+')'):'';
+   summary.textContent='';
    if(report){
      const counts=Object.keys(REVIEW_QUALITY).map(type=>({type,w:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='w').length,b:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='b').length}));
      summary.insertAdjacentHTML('beforeend','<div class="review-counts">'+counts.map(c=>'<span class="review-category" data-quality="'+c.type+'">'+REVIEW_QUALITY[c.type].label+' <em>'+c.w+' / '+c.b+'</em></span>').join('')+'</div>');

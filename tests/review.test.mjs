@@ -137,3 +137,18 @@ test('R9 exact tablebase PV reaches legal terminal or modeled draw boundary',asy
  }
  const win=fenToState('W:WK29,K30,K31:BK3');const proof=analyze(win,{depth:64,timeMs:300,lines:1});assert(proof.exact&&proof.scoreWhite>90000);assert.equal(proof.lines[0].pvEnd,'terminal');let pos=win;for(const san of proof.lines[0].pv.split(' ')){const m=getLegalMoves(pos).find(m=>moveToString(m)===san);assert(m);pos=makeMove(pos,m);}assert.equal(getGameStatus(pos).winner,'w');
 });
+
+test('R10 progressive analysis publishes complete increasing depths and cancels cooperatively',async()=>{
+ const {analyzeProgressively}=await import('../js/ai.js');
+ const s=initialState(),partials=[],progress=[];
+ const r=await analyzeProgressively(s,{depth:8,timeMs:1000,lines:5},p=>progress.push(p),p=>partials.push(p));
+ assert(r&&r.depth>=1);assert(partials.length>=1);
+ assert(partials.every((p,i)=>p.allLines.length===p.rootCount&&(!i||p.depth>partials[i-1].depth)));
+ assert(progress.every((p,i)=>!i||p.nodes>=progress[i-1].nodes));
+ assert.equal(progress.at(-1).percent,100);assert(r.depth>=partials.at(-1).depth);
+ let stop=false;
+ const interrupted=await analyzeProgressively(s,{depth:64,timeMs:3000,lines:5},null,()=>{stop=true},()=>stop);
+ assert.equal(interrupted,null);
+ const next=await analyzeProgressively(makeMove(s,getLegalMoves(s)[0]),{depth:4,timeMs:500,lines:3});
+ assert(next&&next.depth>0&&next.lines.length===3);
+});
