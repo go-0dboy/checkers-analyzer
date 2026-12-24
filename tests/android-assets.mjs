@@ -51,7 +51,7 @@ try {
  if(!(await page.locator('#analysis-panel').isVisible())) await page.locator('[data-tab="analysis-panel"]').first().click();
  assert.equal(await page.locator('.ai-line').count(),0);await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:30000});
  assert.equal(await page.locator('.ai-line').count(),7);
- assert.equal(await page.locator('.position-balance > .ai-score').count(),1);assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),3);
+ assert.equal(await page.locator('.position-balance > .ai-score').count(),1);assert([1,2,3].includes(await page.locator('#ai-arrow [data-arrow="recommended"]').count()));
  assert.equal(await page.locator('.ai-grade,#analysis-refine,.ai-master-link').count(),0);
  assert.equal(await page.evaluate(()=>{const a=document.querySelector('.position-balance'),b=a.querySelector('.ai-score');const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return Math.abs(x.left+x.width/2-y.left-y.width/2)<1&&getComputedStyle(b).color==='rgb(245, 199, 101)';}),true);
  if(process.env.R8_ANALYSIS_SCREENSHOT){await page.screenshot({path:process.env.R8_ANALYSIS_SCREENSHOT});}
@@ -64,7 +64,7 @@ try {
  await page.locator('#ai-arrow-count').fill('5');
  await page.locator('[data-pref="showCoordinates"]').uncheck();
  await page.locator('#settings-modal [data-close]').click();
- await page.waitForFunction(()=>document.querySelectorAll('#ai-arrow [data-arrow="recommended"]').length===5);
+ await page.waitForFunction(()=>{const n=document.querySelectorAll('#ai-arrow [data-arrow="recommended"]').length;return n>0&&n<=5});
  assert(await page.evaluate(()=>{const r=document.querySelector('#board').getBoundingClientRect();return Math.abs(r.left-(innerWidth-r.right))<1&&r.left>2&&r.left<12&&document.querySelectorAll('.coords').length===4&&getComputedStyle(document.querySelector('.coords')).display==='none';}));
  assert(await page.evaluate(()=>{const svg=document.querySelector('#ai-arrow'),o=svg.getBoundingClientRect();const centers=[...document.querySelectorAll('#board .square')].map(e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2-o.x,r.y+r.height/2-o.y]});return [...svg.querySelectorAll('[data-arrow]')].every(p=>p.getAttribute('data-route').split(' ').every(x=>{const [a,b]=x.split(',').map(Number);return centers.some(([c,d])=>Math.abs(a-c)<.1&&Math.abs(b-d)<.1)}));}));
  await page.locator('#settings-toggle').click();await page.locator('#ai-arrow-count').fill('3');await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
@@ -94,30 +94,42 @@ try {
  await page.locator('#settings-toggle').click();await page.locator('#ai-arrow-count').fill('5');await page.locator('#settings-modal [data-close]').click();
  for(const skin of ['classic','marble','green','cherry','ocean','graphite','sand']){
    await page.locator('#settings-toggle').click();await page.locator('[data-set-board="'+skin+'"]').click();await page.locator('#settings-modal [data-close]').click();
-   await page.waitForFunction(()=>document.querySelectorAll('#ai-arrow [data-arrow="recommended"]').length===5);
+   await page.waitForFunction(()=>{const n=document.querySelectorAll('#ai-arrow [data-arrow="recommended"]').length;return n>0&&n<=5});
    const result=await page.evaluate(()=>{
      const arrows=[...document.querySelectorAll('#ai-arrow [data-arrow="recommended"]')].sort((a,b)=>Number(a.dataset.rank)-Number(b.dataset.rank));
      const colors=arrows.map(p=>p.getAttribute('stroke'));
+     const widths=arrows.map(p=>Number(p.getAttribute('stroke-width'))),losses=arrows.map(p=>Number(p.dataset.loss));
+     const cell=document.querySelector('#board').clientWidth/8;
      const shape=arrows.every(p=>{
        const g=p.parentElement,h=g.querySelector('[data-arrowhead]'),tip=h.dataset.tip,route=p.dataset.route.split(' ').at(-1);
        const [ex,ey]=p.getAttribute('points').split(' ').at(-1).split(',').map(Number),[bx,by]=h.dataset.base.split(',').map(Number),[tx,ty]=tip.split(',').map(Number);
        const overlap=Math.hypot(ex-bx,ey-by),length=Math.hypot(tx-bx,ty-by);
-       return tip===route&&overlap<=2.001&&overlap>0&&Math.hypot(tx-ex,ty-ey)<length&&h.getAttribute('fill')===p.getAttribute('stroke')&&!h.hasAttribute('fill-opacity')&&!p.hasAttribute('stroke-opacity')&&[...g.querySelectorAll('[data-arrow-outline]')].every(o=>o.getAttribute('stroke')==='#ffffff');
+       return tip===route&&overlap<=2.001&&overlap>0&&Math.hypot(tx-ex,ty-ey)<length&&h.getAttribute('fill')===p.getAttribute('stroke')&&!h.hasAttribute('fill-opacity')&&!p.hasAttribute('stroke-opacity')&&[...g.querySelectorAll('[data-arrow-outline]')].every(o=>o.getAttribute('stroke')==='#101820');
      });
-     return {skin:document.documentElement.dataset.board,colors,shape};
+     return {skin:document.documentElement.dataset.board,colors,shape,widths,losses,cell};
    });
-   assert.equal(result.skin,skin);assert.deepEqual(result.colors,['#000000','#353535','#606060','#858585','#a5a5a5']);assert(result.shape);
-   palettes.push(result.colors.join());
+   assert.equal(result.skin,skin);assert.equal(result.colors[0],'#f4c75f');assert(result.colors.slice(1).every(x=>x==='#b9c1c9'));assert(result.losses.every(x=>x<=35));assert(result.widths.every((w,i)=>w<=Math.max(.9,result.cell*.05)+.001&&(!i||w<=result.widths[i-1]+.001)));assert(result.shape);
+   palettes.push(result.colors[0]);
  }
  assert.equal(new Set(palettes).size,1);
  await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('#ai-arrow-count').fill('3');await page.locator('#settings-modal [data-close]').click();
- console.log('PASS opaque greyscale ranks on all seven boards, white outlines, exact tip and 2px shaft overlap');
+ console.log('PASS thin gold/grey arrows, width by evaluation loss, exact tips on all seven boards');
 
 
  assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=[...document.querySelectorAll('#menu-toggle span')].map(e=>e.getBoundingClientRect());return Math.abs((s[0].top+s[2].bottom)/2-(b.top+b.bottom)/2)<1;}));
  console.log('PASS 1–5 arrows, exact cell centers, equal board margins and centered menu');
  // Fold and explicitly insert the live PV, never play it on summary tap.
  await page.waitForFunction(()=>document.querySelector('.ai-line details')&&!document.querySelector('[data-refine]'));
+ const previewRow=page.locator('.ai-line').last(),previewRank=Number(await previewRow.getAttribute('data-ai'))+1;
+ const beforePreview=await page.locator('#movelist .move').count();
+ await previewRow.locator('.ai-mv').click();
+ assert.equal(await page.locator('#movelist .move').count(),beforePreview);
+ assert.equal(await page.locator('.preview-selected').count(),1);
+ assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').count(),1);
+ assert.equal(Number(await page.locator('#ai-arrow [data-arrow="recommended"]').getAttribute('data-rank')),previewRank);
+ assert.equal(await page.locator('[data-ai-play]').count(),1);
+ await previewRow.locator('.ai-mv').click();assert.equal(await page.locator('.preview-selected').count(),0);assert.equal(await page.locator('#movelist .move').count(),beforePreview);
+ console.log('PASS selected variant previews a single arrow without playing the move');
  const candidate=page.locator('.ai-line').first(),details=candidate.locator('details'),summary=candidate.locator('summary');
  assert.equal(await details.getAttribute('open'),null);
  const beforePV=await page.locator('#movelist .move').count();

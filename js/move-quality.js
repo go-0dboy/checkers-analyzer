@@ -40,3 +40,32 @@ export function visibleGrade(g){
  const type=['mistake','blunder','miss'].includes(g.type)?'bad':['brilliant','great'].includes(g.type)?'excellent':['best','book'].includes(g.type)?g.type:null;
  return type?{...g,...REVIEW_QUALITY[type],category:type}:null;
 }
+
+// Visual filter for arrows, not a calibrated probability or grading rule.
+// Evaluations are white-positive; compare from the side to move.
+export const ARROW_LOSS_LIMIT=35;
+export const BEST_ARROW_COLOR='#f4c75f';
+export const ALT_ARROW_COLOR='#b9c1c9';
+export const PLAYED_ARROW_COLOR='#35aaf2';
+export function arrowLoss(best,other,turn){
+ if(!Number.isFinite(best)||!Number.isFinite(other))return Infinity;
+ const sign=turn==='b'?-1:1,a=sign*best,b=sign*other;
+ const ao=outcome(a),bo=outcome(b);
+ if(ao!==bo)return ao>bo?Infinity:0;
+ // A proved WDL outcome or mate band isn't a material-score difference.
+ // Within the same outcome don't visually magnify differences in DTM.
+ return ao!==0?0:Math.max(0,a-b);
+}
+export function recommendedArrowPlan(lines,turn,limit=3,selectedSan=null){
+ if(!lines?.length)return [];
+ const cap=Math.max(1,Math.min(5,Math.trunc(Number(limit))||3));
+ const selected=selectedSan===null?-1:lines.findIndex(l=>l.san===selectedSan);
+ const items=lines.map((line,i)=>{
+   const loss=i===0?0:arrowLoss(lines[0].scoreWhite,line.scoreWhite,turn);
+   const preview=i===selected;
+   return {move:line.move,rank:i+1,kind:'recommended',color:i===0?BEST_ARROW_COLOR:ALT_ARROW_COLOR,
+     width:(i===0||preview)?0.05:.04-.022*Math.min(1,loss/ARROW_LOSS_LIMIT),loss,preview};
+ });
+ if(selected>=0)return [items[selected]];
+ return items.filter(x=>x.rank===1||x.loss<=ARROW_LOSS_LIMIT).slice(0,cap);
+}

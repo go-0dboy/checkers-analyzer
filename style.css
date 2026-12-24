@@ -995,3 +995,8 @@ body.compact .col-tab { padding: .3rem .55rem; }
 @media(max-width:920px) and (orientation:portrait){
  html.android-app .topbar{padding-top:.5rem}
 }
+
+/* R14: preview selection is not a move until the separate play action. */
+.ai-preview-btn{font-family:var(--font-mono);font-weight:700;font-size:.8rem;color:var(--text);background:none;border:0;text-align:left;padding:0;cursor:pointer}
+.ai-line.preview-selected{background:var(--line-soft);box-shadow:inset 2px 0 var(--accent)}
+.ai-line.preview-selected .ai-preview-btn{color:var(--accent-2)}

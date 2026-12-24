@@ -164,3 +164,18 @@ test('R11 analysis insertion can extend a leaf, preserves existing branches and 
  const alternative=getLegalMoves(root.state).find(x=>moveToString(x)!==moveToString(m));
  const branch=h.addAnalysisLine(root,moveToString(alternative),{allowExtend:true});assert(branch.changed&&branch.alternative&&!branch.extended);assert.deepEqual(mainLine(root),saved);
 });
+
+test('R14 recommendation arrows filter by mover-relative loss, equal outcomes and explicit preview',async()=>{
+ const {recommendedArrowPlan,arrowLoss}=await import('../js/move-quality.js');
+ const lines=[-.18,-.17,-.16,.10,.21,.80].map((s,i)=>({san:'m'+i,scoreWhite:Math.round(s*100),move:{path:[i,i+1]}}));
+ const plan=recommendedArrowPlan(lines,'b',5);
+ assert.deepEqual(plan.map(x=>x.rank),[1,2,3,4]);
+ assert.deepEqual(plan.map(x=>x.loss),[0,1,2,28]);
+ assert.equal(plan[0].color,'#f4c75f');assert(plan.slice(1).every(x=>x.color==='#b9c1c9'));
+ assert(plan[0].width>plan[1].width&&plan[1].width>plan[2].width&&plan[2].width>plan[3].width);
+ assert.equal(recommendedArrowPlan(lines,'b',2).length,2);
+ const selected=recommendedArrowPlan(lines,'b',1,'m5');assert.equal(selected.length,1);assert.equal(selected[0].rank,6);assert(selected[0].preview);
+ assert.equal(arrowLoss(18,17,'w'),1);assert.equal(arrowLoss(-18,-17,'b'),1);
+ assert.equal(arrowLoss(99998,99981,'w'),0);assert.equal(arrowLoss(99998,0,'w'),Infinity);
+ assert.equal(arrowLoss(-99998,-99981,'b'),0);assert.equal(arrowLoss(-99998,0,'b'),Infinity);
+});
