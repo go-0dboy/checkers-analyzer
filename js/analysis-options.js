@@ -1,9 +1,10 @@
 /** Engine-specific parameters. Normalize at both the UI and worker boundary. */
 const integer=(v,fallback,min,max)=>Number.isFinite(Number(v))&&v!==null&&v!==''?Math.max(min,Math.min(max,Math.trunc(Number(v)))):fallback;
+export const MAX_ANALYSIS_TIME_MS=20000;
 export const HASH_SIZES=Object.freeze([4,8,16,32]);
 export function normalizeAnalysisOptions(o={}){
   const hash=Number(o.hashMb);
-  return {depth:integer(o.maxDepth??o.depth,12,1,64),timeMs:integer(o.timeMs,1200,1,10000),
+  return {depth:integer(o.maxDepth??o.depth,12,1,64),timeMs:integer(o.timeMs,1200,1,MAX_ANALYSIS_TIME_MS),
     lines:integer(o.lines,8,1,12),hashMb:HASH_SIZES.includes(hash)?hash:8};
 }
 export function analysisPrefs(p={}){

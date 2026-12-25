@@ -251,7 +251,8 @@ try {
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  await page.locator('#settings-toggle').click();
  for(const id of ['ai-depth','ai-lines','ai-hash','ai-time-range'])assert.equal(await page.locator('#'+id).getAttribute('type'),'range');
- await page.locator('#ai-depth').fill('64');await page.locator('#ai-lines').fill('12');await page.locator('#ai-hash').fill('3');
+ await page.locator('#ai-depth').fill('64');await page.locator('#ai-lines').fill('12');await page.locator('#ai-hash').fill('3');await page.locator('#ai-time-range').fill('20000');
+ assert.equal(await page.locator('#ai-time-val').textContent(),'20.0 с');assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs')).aiTime),20000);
  assert.equal(await page.locator('#ai-depth-val').textContent(),'64');assert.equal(await page.locator('#ai-lines-val').textContent(),'12');assert.equal(await page.locator('#ai-hash-val').textContent(),'32 МБ');
  await page.locator('#settings-modal [data-close]').first().click();
  await page.waitForFunction(()=>document.querySelector('.ai-meta')?.textContent.includes('точно по базе'));

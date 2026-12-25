@@ -81,6 +81,7 @@ public final class MainActivity extends Activity {
             web.setAlpha(0f);
             setContentView(web);
             configureWeb();
+            if(hasWindowFocus())postLoadingForFocusedWeb(web);
         } catch (RuntimeException | LinkageError failure) {
             Log.e(TAG, "WebView initialization failed", failure);
             showRecovery("Не удалось открыть WebView", failure.toString());
@@ -110,7 +111,10 @@ public final class MainActivity extends Activity {
                 background=getDrawable(id);animation=findLoadingAnimation(background);
                 if(animation!=null)getWindow().setBackgroundDrawable(background);
             }
-            if(animation!=null){loadingAnimation=animation;animation.stop();animation.setVisible(true,true);animation.start();}
+            if(animation!=null){
+                if(loadingAnimation==animation&&animation.isRunning())return;
+                loadingAnimation=animation;animation.stop();animation.setVisible(true,true);animation.start();
+            }
         }catch(RuntimeException|LinkageError failure){Log.w(TAG,"Loading decoration unavailable",failure);}
     }
     private void stopLoadingIndicator(){
@@ -210,18 +214,20 @@ public final class MainActivity extends Activity {
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
+    private void postLoadingForFocusedWeb(final WebView current) {
+        // Cold launch and in-place Retry share the same guarded callback.
+        // Recheck alpha at execution, never restart after the first app frame.
+        current.post(()->{
+            if(web!=current||recoveryShown||!hasWindowFocus())return;
+            if(current.getAlpha()<1f)startLoadingIndicator();
+            if(pageReady)applySystemBars();
+        });
+    }
+
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if(focused&&web!=null&&!recoveryShown){
-            final WebView current=web;
-            // AnimationDrawable is attached only after the window has focus.
-            // Recheck alpha at execution, never restart after the first app frame.
-            current.post(()->{
-                if(web!=current||recoveryShown||!hasWindowFocus())return;
-                if(current.getAlpha()<1f)startLoadingIndicator();
-                if(pageReady)applySystemBars();
-            });
-        }else if(!focused)stopLoadingIndicator();
+        if(focused&&web!=null&&!recoveryShown)postLoadingForFocusedWeb(web);
+        else if(!focused)stopLoadingIndicator();
     }
 
     private String diagnostic(String description) {
@@ -230,7 +236,7 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R14 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        return "R15 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 

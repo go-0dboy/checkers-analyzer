@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="112dp" android:height="112dp" android:viewportWidth="112" android:viewportHeight="112">
+<path android:fillColor="#946b37" android:pathData="M0,0 L112,0 L112,112 L0,112 Z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M4,4 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M30,4 h26 v26 h-26 z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M56,4 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M82,4 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M4,30 h26 v26 h-26 z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M30,30 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M56,30 h26 v26 h-26 z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M82,30 h26 v26 h-26 z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M4,56 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M30,56 h26 v26 h-26 z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M56,56 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M82,56 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M4,82 h26 v26 h-26 z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M30,82 h26 v26 h-26 z"/>
+<path android:fillColor="#765332" android:pathData="M56,82 h26 v26 h-26 z"/>
+<path android:fillColor="#e7d2a4" android:pathData="M82,82 h26 v26 h-26 z"/>
+<path android:fillColor="#f6ead0" android:pathData="M13.500,88.500 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0 z"/>
+<path android:strokeColor="#b58f50" android:strokeWidth="1.5" android:fillColor="#00000000" android:pathData="M16.500,88.500 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0 z"/>
+<path android:fillColor="#221811" android:pathData="M78.500,23.500 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0 z"/>
+<path android:strokeColor="#b99255" android:strokeWidth="1.5" android:fillColor="#00000000" android:pathData="M81.500,23.500 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0 z"/>
+</vector>

@@ -68,7 +68,10 @@ test('R7 review modes have separate bounded search budgets',async()=>{
  assert.equal(reviewOptions(opts,'quick').timeMs,400);
  assert.equal(reviewOptions(opts,'detail').timeMs,1200);
  assert.equal(reviewOptions(opts,'deep').timeMs,3600);
- assert.equal(reviewOptions({...opts,timeMs:10000},'deep').timeMs,10000);
+ assert.equal(reviewOptions({...opts,timeMs:10000},'deep').timeMs,20000);
+ assert.equal(reviewOptions({...opts,timeMs:20000},'quick').timeMs,700);
+ assert.equal(reviewOptions({...opts,timeMs:20000},'detail').timeMs,20000);
+ assert.equal(reviewOptions({...opts,timeMs:20000},'deep').timeMs,20000);
  assert.equal(reviewOptions(opts,'deep').depth,64);
 });
 
@@ -113,7 +116,8 @@ test('R9 critical positions are selected and deeper results supersede doubtful g
  assert(criticalReview(row('best',8,0,100),row('best',8,0,0),'deep'));
  assert(!criticalReview(row('blunder',0,120,99000,true),null,'deep'));
  assert.equal(verificationOptions({timeMs:400},'quick').timeMs,1200);
- assert.equal(verificationOptions({timeMs:10000},'deep').timeMs,10000);
+ assert.equal(verificationOptions({timeMs:10000},'deep').timeMs,20000);
+ assert.equal(verificationOptions({timeMs:20000},'detail').timeMs,20000);
  assert.equal(reconcileReview(bad,row('best',11)).verification.status,'revised');
  assert.equal(reconcileReview(bad,row('blunder',11)).verification.status,'confirmed');
  const incomplete=reconcileReview(bad,row('best',7));assert.equal(incomplete.verification.status,'limited');assert.equal(incomplete.grade.type,'blunder');
@@ -178,4 +182,12 @@ test('R14 recommendation arrows filter by mover-relative loss, equal outcomes an
  assert.equal(arrowLoss(18,17,'w'),1);assert.equal(arrowLoss(-18,-17,'b'),1);
  assert.equal(arrowLoss(99998,99981,'w'),0);assert.equal(arrowLoss(99998,0,'w'),Infinity);
  assert.equal(arrowLoss(-99998,-99981,'b'),0);assert.equal(arrowLoss(-99998,0,'b'),Infinity);
+});
+
+test('R15 time settings normalize and cache the full 20-second search budget',async()=>{
+ const {normalizeAnalysisOptions,analysisPrefs}=await import('../js/analysis-options.js');
+ assert.equal(normalizeAnalysisOptions({timeMs:20000}).timeMs,20000);
+ assert.equal(normalizeAnalysisOptions({timeMs:30000}).timeMs,20000);
+ assert.equal(analysisPrefs({aiTime:20000}).timeMs,20000);
+ const s=initialState();assert.notEqual(analysisKey(s,{timeMs:10000}),analysisKey(s,{timeMs:20000}));
 });

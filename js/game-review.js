@@ -2,10 +2,11 @@ import {mainLine,reviewKey,positionKey} from './analysis-cache.js';
 import {idbGet,idbPut,idbBulkPut} from './idb.js';
 import {isError,displayScore,visibleGrade,REVIEW_QUALITY} from './move-quality.js';
 import {moveToString} from './rules.js';
+import {MAX_ANALYSIS_TIME_MS} from './analysis-options.js';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function reviewOptions(opts,mode){
- const budget=opts.timeMs;const timeMs=mode==='quick'?Math.min(700,Math.max(1,Math.floor(budget/3))):mode==='deep'?Math.min(10000,budget*3):budget;
+ const budget=opts.timeMs;const timeMs=mode==='quick'?Math.min(700,Math.max(1,Math.floor(budget/3))):mode==='deep'?Math.min(MAX_ANALYSIS_TIME_MS,budget*3):budget;
  return {...opts,lines:Math.max(3,opts.lines),timeMs};
 }
 export function criticalReview(row,previous,mode){
@@ -19,7 +20,7 @@ export function criticalReview(row,previous,mode){
    (Number.isFinite(prev)&&Math.abs(r.scoreWhite-prev)>=75);
 }
 export function verificationOptions(opts,mode){
- return {...opts,timeMs:Math.min(10000,Math.max(opts.timeMs+300,Math.ceil(opts.timeMs*(mode==='deep'?2:3))))};
+ return {...opts,timeMs:Math.min(MAX_ANALYSIS_TIME_MS,Math.max(opts.timeMs+300,Math.ceil(opts.timeMs*(mode==='deep'?2:3))))};
 }
 export function reconcileReview(prior,next,opts){
  const a=prior.result,b=next.result;
