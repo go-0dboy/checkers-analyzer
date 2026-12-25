@@ -7,16 +7,18 @@ export const QUALITY={
  inaccuracy:{symbol:'?!',label:'Неточность',cls:'ok'},mistake:{symbol:'?',label:'Ошибка',cls:'bad'},
  blunder:{symbol:'??',label:'Грубая ошибка',cls:'blunder'},miss:{symbol:'⚠',label:'Упущенный выигрыш',cls:'blunder'}
 };
-export function classifyMove({best,actual,second=null,count,exact=false,forced=false,book=false,combination=false}){
- const bestOut=outcome(best),actualOut=outcome(actual);
- const decisive=exact||Math.abs(best)>90000||Math.abs(actual)>90000;
+export function classifyMove({best,actual,second=null,count,exact=false,forced=false,book=false,combination=false,bestFact=null,actualFact=null,secondFact=null}){
+ const pairKnown=!!bestFact?.verified&&!!actualFact?.verified;
+ const legacy=!bestFact&&!actualFact;
+ const bestOut=pairKnown?bestFact.wdl:outcome(best),actualOut=pairKnown?actualFact.wdl:outcome(actual);
+ const decisive=pairKnown||exact||Math.abs(best)>90000||Math.abs(actual)>90000;
  const loss=decisive?(bestOut>actualOut?(bestOut-actualOut)*200:0):Math.max(0,best-actual);
  let type;
  if(forced||count===1)type='forced';
- else if(bestOut===1&&actualOut<1&&decisive)type='miss';
+ else if(bestOut===1&&actualOut<1&&decisive&&(pairKnown||legacy))type='miss';
  else if(bestOut>actualOut&&decisive)type='blunder';
  else if(loss<=3){
-   const only=second!==null&&(decisive?outcome(second)<bestOut:best-second>=90);
+   const only=second!==null&&(decisive?(legacy?outcome(second)<bestOut:!!bestFact?.verified&&!!secondFact?.verified&&secondFact.wdl<bestFact.wdl):best-second>=90);
    type=combination&&only?'brilliant':only?'great':book?'book':'best';
  }else if(loss<=15)type=book?'book':'good';
  else if(loss<=40)type='inaccuracy';

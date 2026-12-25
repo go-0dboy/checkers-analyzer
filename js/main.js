@@ -29,8 +29,9 @@ import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
-import { displayScore, whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARROW_COLOR } from './move-quality.js';
+import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARROW_COLOR } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
+import {formatOutcome} from './review-facts.js';
 import { initGameReview,continuationHTML } from './game-review.js';
 import { initMasterUI } from './master-ui.js';
 import { lookupMaster, normalizedMove } from './master-index.js';
@@ -1045,7 +1046,7 @@ function doAnalysis(id,job,attempt=0){
   }else body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
 }
 
-const fmtScore=displayScore;
+
 let selectedAnalysis=null;
 function selectedAnalysisSan(){return selectedAnalysis?.node===history.current?selectedAnalysis.san:null;}
 function renderAnalysis() {
@@ -1056,9 +1057,9 @@ function renderAnalysis() {
   if(selectedAnalysis&&(!selectedAnalysisSan()||!r.lines?.some(l=>l.san===selectedAnalysisSan())))selectedAnalysis=null;
   const expanded=body.dataset.position===lastAi.position?new Set([...body.querySelectorAll('details[open]')].map(e=>e.dataset.pvKey)):new Set();
   const p=r.scoreWhite/100;
-  const who=r.over?('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья')):r.scoreWhite>90000?'выигрыш белых':r.scoreWhite<-90000?'выигрыш чёрных':p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
+  const who=r.over?(r.fact?.source==='clock'?'Ничья по счётчику':('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья'))):r.fact?.verified||Math.abs(r.scoreWhite)>90000?formatOutcome(r.fact,r.scoreWhite):p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
   let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
-   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${fmtScore(r.scoreWhite)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${fmtScore(r.scoreWhite)}</span><span class="position-black-label">Ч</span></div>`;
+   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${formatOutcome(r.fact,r.scoreWhite,true)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${formatOutcome(r.fact,r.scoreWhite,true)}</span><span class="position-black-label">Ч</span></div>`;
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
   const mb = (lastAi.book || []).find((b) => b.from === l.move.from && b.to === l.move.to);
@@ -1070,7 +1071,7 @@ function renderAnalysis() {
     (ms.total ? `<span class="ai-badge stat" title="В базах: ${ms.total} записей (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
   const chosen=selectedAnalysisSan()===l.san;
   return `<div class="ai-line${chosen?' preview-selected':''}" data-ai="${i}" title="Показать вариант ${esc(l.san)}">` +
-    `<span class="ai-n">${i + 1}.</span><button type="button" class="ai-mv ai-preview-btn" aria-pressed="${chosen}" aria-label="Показать вариант ${esc(l.san)}">${esc(l.san)}</button><span class="ai-ls">${fmtScore(l.scoreWhite)}</span>` +
+    `<span class="ai-n">${i + 1}.</span><button type="button" class="ai-mv ai-preview-btn" aria-pressed="${chosen}" aria-label="Показать вариант ${esc(l.san)}">${esc(l.san)}</button><span class="ai-ls">${formatOutcome(l.fact,l.scoreWhite,true)}</span>` +
     `<div class="ai-sub">${badges}${continuationHTML(l.pv||l.san,state,'analysis',i,l.san,expanded.has(l.san),chosen)}</div></div>`;
 }).join('') + `</div>`;
 

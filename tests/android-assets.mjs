@@ -258,6 +258,41 @@ try {
  await page.waitForFunction(()=>document.querySelector('.ai-meta')?.textContent.includes('точно по базе'));
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS endgame UI after PDN import and mobile sliders at maxima');
+ // Seed an old completed R15 review, then verify R16 reads it but refreshes
+ // missing metadata without destroying the old records.
+ const oldReviewKey=await page.evaluate(async()=>{
+   const E=await import('/js/rules.js'),C=await import('/js/analysis-cache.js'),I=await import('/js/idb.js');
+   const s=E.fenToState('W:W23:B9'),legal=E.getLegalMoves(s),played=legal.find(m=>E.moveToString(m)==='e3-f4'),best=legal.find(m=>E.moveToString(m)==='e3-d4');
+   const next=E.makeMove(s,played),nodes=[{state:s},{state:next,move:played}];
+   const key=await C.reviewKey(nodes,{depth:64,timeMs:700,lines:12,hashMb:32},'quick:r9');
+   const result={exact:true,depth:0,nodes:0,timeMs:1,scoreWhite:98996,lines:[{move:best,san:'e3-d4',scoreWhite:98996,pv:'e3-d4'}]};
+   await I.idbPut('kv',{key,value:{mode:'quick',length:2,complete:true}});
+   await I.idbPut('kv',{key:key+':0',value:{baseDone:true,result,grade:{type:'miss',loss:200,bestWhite:98996,playedWhite:0,exact:true,bestSan:'e3-d4',playedSan:'e3-f4',bestMove:best,bestPV:'e3-d4'}}});
+   await I.idbPut('kv',{key:key+':1',value:{baseDone:true,result:{...result,scoreWhite:0},grade:null}});
+   return key;
+ });
+ if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true') await page.locator('#menu-toggle').click();
+ await page.locator('[data-toggle="load-menu"]').click();
+ const r16chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
+ await (await r16chooser).setFiles({name:'r16-exact.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "R16 exact"]\n[SetUp "1"]\n[FEN "W:W23:B9"]\n[Result "*"]\n\n1. e3-f4 *')});
+ await page.locator('[data-tab="review-panel"]').click();
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Предыдущий разбор'));
+ await page.locator('#review-run').click();
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
+ const exactRow=page.locator('[data-review-group="0"]');await exactRow.locator('[data-review-index]').click();
+ assert.match(await exactRow.innerText(),/Упущенный выигрыш → ничья/);
+ assert.match(await exactRow.innerText(),/Этот ход: Ничья по базе/);
+ assert.match(await exactRow.innerText(),/Выигрыш белых за 5 полух/);
+ const bestDetails=exactRow.locator('details[data-pv-key$=":best"]'),refDetails=exactRow.locator('details[data-pv-key$=":refutation"]');
+ assert.equal(await bestDetails.getAttribute('open'),null);assert.equal(await refDetails.getAttribute('open'),null);
+ const oldTree=await page.locator('#movelist').innerHTML();await refDetails.locator('summary').click();
+ assert.notEqual(await refDetails.getAttribute('open'),null);assert.equal(await bestDetails.getAttribute('open'),null);assert.equal(await page.locator('#movelist').innerHTML(),oldTree);
+ if(process.env.R16_REVIEW_SCREENSHOT)await page.screenshot({path:process.env.R16_REVIEW_SCREENSHOT});
+ assert(await page.evaluate(async key=>!!(await (await import('/js/idb.js')).idbGet('kv',key)),oldReviewKey));
+ await exactRow.locator('[data-review-alternative]').click();
+ assert.notEqual(await page.locator('#movelist').innerHTML(),oldTree);
+ console.log('PASS R16 exact outcome, DTM, separate refutation, explicit transfer, old report retained and refreshed');
+
  assert(requested.some(p=>p.includes('rd-tb-4.pack')));
  assert(!requested.some(p=>p.includes('rd-tb-4.gz')));
 

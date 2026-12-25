@@ -13,7 +13,7 @@ async function pump(){
      try{
        const progress=phase=>data=>{if(valid())self.postMessage({id:d.id,type:'progress',phase,...data});};
        if(d.type==='review'){
-         const review=reviewPosition(d.state,d.after,d.opts,progress('review'));
+         const review=reviewPosition(d.state,d.after,d.opts,progress('review'),d.playedMove);
          if(valid())self.postMessage({id:d.id,review});
        }else{
          if(!d.skipAnalysis){
