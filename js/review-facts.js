@@ -16,6 +16,63 @@ export function exactFact(wdl,source,plies=null,shortest=true){
 }
 export function whiteFact(fact,sign){return {...fact,wdl:fact.wdl===null?null:fact.wdl*sign||0};}
 export function factForLine(line){return line?.fact||scoreFact(line?.scoreWhite);}
+// Proven wins take precedence over speculative scores. A root proved drawn
+// must recommend a confirmed draw if available; otherwise estimates remain
+// visible. The numeric score itself is never rewritten.
+export function rankRecommendations(lines,sign,root=null){
+ const guaranteed=l=>{const f=factForLine(l);return f.verified&&f.wdl*sign===1?2:root?.verified&&root.wdl===0&&f.verified&&f.wdl===0?1:0;};
+ return [...lines].sort((a,b)=>{
+   const rank=guaranteed(b)-guaranteed(a);if(rank)return rank;
+   const x=factForLine(a),y=factForLine(b);
+   if(x.verified&&y.verified&&x.wdl===y.wdl&&x.wdl&&x.plies!==null&&y.plies!==null)
+     return x.wdl*sign===1?x.plies-y.plies:y.plies-x.plies;
+   return sign*(b.scoreWhite-a.scoreWhite);
+ });
+}
+export function betterFact(a,b){
+ if(!a)return b;if(!b)return a;
+ if(a.verified!==b.verified)return a.verified?a:b;
+ if(!a.verified)return a; // caller chooses the preferred estimated result
+ if(a.wdl!==b.wdl){
+   // Direct adjudication outranks bounded proof; contradictory proofs should
+   // never occur under identical state/rules. Retain the direct source.
+   const strength=f=>f.source==='proof'?1:2;
+   return strength(b)>strength(a)?b:a;
+ }
+ if(a.shortest!==b.shortest)return a.shortest?a:b;
+ if(a.plies!==b.plies){
+   if(a.plies===null)return b;if(b.plies===null)return a;
+   return a.plies<b.plies?a:b;
+ }
+ return !a.pv&&b.pv?b:a;
+}
+export function rootOutcome(lines,sign,direct=null,complete=false){
+ if(direct?.verified)return direct;
+ const ranked=rankRecommendations(lines,sign,direct);
+ const win=ranked.find(l=>l.fact?.verified&&l.fact.wdl*sign===1);
+ if(complete&&ranked.length&&ranked.every(l=>l.fact?.verified))return ranked[0].fact;
+ if(win)return {...win.fact,shortest:false};
+ return scoreFact(ranked[0]?.scoreWhite);
+}
+export function mergeAnalysisEvidence(preferred,other,sign){
+ if(!preferred||!other)return preferred||other;
+ const evidence=new Map();
+ for(const l of [...(other.allLines||other.lines||[]),...(other.evidence||[])])if(l.fact?.verified)evidence.set(l.san,l);
+ const raw=preferred.allLines||preferred.lines||[];
+ const merged=raw.map(l=>{
+   const old=evidence.get(l.san),f=betterFact(l.fact,old?.fact);
+   return {...l,fact:f,...(f===old?.fact&&old?.pvEnd==='terminal'?{pv:old.pv,pvEnd:old.pvEnd}:{})};
+ });
+ const direct=betterFact(preferred.directFact,other.directFact),ranked=rankRecommendations(merged,sign,direct);
+ const root=direct?.verified?direct:betterFact(betterFact(preferred.fact,other.fact),rootOutcome(ranked,sign,direct,preferred.exact));
+ return {...preferred,directFact:direct,fact:root,scoreWhite:ranked[0]?.scoreWhite??preferred.scoreWhite,
+   lines:ranked.slice(0,preferred.lines?.length||1),...(preferred.allLines?{allLines:ranked}:{})};
+}
+export function isTacticalEvent(g){
+ const c=g?.playedTactic;
+ return !!c&&(c.gain>0&&(c.sacrifice||c.laterCapture||c.taken>=2)||c.sacrifice&&c.gain<0&&g.playedFact?.verified&&g.playedFact.wdl*(g.turn==='b'?-1:1)===1||c.promotion);
+}
+
 export function formatOutcome(fact,score,compact=false){
  const f=fact||scoreFact(score);
  if(f.verified){
@@ -42,6 +99,7 @@ export function outcomeReason(g,turn){
    if(b===0&&a===0)return 'Ничья сохраняется';
  }
  if(best?.verified&&best.wdl*sign===1&&!actual?.verified)return 'После сыгранного хода выигрыш не подтверждён';
+ if(best?.verified&&best.wdl===0&&!actual?.verified)return 'Ничья для сыгранного хода не подтверждена';
  if(actual?.verified&&actual.wdl*sign===-1&&!best?.verified)return 'Проигрыш подтверждён после хода';
  if(g.type==='forced')return 'Вынужденный ход';
  return '';

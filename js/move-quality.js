@@ -1,3 +1,4 @@
+import {isTacticalEvent} from './review-facts.js';
 // Initial heuristics for Russian draughts; not a calibrated Elo/WDL model.
 const outcome=s=>s>90000?1:s<-90000?-1:0;
 export const QUALITY={
@@ -5,9 +6,9 @@ export const QUALITY={
  best:{symbol:'★',label:'Лучший',cls:'good'},good:{symbol:'✓',label:'Хороший',cls:'good'},
  forced:{symbol:'↪',label:'Вынужденный',cls:'forced'},book:{symbol:'Т',label:'Теоретический',cls:'book'},
  inaccuracy:{symbol:'?!',label:'Неточность',cls:'ok'},mistake:{symbol:'?',label:'Ошибка',cls:'bad'},
- blunder:{symbol:'??',label:'Грубая ошибка',cls:'blunder'},miss:{symbol:'⚠',label:'Упущенный выигрыш',cls:'blunder'}
+ blunder:{symbol:'??',label:'Грубая ошибка',cls:'blunder'},unverified:{symbol:'',label:'Исход не подтверждён',cls:'event'},miss:{symbol:'⚠',label:'Упущенный выигрыш',cls:'blunder'}
 };
-export function classifyMove({best,actual,second=null,count,exact=false,forced=false,book=false,combination=false,bestFact=null,actualFact=null,secondFact=null}){
+export function classifyMove({best,actual,second=null,count,exact=false,forced=false,book=false,combination=false,bestFact=null,actualFact=null,secondFact=null,allKnown=exact}){
  const pairKnown=!!bestFact?.verified&&!!actualFact?.verified;
  const legacy=!bestFact&&!actualFact;
  const bestOut=pairKnown?bestFact.wdl:outcome(best),actualOut=pairKnown?actualFact.wdl:outcome(actual);
@@ -17,8 +18,9 @@ export function classifyMove({best,actual,second=null,count,exact=false,forced=f
  if(forced||count===1)type='forced';
  else if(bestOut===1&&actualOut<1&&decisive&&(pairKnown||legacy))type='miss';
  else if(bestOut>actualOut&&decisive)type='blunder';
+ else if(!legacy&&bestFact?.verified&&!actualFact?.verified&&loss<=15)type='unverified';
  else if(loss<=3){
-   const only=second!==null&&(decisive?(legacy?outcome(second)<bestOut:!!bestFact?.verified&&!!secondFact?.verified&&secondFact.wdl<bestFact.wdl):best-second>=90);
+   const only=second!==null&&(decisive?(legacy?outcome(second)<bestOut:allKnown&&!!bestFact?.verified&&!!secondFact?.verified&&secondFact.wdl<bestFact.wdl):best-second>=90);
    type=combination&&only?'brilliant':only?'great':book?'book':'best';
  }else if(loss<=15)type=book?'book':'good';
  else if(loss<=40)type='inaccuracy';
@@ -40,7 +42,10 @@ export const REVIEW_QUALITY={
 export function visibleGrade(g){
  if(!g)return null;
  const type=['mistake','blunder','miss'].includes(g.type)?'bad':['brilliant','great'].includes(g.type)?'excellent':['best','book'].includes(g.type)?g.type:null;
- return type?{...g,...REVIEW_QUALITY[type],category:type}:null;
+ if(type)return {...g,...REVIEW_QUALITY[type],category:type};
+ if(g.type==='unverified')return {...g,label:'Исход не подтверждён',cls:'event',category:'event'};
+ if(isTacticalEvent(g))return {...g,label:'Комбинация',cls:'event',category:'event'};
+ return null;
 }
 
 // Visual filter for arrows, not a calibrated probability or grading rule.
@@ -63,7 +68,9 @@ export function recommendedArrowPlan(lines,turn,limit=3,selectedSan=null){
  const cap=Math.max(1,Math.min(5,Math.trunc(Number(limit))||3));
  const selected=selectedSan===null?-1:lines.findIndex(l=>l.san===selectedSan);
  const items=lines.map((line,i)=>{
-   const loss=i===0?0:arrowLoss(lines[0].scoreWhite,line.scoreWhite,turn);
+   const guaranteed=lines[0].fact?.verified&&lines[0].fact.wdl*(turn==='b'?-1:1)>=0;
+   const speculative=guaranteed&&!line.fact?.verified;
+   const loss=i===0?0:speculative?Infinity:arrowLoss(lines[0].scoreWhite,line.scoreWhite,turn);
    const preview=i===selected;
    return {move:line.move,rank:i+1,kind:'recommended',color:i===0?BEST_ARROW_COLOR:ALT_ARROW_COLOR,
      width:(i===0||preview)?0.05:.04-.022*Math.min(1,loss/ARROW_LOSS_LIMIT),loss,preview};

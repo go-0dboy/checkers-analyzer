@@ -3,7 +3,7 @@ import {idbGet,idbPut,idbBulkPut} from './idb.js';
 import {isError,visibleGrade,REVIEW_QUALITY,classifyMove} from './move-quality.js';
 import {moveToString} from './rules.js';
 import {MAX_ANALYSIS_TIME_MS} from './analysis-options.js';
-import {formatOutcome,outcomeReason,explainCertificate} from './review-facts.js';
+import {formatOutcome,outcomeReason,explainCertificate,betterFact,rankRecommendations,rootOutcome,isTacticalEvent} from './review-facts.js';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function reviewOptions(opts,mode){
@@ -14,7 +14,7 @@ export function criticalReview(row,previous,mode){
  const g=row?.grade,r=row?.result;if(!r||r.exact||r.over)return false;
  if(!r.depth)return true;
  if(!g)return false;
- if(isError(g)||['great','brilliant'].includes(g.type))return true;
+ if(isError(g)||['great','brilliant','unverified'].includes(g.type))return true;
  if(mode!=='deep')return false;
  const prev=previous?.result?.scoreWhite;
  return g.loss>=25||Math.abs(g.bestWhite)>90000||Math.abs(g.playedWhite)>90000||
@@ -23,35 +23,61 @@ export function criticalReview(row,previous,mode){
 export function verificationOptions(opts,mode){
  return {...opts,timeMs:Math.min(MAX_ANALYSIS_TIME_MS,Math.max(opts.timeMs+300,Math.ceil(opts.timeMs*(mode==='deep'?2:3))))};
 }
-function retainProofs(prior,next){
- if(!prior.grade||!next.grade)return next;
- const old=prior.grade,g={...next.grade},result={...next.result,lines:next.result.lines?.map(l=>({...l}))};
- const keep=(a,b)=>a?.verified&&(!b?.verified||a.shortest&&!b.shortest&&a.wdl===b.wdl);
- for(const [san,fact,pv,end] of [['bestSan','bestFact','bestPV','bestPVEnd'],['playedSan','playedFact','playedPV','playedPVEnd']]){
-   if(old[san]!==g[san]||!keep(old[fact],g[fact]))continue;
-   g[fact]=old[fact];
-   if(old[end]==='terminal'){g[pv]=old[pv];g[end]=old[end];}
-   for(const l of result.lines||[])if(l.san===g[san])l.fact=g[fact];
+// Reconcile numerical quality and independently verified claims separately.
+// Evidence from a shallower verification is just as valid as a deeper score.
+export function retainProofs(preferred,other,opts={}){
+ const a=preferred.result,b=other.result;
+ const g=preferred.grade?{...preferred.grade}:null,old=other.grade;
+ if(!g||!old)return {...preferred,result:{...a,fact:betterFact(a.fact,b.fact),directFact:betterFact(a.directFact,b.directFact)}};
+ const sign=g.turn==='b'?-1:1,entries=new Map();
+ const add=(l,prefer=false)=>{
+   if(!l?.san)return;const prev=entries.get(l.san);
+   if(!prev){if(prefer||l.fact?.verified)entries.set(l.san,{...l});return;}
+   const f=betterFact(prev.fact,l.fact);
+   const incoming=f===l.fact&&f?.verified;
+   entries.set(l.san,{...l,...prev,fact:f,...(incoming&&l.pvEnd==='terminal'?{pv:l.pv,pvEnd:l.pvEnd}:{})});
+ };
+ const gradeLines=x=>x?[{san:x.bestSan,move:x.bestMove,scoreWhite:x.bestWhite,fact:x.bestFact,pv:x.bestPV,pvEnd:x.bestPVEnd},{san:x.playedSan,move:x.playedMove,scoreWhite:x.playedWhite,fact:x.playedFact,pv:x.playedPV,pvEnd:x.playedPVEnd}]:[];
+ for(const l of [...(a.lines||[]),...(a.evidence||[]),...gradeLines(g)])add(l,true);
+ for(const l of [...(b.lines||[]),...(b.evidence||[]),...gradeLines(old)])add(l);
+ const direct=betterFact(a.directFact,b.directFact);
+ const ranked=rankRecommendations([...entries.values()].filter(l=>l.move&&Number.isFinite(l.scoreWhite)),sign,direct);
+ const played=entries.get(g.playedSan),best=ranked[0],oldBest=entries.get(g.bestSan);
+ if(oldBest?.fact){g.bestFact=oldBest.fact;if(oldBest.pv){g.bestPV=oldBest.pv;g.bestPVEnd=oldBest.pvEnd;}}
+ if(played?.fact){g.playedFact=played.fact;if(played.pv){g.playedPV=played.pv;g.playedPVEnd=played.pvEnd;}}
+ if(best){
+   const previousBest=g.bestSan;
+   g.bestSan=best.san;g.bestMove=best.move;g.bestFact=best.fact;g.bestWhite=best.scoreWhite;
+   g.bestPV=best.fact?.pv||best.pv||best.san;g.bestPVEnd=best.fact?.pv?'terminal':best.pvEnd;
+   if(previousBest!==g.bestSan)g.bestTactic=g.bestSan===g.playedSan?g.playedTactic:g.bestSan===old.bestSan?old.bestTactic:g.bestSan===old.playedSan?old.playedTactic:null;
  }
  if(old.playedSan===g.playedSan&&!g.playedTactic)g.playedTactic=old.playedTactic;
  if(old.bestSan===g.bestSan&&!g.bestTactic)g.bestTactic=old.bestTactic;
- if(keep(prior.result.fact,result.fact)&&prior.result.fact.wdl===result.fact?.wdl)
-   result.fact=prior.result.fact;
- // Reclassify a confirmed outcome change using the existing internal score
- // thresholds; a verified win may not disappear because a second timer ends.
- if(g.turn&&g.bestFact?.verified&&g.playedFact?.verified&&g.bestFact.wdl!==g.playedFact.wdl){
-   const sign=g.turn==='w'?1:-1;
-   const fact=f=>({...f,wdl:f.wdl*sign||0});
-   const revised=classifyMove({best:sign*g.bestWhite,actual:sign*g.playedWhite,count:result.rootCount,exact:g.exact,bestFact:fact(g.bestFact),actualFact:fact(g.playedFact)});
+ const evidence=ranked.filter(l=>l.fact?.verified);
+ const nextRoot=ranked.length?rootOutcome(ranked,sign,direct,!!(a.exact||b.exact)):null;
+ const result={...a,directFact:direct,fact:direct?.verified?direct:betterFact(betterFact(a.fact,b.fact),nextRoot),evidence,
+   lines:ranked.length?ranked.slice(0,opts.lines||a.lines?.length||3):a.lines};
+ if(best)result.scoreWhite=best.scoreWhite;
+ if(g.turn&&g.bestFact&&g.playedFact){
+   const f=x=>({...x,wdl:x.wdl===null?null:x.wdl*sign||0});
+   const complete=!!(a.exact||b.exact)&&evidence.length===result.rootCount;
+   const combo=isTacticalEvent(g);
+   const revised=classifyMove({best:sign*g.bestWhite,actual:sign*g.playedWhite,
+      second:ranked[1]?sign*ranked[1].scoreWhite:null,secondFact:ranked[1]?.fact?f(ranked[1].fact):null,
+      count:result.rootCount,exact:g.exact,allKnown:complete,book:g.type==='book',combination:combo,bestFact:f(g.bestFact),actualFact:f(g.playedFact)});
    Object.assign(g,revised);
+   if(complete){const wins=evidence.filter(l=>l.fact.wdl*sign===1).length,draws=evidence.filter(l=>l.fact.wdl===0).length;
+     g.onlyOutcome=wins===1?'win':!wins&&draws===1?'draw':null;}
  }
- return {...next,grade:g,result};
+ return {...preferred,grade:g,result};
 }
-export function reconcileReview(prior,next,opts){
+export function reconcileReview(prior,next,opts={}){
  const a=prior.result,b=next.result;
  const comparable=b.exact||!a.exact&&b.depth>=a.depth&&(!prior.grade||!!next.grade);
- const use=comparable?retainProofs(prior,next):prior;
- const status=b.exact?'exact':!comparable||b.depth<=a.depth?'limited':prior.grade?.type===use.grade?.type?'confirmed':'revised';
+ const use=comparable?retainProofs(next,prior,opts):retainProofs(prior,next,opts);
+ const proved=(!prior.grade?.bestFact?.verified&&use.grade?.bestFact?.verified)||(!prior.grade?.playedFact?.verified&&use.grade?.playedFact?.verified)||
+   (!prior.result.fact?.verified&&use.result.fact?.verified);
+ const status=proved?'proved':b.exact?'exact':!comparable||b.depth<=a.depth?'limited':prior.grade?.type===use.grade?.type?'confirmed':'revised';
  return {...use,verification:{status,depth:b.depth,initialDepth:a.depth}};
 }
 export function formatReviewPV(pv, state){
@@ -75,7 +101,7 @@ export function reviewText(g,turn){
  const sign=turn==='w'?1:-1;
  const describe=(c,f,kind)=>{
    if(c?.sacrifice&&c.gain<0&&f?.verified&&f.wdl*sign===1)
-     return 'Жертва '+(-c.gain)+' фиг. в первой цепочке → подтверждённый выигрыш';
+     return 'Жертва '+(-c.gain)+' фиг. по балансу → подтверждённый выигрыш';
    return explainCertificate(c,kind);
  };
  const playedTactic=describe(g.playedTactic,g.playedFact,'played');
@@ -100,7 +126,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  function mark(){
    if(!belongs())return;
-   let changed=false;for(let i=1;i<nodes.length;i++){const g=report?.rows[i-1]?.grade||null;if(nodes[i].reviewGrade!==g){nodes[i].reviewGrade=g;changed=true;}}
+   let changed=false;for(let i=1;i<nodes.length;i++){const row=report?.rows[i-1],g=row?.reviewRevision===17&&row.baseDone?row.grade||null:null;if(nodes[i].reviewGrade!==g){nodes[i].reviewGrade=g;changed=true;}}
    if(changed)history.render();
  }
  function syncSelection(scroll=false){
@@ -120,16 +146,20 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    }
    lastSelected=history.current;
  }
- function draw(){
+ function drawSummary(){
    const rows=report?.rows||[];
-   const errors=rows.filter(x=>isError(x?.grade)).length;
-   summary.textContent='';
-   if(report){
-     const counts=Object.keys(REVIEW_QUALITY).map(type=>({type,w:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='w').length,b:rows.filter((r,i)=>visibleGrade(r?.grade)?.category===type&&nodes[i].state.turn==='b').length}));
-     summary.insertAdjacentHTML('beforeend','<div class="review-counts">'+counts.map(c=>'<span class="review-category" data-quality="'+c.type+'">'+REVIEW_QUALITY[c.type].label+' <em>'+c.w+' / '+c.b+'</em></span>').join('')+'</div>');
+   if(!report){summary.textContent='';return;}
+   if(!summary.querySelector('.review-counts')){
+     summary.innerHTML='<div class="review-counts">'+Object.keys(REVIEW_QUALITY).map(type=>'<span class="review-category" data-quality="'+type+'">'+REVIEW_QUALITY[type].label+' <em></em></span>').join('')+'</div>';
    }
-   const expanded=new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.pvKey));
-   list.innerHTML=rows.map((r,i)=>{
+   const counts=Object.fromEntries(Object.keys(REVIEW_QUALITY).map(k=>[k,[0,0]]));
+   rows.forEach((r,i)=>{const g=visibleGrade(r?.grade);if(g&&counts[g.category])counts[g.category][nodes[i].state.turn==='w'?0:1]++;});
+   for(const [type,c] of Object.entries(counts)){
+     const el=summary.querySelector('[data-quality="'+type+'"] em'),txt=c[0]+' / '+c[1];if(el&&el.textContent!==txt)el.textContent=txt;
+   }
+ }
+ function rowHTML(r,i,expanded){
+   const rows=report?.rows||[];
      const g=visibleGrade(r?.grade);if(!g||!nodes[i+1])return '';
      const move=moveToString(nodes[i+1].move),title=Math.floor((nodes[i].state.plies||0)/2+1)+(nodes[i].state.turn==='w'?'.':'…')+' '+move;
      const pv=g.bestPV||g.bestSan;
@@ -142,33 +172,51 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
      const actualPV=detail.refutation&&detail.refutation.trim().includes(' ')?detail.refutation:'';
      const explanation=actualPV?continuationHTML(actualPV,nodes[i].state,'review',i,i+':refutation',expanded.has(i+':refutation'),false,'Почему ошибка: ',true):'';
      const chain=detail.bestCertificate?continuationHTML(detail.bestCertificate,nodes[i].state,'review',i,i+':chain',expanded.has(i+':chain'),false,'Проверенная цепочка: ','best-tactic'):'';
-     const note=r.verification?.status==='confirmed'?' · перепроверено':r.verification?.status==='revised'?' · уточнено':r.verification?.status==='limited'?' · предел проверки':r.verification?.status==='at-limit'?' · предел глубины':criticalReview(r,rows[i-1],report.mode)?' · предварительно':'';
+     const note=r.verification?.status==='proved'?' · исход подтверждён':r.verification?.status==='confirmed'?' · перепроверено':r.verification?.status==='revised'?' · уточнено':r.verification?.status==='limited'?' · предел проверки':r.verification?.status==='at-limit'?' · предел глубины':criticalReview(r,rows[i-1],report.mode)?' · предварительно':'';
      return '<div class="lib-group review-entry" data-review-group="'+i+'" data-quality="'+g.category+'"><div class="lib-head"><button class="review-detail" data-review-index="'+i+'"><span class="ai-mv">'+esc(title)+'</span><span>'+esc(g.label)+'</span></button><button class="nt-btn" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div>'+details+'<div class="lib-stat">'+(g.exact?'точно в модели правил':'гл. '+g.depth)+esc(note)+(g.bestPVEnd==='unknown'?' · до границы базы':'')+ '</div>'+explanation+chain+continuationHTML(pv,nodes[i].state,'review',i,i+':best',expanded.has(i+':best'),false,!detail.bestCertificate&&detail.same&&g.playedTactic?.gain>0&&(g.playedTactic.sacrifice||g.playedTactic.laterCapture||g.playedTactic.taken>=2)?'Комбинация: ':'Лучший: ')+'</div>';
-
-   }).join('');
-   syncSelection();onBoardUpdate?.();
-   if(report?.complete&&!list.children.length)list.innerHTML='<div class="lib-empty">Нет ходов отмечаемых категорий</div>';
+ }
+ function controls(){
+   const errors=(report?.rows||[]).some(x=>isError(x?.grade));
    $('#review-pause').disabled=!running;$('#review-run').disabled=running||loading||history.isEmpty;
    $('#review-detail').disabled=running||loading||history.isEmpty;$('#review-deep').disabled=running||loading||history.isEmpty;
    $('#review-next-error').disabled=!errors;$('#review-next-error').hidden=!errors;
  }
- async function load(mode,write=false){
+ function draw(){
+   const rows=report?.rows||[];
+   const expanded=new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.pvKey));
+   list.innerHTML=rows.map((r,i)=>rowHTML(r,i,expanded)).join('');
+   drawSummary();syncSelection();onBoardUpdate?.();controls();
+   if(report?.complete&&!list.children.length)list.innerHTML='<div class="lib-empty">Нет ходов отмечаемых категорий</div>';
+ }
+ function drawRow(i){
+   const existing=list.querySelector('[data-review-group="'+i+'"]');
+   const expanded=new Set([...(existing?.querySelectorAll('details[open]')||[])].map(el=>el.dataset.pvKey));
+   const html=rowHTML(report?.rows[i],i,expanded);
+   if(html){
+     const t=document.createElement('template');t.innerHTML=html;const newRow=t.content.firstElementChild;
+     if(existing)existing.replaceWith(newRow);
+     else {list.querySelector('.lib-empty')?.remove();const after=[...list.children].find(el=>Number(el.dataset.reviewGroup)>i);list.insertBefore(newRow,after||null);}
+   }else existing?.remove();
+   if(nodes[i+1])history.updateReviewGrade(nodes[i+1],report.rows[i]?.grade||null);
+   drawSummary();syncSelection();onBoardUpdate?.();controls();
+ }
+ async function load(mode,write=false,allowSeeds=true){
    const token=++generation;
    nodes=mainLine(history.root);report=null;
    const opts=optsFor(mode);
-   const key=await reviewKey(nodes,opts,mode+':r16');
+   const key=await reviewKey(nodes,opts,mode+':r17');
    const meta=(await idbGet('kv',key).catch(()=>null))?.value;
    let rows=Array(nodes.length).fill(null),complete=false;
    if(meta?.length===nodes.length){
      const records=await Promise.all(rows.map((_,i)=>idbGet('kv',key+':'+i)));
-     rows=records.map(x=>x?.value||null);complete=!!meta.complete&&rows.every(r=>r?.reviewRevision===16&&r.baseDone);
+     rows=records.map(x=>x?.value||null);complete=!!meta.complete&&rows.every(r=>r?.reviewRevision===17&&r.baseDone);
    }
-   if(!rows.some(Boolean)){
+   if(!rows.some(Boolean)&&allowSeeds){
      // Preserve older reports as displayable seeds. Their data cannot
      // certify DTM or explanations; the new run refreshes them once.
      const previous=mode==='deep'?['deep','detail','quick']:mode==='detail'?['detail','quick']:['quick'];
      for(const m of previous){
-       for(const suffix of (m===mode?[':r9','']:[':r16',':r9',''])){
+       for(const suffix of (m===mode?[':r16',':r9','']:[':r17',':r16',':r9',''])){
          const oldKey=await reviewKey(nodes,optsFor(m),m+suffix);
          const old=(await idbGet('kv',oldKey).catch(()=>null))?.value;
          if(!old)continue;
@@ -183,19 +231,19 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
        if(rows.some(Boolean))break;
      }
      if(token!==generation||!belongs())return false;
-     if(write)await idbBulkPut('kv',[{key,value:{mode,opts,length:nodes.length,complete:false}},...rows.flatMap((r,i)=>r?[{key:key+':'+i,value:r}]:[])]);
+     if(write)await idbBulkPut('kv',[{key,value:{mode,opts,length:nodes.length,complete:false,updatedAt:Date.now()}},...rows.flatMap((r,i)=>r?[{key:key+':'+i,value:r}]:[])]);
    }
    if(token!==generation||!belongs())return false;
    persistKey=key;report={mode,opts,rows,complete};active=true;mark();draw();setProgress(rows.filter(r=>r?.baseDone).length,nodes.length);
    if(report.complete)$('#review-progress-label').textContent='Разбор завершён · '+nodes.length+' позиций';
-   else if(rows.some(r=>r&&r.reviewRevision!==16))$('#review-progress-label').textContent='Предыдущий разбор · обновите результаты';
+   else if(rows.some(r=>r&&r.reviewRevision!==17))$('#review-progress-label').textContent='Предыдущий разбор · обновите результаты';
    return true;
  }
  async function saveRow(i){
    if(report&&persistKey)await idbPut('kv',{key:persistKey+':'+i,value:report.rows[i]});
  }
  async function saveMeta(){
-   if(report&&persistKey)await idbPut('kv',{key:persistKey,value:{mode:report.mode,opts:report.opts,length:nodes.length,complete:report.complete}});
+   if(report&&persistKey)await idbPut('kv',{key:persistKey,value:{mode:report.mode,opts:report.opts,length:nodes.length,complete:report.complete,updatedAt:Date.now()}});
  }
  function requestPosition(i,opts,token){
    return new Promise((resolve,reject)=>{
@@ -227,17 +275,17 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    if(!loaded||!belongs()||report.complete){onUpdate();return;}
    running=true;draw();const token=++generation;
    try{
-     const todo=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>!row||!row.baseDone||row.reviewRevision!==16||(criticalReview(row,report.rows[i-1],mode)&&!row.verification));
+     const todo=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>!row||!row.baseDone||row.reviewRevision!==17||(criticalReview(row,report.rows[i-1],mode)&&!row.verification));
      stage={done:nodes.length-todo.length,total:nodes.length};
      setProgress(stage.done,stage.total);
      for(const {i} of todo){
        if(token!==generation)break;
        let prior=report.rows[i];stage.phase=0;
-       if(!prior||!prior.baseDone){
+       if(!prior||!prior.baseDone||prior.reviewRevision!==17){
          const result=await requestPosition(i,report.opts,token);
          if(token!==generation)break;
-         const useNew=!prior||prior.reviewRevision!==16||result.result.exact||!prior.result.exact&&result.result.depth>=prior.result.depth;
-         prior=useNew?(prior?.reviewRevision===16?retainProofs(prior,result):result):prior;
+         const useNew=!prior||prior.reviewRevision!==17||result.result.exact||!prior.result.exact&&result.result.depth>=prior.result.depth;
+         prior=prior?.reviewRevision===17?(useNew?retainProofs(result,prior,report.opts):retainProofs(prior,result,report.opts)):result;
          report.rows[i]=prior={...prior,baseDone:true,verification:null};
          await saveRow(i);if(token!==generation)break;
        }
@@ -251,11 +299,11 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
          }
          await saveRow(i);if(token!==generation)break;
        }
-       stage.done++;mark();draw();setProgress(stage.done,stage.total);
+       stage.done++;drawRow(i);setProgress(stage.done,stage.total);
      }
      if(token===generation){stage=null;report.complete=true;await saveMeta();if(token!==generation)return;setProgress(nodes.length,nodes.length);$('#review-progress-label').textContent='Разбор завершён · '+nodes.length+' позиций';}
    }catch(e){if(token===generation)$('#review-progress-label').textContent='Разбор прерван: '+e.message;}
-   finally{if(token===generation){running=false;releaseWorker();draw();onUpdate();}}
+   finally{if(token===generation){running=false;releaseWorker();drawSummary();controls();syncSelection();onBoardUpdate?.();if(report?.complete&&!list.children.length)list.innerHTML='<div class="lib-empty">Нет ходов отмечаемых категорий</div>';onUpdate();}}
  }
  function select(i){
    if(!belongs()||!nodes[i+1])return;
@@ -272,8 +320,16 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    if(!belongs()||!report){
      loading=true;draw();
      try{
-       const loaded=await load('deep');
-       if(loaded&&!report?.rows.some(Boolean)){await load('detail');if(!report?.rows.some(Boolean))await load('quick');}
+       const root=history.root,line=mainLine(root),token=++generation;
+       const candidates=await Promise.all(['deep','detail','quick'].map(async mode=>{
+         const key=await reviewKey(line,optsFor(mode),mode+':r17');
+         const meta=(await idbGet('kv',key).catch(()=>null))?.value;
+         return {mode,meta};
+       }));
+       const current=mainLine(history.root);if(token!==generation||history.root!==root||line.length!==current.length||!line.every((n,i)=>current[i]===n))return;
+       const saved=candidates.filter(x=>x.meta?.length===line.length).sort((a,b)=>Number(!!b.meta.complete)-Number(!!a.meta.complete)||(b.meta.updatedAt||0)-(a.meta.updatedAt||0));
+       if(saved.length)await load(saved[0].mode,false,false);
+       else await load('deep');
      }catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}
      finally{loading=false;}
    }
@@ -288,8 +344,8 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  return {
    open, nextError, get running(){return running;},get busy(){return starting||running;},
    navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
-   lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;return {result:report.rows[i]?.result,grade:i>0?report.rows[i-1]?.grade:null};},
-   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i];return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
+   lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===17&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
+   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===17&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
    deactivate(){active=false;},
  };
 }

@@ -1004,3 +1004,5 @@ body.compact .col-tab { padding: .3rem .55rem; }
 /* R16 uses the existing library-row typography and spacing. */
 .review-entry .review-outcome,.review-entry .review-reason{font-family:var(--font-body);overflow-wrap:anywhere}
 .review-entry .review-reason{color:var(--text);font-weight:600}
+
+[data-quality="event"]{--quality-color:var(--text-dim)}

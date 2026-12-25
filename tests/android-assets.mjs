@@ -289,8 +289,33 @@ try {
  assert.notEqual(await refDetails.getAttribute('open'),null);assert.equal(await bestDetails.getAttribute('open'),null);assert.equal(await page.locator('#movelist').innerHTML(),oldTree);
  if(process.env.R16_REVIEW_SCREENSHOT)await page.screenshot({path:process.env.R16_REVIEW_SCREENSHOT});
  assert(await page.evaluate(async key=>!!(await (await import('/js/idb.js')).idbGet('kv',key)),oldReviewKey));
- await exactRow.locator('[data-review-alternative]').click();
- assert.notEqual(await page.locator('#movelist').innerHTML(),oldTree);
+ // Refutation sharing the final recorded move is also explicitly transferable.
+ const priorMain=await page.locator('#movelist').innerHTML();
+ await exactRow.locator('[data-review-refutation]').click();
+ assert((await page.locator('#toast').textContent()).includes('Аналитическое продолжение'));
+ assert.notEqual(await page.locator('#movelist').innerHTML(),priorMain);
+ // Reopening the same review after switching panels preserves result/progress.
+ await page.locator('[data-tab="review-panel"]').click();
+ assert.match(await page.locator('#review-progress-label').textContent(),/Разбор завершён/);
+ const transferred=await page.locator('#movelist').innerHTML();
+ await page.locator('[data-review-group="0"] [data-review-alternative]').click();
+ assert.notEqual(await page.locator('#movelist').innerHTML(),transferred);
+ // Reloading the app, then reimporting the original party, must restore its
+ // completed quick report without a request or a spurious zero progress.
+ await page.reload();await page.waitForFunction(()=>window.nativeReady===1);
+ // The init script resets default prefs; restore the same review settings.
+ await page.locator('#settings-toggle').click();
+ await page.locator('#ai-depth').fill('64');await page.locator('#ai-lines').fill('12');await page.locator('#ai-hash').fill('3');await page.locator('#ai-time-range').fill('20000');
+ await page.locator('#settings-modal [data-close]').first().click();
+ if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true')await page.locator('#menu-toggle').click();
+ await page.locator('[data-toggle="load-menu"]').click();
+ const againChooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
+ await (await againChooser).setFiles({name:'r17-exact.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "R16 exact"]\n[SetUp "1"]\n[FEN "W:W23:B9"]\n[Result "*"]\n\n1. e3-f4 *')});
+ await page.locator('[data-tab="review-panel"]').click();
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'));
+ assert.equal(await page.locator('#review-progress').evaluate(e=>e.value),2);
+ assert.equal(await page.evaluate(()=>window.reviewRequests),0);
+ console.log('PASS R17 refutation preserved in PDN variation and completed quick report after reload');
  console.log('PASS R16 exact outcome, DTM, separate refutation, explicit transfer, old report retained and refreshed');
 
  assert(requested.some(p=>p.includes('rd-tb-4.pack')));

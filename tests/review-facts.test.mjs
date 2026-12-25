@@ -28,7 +28,7 @@ test('R16 exact per-move WDL and DTM include the candidate move; unknown zero no
  assert.equal(q.grade.playedFact.wdl,0);assert.equal(q.grade.bestFact.plies,5);
  assert.equal(outcomeReason(q.grade,'w'),'Упущенный выигрыш → ничья');
  assert(q.grade.playedPV.split(' ').length>1); // outside displayed MultiPV
- assert.equal(q.reviewRevision,16);
+ assert.equal(q.reviewRevision,17);
 });
 test('R16 exact loss, draw preservation, a slower win is not a blunder; both colors',()=>{
  const s=fenToState('W:WK23:BK13,K32'),a=reviewPosition(s,makeMove(s,move(s,'e3-a7')),{depth:12,timeMs:100,lines:3});

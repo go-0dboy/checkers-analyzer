@@ -64,7 +64,7 @@ try{
  await page.locator('[data-tab="review-panel"]').click();await page.locator('#review-run').click();
  await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
  assert(await page.locator('#review-panel').isVisible());
- assert.equal(await page.locator('#review-list .review-entry:not([data-quality="bad"]):not([data-quality="excellent"]):not([data-quality="best"]):not([data-quality="book"])').count(),0);
+ assert.equal(await page.locator('#review-list .review-entry:not([data-quality="bad"]):not([data-quality="excellent"]):not([data-quality="best"]):not([data-quality="book"]):not([data-quality="event"])').count(),0);
  assert.equal(await page.locator('#movelist .move-quality').count(),0);
  const row=page.locator('[data-review-index]').first();
  await row.waitFor();const index=Number(await row.getAttribute('data-review-index'));await row.click();
@@ -84,7 +84,7 @@ try{
  const summary=page.locator('.review-entry.active details[data-pv-key$=":best"] summary');const beforeTree=await page.locator('#movelist').innerHTML();await summary.click();assert(await page.locator('.review-entry.active details[data-pv-key$=":best"]').getAttribute('open')!==null);assert.equal(await page.locator('#movelist').innerHTML(),beforeTree);
  const link=page.locator('.review-entry.active [data-review-alternative]');
  await link.click();
- const toast=await page.locator('.toast').last().textContent();assert(/Вариант|совпадает/.test(toast));
+ const toast=await page.locator('.toast').last().textContent();assert(/Вариант|совпадает|Аналитическое продолжение/.test(toast));
  await page.locator('[data-tab="review-panel"]').click();
 
  const reviewCount=await page.evaluate(()=>window.reviewRequests);
@@ -149,7 +149,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v20-rd041-r16');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v20-rd041-r17');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+import {fenToState,makeMove,getLegalMoves,moveToString,toPosition,getGameStatus} from '../js/rules.js';
+import {installSmall,installDense4,verifiedTablebase} from '../js/verified-tablebase.js';
+import {analyze,reviewPosition} from '../js/ai.js';
+import {exactFact,scoreFact,rankRecommendations,mergeAnalysisEvidence,formatOutcome,outcomeReason,isTacticalEvent} from '../js/review-facts.js';
+import {reconcileReview,reviewText} from '../js/game-review.js';
+import {visibleGrade,classifyMove,recommendedArrowPlan} from '../js/move-quality.js';
+import {GameHistory} from '../js/history.js';
+import {parsePDN,generatePDN,detectResult} from '../js/pdn.js';
+import {mainLine,reviewKey} from '../js/analysis-cache.js';
+const gun=n=>gunzipSync(readFileSync(new URL('../data/'+n,import.meta.url)));
+await installSmall(gun('rd-tb-123.gz'));const d=gun('rd-tb-4.gz');await installDense4(d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength));
+const mv=(s,san)=>{const m=getLegalMoves(s).find(x=>moveToString(x)===san);assert(m,san);return m;};
+test('R17 all 19 clock-to-draw moves outside base are exact and UI agrees',()=>{
+ const s=fenToState('w:WK20,K27,K29:BK3-4,K19');s.reversiblePly=29;
+ const r=analyze(s,{depth:64,timeMs:100,lines:12});assert(r.exact);assert.equal(r.nodes,0);
+ assert.equal(r.rootCount,19);assert.equal(r.fact.wdl,0);assert(r.allLines.every(l=>l.fact.verified&&l.fact.wdl===0&&l.fact.source==='clock'));
+ const after=makeMove(s,r.lines[0].move);assert.equal(after.reversiblePly,30);
+ assert(getGameStatus(after).over);assert.equal(getGameStatus(after).winner,null);
+ const q=analyze(after);assert(q.over&&q.fact.verified&&q.fact.wdl===0);
+ const h=new GameHistory({state:s});h.addMove(r.lines[0].move);assert.equal(detectResult(h),'1/2-1/2');
+});
+test('R17 direct root draw survives unresolved child and is not a claim about that child',()=>{
+ const s=fenToState('w:WK7,K9:BK20-21');s.reversiblePly=28;
+ assert.equal(verifiedTablebase.probeScore(toPosition(s)).wdl,0);
+ const r=analyze(s,{depth:8,timeMs:150,lines:12});assert(r.fact.verified);assert.equal(r.fact.wdl,0);assert.equal(r.fact.source,'tablebase');assert(!r.exact);
+ const unknown=r.allLines.find(l=>l.san==='e7-d8');assert(!unknown.fact.verified);
+ const q=reviewPosition(s,makeMove(s,mv(s,'e7-d8')),{depth:8,timeMs:150,lines:3,reviewMode:'deep'});
+ assert.equal(q.grade.type,'unverified');assert.match(outcomeReason(q.grade,'w'),/Ничья.*не подтверждена/);
+ assert.equal(visibleGrade(q.grade).category,'event');
+});
+test('R17 verified wins precede speculative faster wins; explicit preview remains possible',()=>{
+ const s=fenToState('w:WK1,K4,K12:BK10,K18,K21');
+ const r=analyze(s,{depth:12,timeMs:150,lines:12});assert(r.fact.verified);assert(r.lines[0].fact.verified);assert.equal(r.lines[0].fact.wdl,1);
+ assert(['b8:e5:c3','b8:e5:a1'].includes(r.lines[0].san));assert.equal(r.lines[0].fact.plies,25);
+ const guess=r.allLines.find(l=>l.san==='h8:b2');assert(guess&&!guess.fact.verified);
+ assert(!recommendedArrowPlan(r.lines,'w',5).some(x=>x.move===guess.move));
+ assert.equal(recommendedArrowPlan(r.lines,'w',5,guess.san)[0].move,guess.move);
+ const fake=[{san:'a',scoreWhite:99995,fact:scoreFact(99995)},{san:'b',scoreWhite:98991,fact:exactFact(1,'tablebase',10)}];
+ assert.equal(rankRecommendations(fake,1)[0].san,'b');
+});
+test('R17 shallower proof survives review reconciliation and live refresh',()=>{
+ const s=fenToState('w:W9,16,20,23:BK32'),m=mv(s,'b6-c7'),san=moveToString(m);
+ const f=exactFact(1,'proof',5);const pv='b6-c7 g1:b6:d8 g5-f6 d8:g5 h4:f6';f.pv=pv;
+ const line={san,move:m,scoreWhite:98997,fact:scoreFact(98997),pv:san};
+ const prior={result:{depth:14,rootCount:6,scoreWhite:98997,lines:[line],fact:line.fact},grade:{type:'best',turn:'w',bestSan:san,playedSan:san,bestMove:m,playedMove:m,bestWhite:98997,playedWhite:98997,bestFact:line.fact,playedFact:line.fact,bestPV:san,playedPV:san},reviewRevision:17};
+ const next={result:{...prior.result,depth:12,lines:[{...line,fact:f,pv,pvEnd:'terminal'}],fact:{...f,shortest:false}},grade:{...prior.grade,bestFact:f,playedFact:f,bestPV:pv,playedPV:pv,bestPVEnd:'terminal',playedPVEnd:'terminal'},reviewRevision:17};
+ const r=reconcileReview(prior,next,{lines:3});assert.equal(r.result.depth,14);assert.equal(r.verification.status,'proved');assert.equal(r.grade.bestFact.plies,5);assert.equal(r.grade.playedFact.plies,5);assert.equal(r.result.lines[0].pv,pv);
+ const live=mergeAnalysisEvidence(prior.result,next.result,1);assert(live.fact.verified&&live.lines[0].fact.verified);assert.equal(live.lines[0].pv,pv);
+});
+test('R17 explicit refutation after final move becomes a deduplicated PDN variation, not mainline extension',()=>{
+ const p=parsePDN('[SetUp "1"]\n[FEN "W:W23:B9"]\n[Result "*"]\n\n1. e3-f4 *'),h=new GameHistory();h.loadFromTree(p.rootState,p.tree);
+ const before=mainLine(h.root),pv='e3-f4 b6-a5 f4-e5';
+ const result=h.addAnalysisLine(h.root,pv,{preserveRecordedTail:true});
+ assert(result.changed&&result.alternative&&result.analysisTail);assert.deepEqual(mainLine(h.root),before);
+ assert.equal(h.root.children.length,2);assert.equal(h.root.children[0].children.length,0);assert.equal(h.root.children[1].children.length,1);
+ const again=h.addAnalysisLine(h.root,pv,{preserveRecordedTail:true});assert(!again.changed&&again.alternative);assert.equal(h.root.children.length,2);
+ const text=generatePDN(h,{Result:'*'}),parsed=parsePDN(text);assert.equal(parsed.skipped.length,0);
+ const restored=new GameHistory();restored.loadFromTree(parsed.rootState,parsed.tree);
+ assert.equal(mainLine(restored.root).length,2);assert.equal(restored.root.children.length,2);
+ assert.equal(moveToString(restored.root.children[1].children[0].move),'b6-a5');
+ assert(!restored.addAnalysisLine(restored.root,pv,{preserveRecordedTail:true}).changed);
+});
+test('R17 tactical events are visible without falsely assigning an excellent quality label',()=>{
+ const c={gain:1,sacrifice:true,laterCapture:true,taken:2,lost:1,pv:'e7-d6 c5:e7 f8:d6:f4'};
+ const g={type:'good',turn:'b',playedTactic:c,loss:12};
+ assert(isTacticalEvent(g));assert.equal(visibleGrade(g).category,'event');assert.equal(visibleGrade(g).label,'Комбинация');
+ assert.equal(visibleGrade({type:'good'}),null);
+});

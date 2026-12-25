@@ -117,13 +117,14 @@ export function makeMove(state,move){
  * Победа — когда у стороны нет легальных ходов (шашечный «мат»).
  * Даже две дамки могут иметь немедленное обязательное взятие;
  * оценка окончания принадлежит поиску/проверенной базе, а не счётчику фигур.
- * NOTE: ничья по трёхкратному повторению и по правилу N ходов дамками
- *       НЕ реализована (см. docs/TECHNICAL.md, «Известные ограничения»).
+ * NOTE: модель 30 обратимых полуходов согласована с движком;
+ *       трёхкратное повторение и специальные правила окончаний НЕ реализованы (см. docs/TECHNICAL.md, «Известные ограничения»).
  */
 export function getGameStatus(state) {
   if (getLegalMoves(state).length === 0) {
     return { over: true, winner: opposite(state.turn), reason: 'сторона, которой ходить, не имеет легальных ходов' };
   }
+  if ((state.reversiblePly||0)>=30) return {over:true,winner:null,reason:'ничья по счётчику 30 обратимых полуходов'};
   return { over: false, winner: null, reason: null };
 }
 

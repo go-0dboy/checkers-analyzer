@@ -31,7 +31,7 @@ import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
 import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARROW_COLOR } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
-import {formatOutcome} from './review-facts.js';
+import {formatOutcome,mergeAnalysisEvidence} from './review-facts.js';
 import { initGameReview,continuationHTML } from './game-review.js';
 import { initMasterUI } from './master-ui.js';
 import { lookupMaster, normalizedMove } from './master-index.js';
@@ -325,6 +325,7 @@ function handleSquareClick(sq) {
 }
 function handleDragDrop(from, to) {
   stopAutoStart();
+  if(getGameStatus(history.currentState).over)return;
   if (pending) {
     if (from === pending.current) { const step = pending.nextSteps.find((s) => s.to === to); if (step) { performJumpStep(step); return; } }
     renderPending(); return;
@@ -418,7 +419,7 @@ function maybeAutoStart() {
     maybeAutoCapture();
   }, autoDelay());
 }
-function commitMove(move) { selected = null; activeHints = null; history.addMove(move); maybeAutoStart(); }
+function commitMove(move) { if(getGameStatus(history.currentState).over)return; selected = null; activeHints = null; history.addMove(move); maybeAutoStart(); }
 function renderPending() {
   const display = cloneState(pending.midState);
   for (const c of pending.captures) display.board[c] = null;
@@ -955,9 +956,9 @@ function onAi(e){
   }
   if(type==='partial'){
     if(result?.depth&&(!lastAi.result||!lastAi.result.exact&&result.depth>=lastAi.result.depth)){
-      lastAi.result=result;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);
+      lastAi.result=mergeAnalysisEvidence(result,lastAi.result,history.currentState.turn==='w'?1:-1);lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);
       lastAi.refining=true;
-      if(pendingKeys?.position)previewCache.set(pendingKeys.position,result);
+      if(pendingKeys?.position)previewCache.set(pendingKeys.position,lastAi.result);
       renderAnalysis();
     }return;
   }
@@ -966,7 +967,8 @@ function onAi(e){
   if(!aiPending){clearTimeout(jobTimer);activeJob=null;}
   if(result){
     const prior=lastAi.result;
-    const best=prior&&(prior.exact&&!result.exact||!result.exact&&prior.depth>result.depth)?prior:result;
+    const preferPrior=prior&&(prior.exact&&!result.exact||!result.exact&&prior.depth>result.depth);
+    const best=mergeAnalysisEvidence(preferPrior?prior:result,preferPrior?result:prior,history.currentState.turn==='w'?1:-1);
     lastAi.result=best;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);lastAi.refining=false;
     if(pendingKeys?.position&&(best.depth||best.exact||best.over)){positionCache.set(pendingKeys.position,best);previewCache.delete(pendingKeys.position);}
   }
@@ -1012,7 +1014,7 @@ function scheduleAnalysis(force=false){
   const reviewed=!force?reviewUI?.lookup(history.current):null;
   const prior=positionCache.get(pkey),fromReview=reviewed?.result;
   const preview=previewCache.get(pkey);
-  const choose=(a,b)=>a&&b?(a.exact&&!b.exact||!b.exact&&a.depth>=b.depth?a:b):(a||b);
+  const choose=(a,b)=>{if(!a||!b)return a||b;const p=a.exact&&!b.exact||!b.exact&&a.depth>=b.depth;return mergeAnalysisEvidence(p?a:b,p?b:a,state.turn==='w'?1:-1);};
   const cached=choose(choose(prior,fromReview),preview);
   const finished=!!prior||!!cached&&(cached.exact||cached.over||cached.depth>=opts.depth||cached.timeMs>=opts.timeMs*.95);
   let grade=gkey?(reviewed?.grade||gradeCache.get(gkey)):null;
@@ -1067,7 +1069,8 @@ function renderAnalysis() {
     ...lastAi.masters.filter(s=>s.move===normalizedMove(l.san))];
   const ms=records.reduce((a,s)=>{for(const k of ['total','w','d','l','unknown'])a[k]+=s[k]||0;return a;},{total:0,w:0,d:0,l:0,unknown:0});
   const known=ms.w+ms.d+ms.l;
-  const badges=(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
+  const guarantee=l.fact?.verified&&l.fact.wdl!==null?'<span class="ai-badge stat">Подтверждено</span>':Math.abs(l.scoreWhite)>90000?'<span class="ai-badge stat">Поиск, не доказано</span>':'';
+  const badges=guarantee+(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
     (ms.total ? `<span class="ai-badge stat" title="В базах: ${ms.total} записей (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
   const chosen=selectedAnalysisSan()===l.san;
   return `<div class="ai-line${chosen?' preview-selected':''}" data-ai="${i}" title="Показать вариант ${esc(l.san)}">` +
@@ -1178,7 +1181,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv);if(!r.alternative){history.goToNode(node);showToast('Лучший вариант совпадает с партией');return;}openPanel('notation-panel');showToast(r.changed?'Вариант добавлен в нотацию':'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
