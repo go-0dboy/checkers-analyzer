@@ -65,7 +65,7 @@ test('R17 explicit refutation after final move becomes a deduplicated PDN variat
  assert(!restored.addAnalysisLine(restored.root,pv,{preserveRecordedTail:true}).changed);
 });
 test('R17 tactical events are visible without falsely assigning an excellent quality label',()=>{
- const c={gain:1,sacrifice:true,laterCapture:true,taken:2,lost:1,pv:'e7-d6 c5:e7 f8:d6:f4'};
+ const c={schema:18,gain:1,phaseGain:1,phaseKingGainMin:0,phaseLost:1,phaseTaken:2,choices:3,continuation:false,sacrifice:true,laterCapture:true,taken:2,lost:1,pv:'e7-d6 c5:e7 f8:d6:f4'};
  const g={type:'good',turn:'b',playedTactic:c,loss:12};
  assert(isTacticalEvent(g));assert.equal(visibleGrade(g).category,'event');assert.equal(visibleGrade(g).label,'Комбинация');
  assert.equal(visibleGrade({type:'good'}),null);

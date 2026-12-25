@@ -4,7 +4,7 @@ import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
-import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome} from './review-facts.js';
+import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
 const evaluator=rd.createDefaultEvaluator();
 let searcher=null,searchKey='',lastClock=null;
@@ -197,7 +197,7 @@ export function gradeMove(before,after,opts={},onProgress=null){
 }
 // For whole-game review, one completed common-depth root round supplies both
 // engine lines and the actual played-move grade, including moves outside MultiPV.
-export function reviewPosition(before,after,opts={},onProgress=null,playedMove=null){
+export function reviewPosition(before,after,opts={},onProgress=null,playedMove=null,tacticalContext=null){
  const all=fullAnalysis(before,opts,false,onProgress);
  let grade=after?gradeFromAnalysis(before,after,all):null;
  if(grade){
@@ -233,9 +233,9 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
      grade.onlyOutcome=wins===1?'win':!wins&&draws===1?'draw':null;
    }
    const budget=makeReviewBudget(mode);
-   grade.playedTactic=captureCertificate(before,actualMove,budget);
-   grade.bestTactic=actualSan===best.san?grade.playedTactic:captureCertificate(before,best.move,budget);
-   const combo=grade.playedTactic?.gain>0&&(grade.playedTactic.sacrifice||grade.playedTactic.laterCapture||grade.playedTactic.taken>=2);
+   grade.playedTactic=captureCertificate(before,actualMove,budget,tacticalContext);
+   grade.bestTactic=actualSan===best.san?grade.playedTactic:captureCertificate(before,best.move,budget,tacticalContext);
+   const combo=isCombination(grade);
    const classified=classifyMove({best:sign*grade.bestWhite,actual:sign*grade.playedWhite,second:all.allLines[1]?sign*all.allLines[1].scoreWhite:null,count:all.allLines.length,exact:all.exact===true,allKnown,combination:!!combo,bestFact:whiteFact(grade.bestFact,sign),actualFact:whiteFact(grade.playedFact,sign),secondFact:all.allLines[1]?whiteFact(factForLine(all.allLines[1]),sign):null});
    grade={...grade,...classified};
  }
@@ -244,5 +244,5 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
  // persisting every heuristic principal variation.
  result.evidence=allLines.filter(l=>l.fact?.verified).map(l=>({san:l.san,move:l.move,scoreWhite:l.scoreWhite,fact:l.fact,...(l.pvEnd==='terminal'||l.pvEnd==='draw-limit'?{pv:l.pv,pvEnd:l.pvEnd}:{})}));
  onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});
- return {result,grade,reviewRevision:17};
+ return {result,grade,reviewRevision:18};
 }

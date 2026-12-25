@@ -23,7 +23,7 @@ javac -encoding UTF-8 --release 8 -classpath "$JAR" -d "$OUT/classes" $(find and
 cp "$OUT/unsigned-res.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && zip -q "$OUT/unsigned.apk" classes.dex)
 "$BT/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
-"$BT/apksigner" sign --ks "$APK_KEYSTORE" --ks-key-alias "$APK_KEY_ALIAS" --ks-pass env:APK_KEY_PASS --key-pass env:APK_KEY_PASS --out "$OUT/Checkers-Analyzer-0.4.1-Android-R17.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose --print-certs "$OUT/Checkers-Analyzer-0.4.1-Android-R17.apk"
-"$BT/zipalign" -c -p 4 "$OUT/Checkers-Analyzer-0.4.1-Android-R17.apk"
-if command -v sha256sum >/dev/null; then sha256sum "$OUT/Checkers-Analyzer-0.4.1-Android-R17.apk"; else shasum -a 256 "$OUT/Checkers-Analyzer-0.4.1-Android-R17.apk"; fi
+"$BT/apksigner" sign --ks "$APK_KEYSTORE" --ks-key-alias "$APK_KEY_ALIAS" --ks-pass env:APK_KEY_PASS --key-pass env:APK_KEY_PASS --out "$OUT/Checkers-Analyzer-0.4.1-Android-R18.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose --print-certs "$OUT/Checkers-Analyzer-0.4.1-Android-R18.apk"
+"$BT/zipalign" -c -p 4 "$OUT/Checkers-Analyzer-0.4.1-Android-R18.apk"
+if command -v sha256sum >/dev/null; then sha256sum "$OUT/Checkers-Analyzer-0.4.1-Android-R18.apk"; else shasum -a 256 "$OUT/Checkers-Analyzer-0.4.1-Android-R18.apk"; fi

@@ -1,4 +1,4 @@
-import {isTacticalEvent} from './review-facts.js';
+import {tacticalInfo} from './review-facts.js';
 // Initial heuristics for Russian draughts; not a calibrated Elo/WDL model.
 const outcome=s=>s>90000?1:s<-90000?-1:0;
 export const QUALITY={
@@ -44,7 +44,8 @@ export function visibleGrade(g){
  const type=['mistake','blunder','miss'].includes(g.type)?'bad':['brilliant','great'].includes(g.type)?'excellent':['best','book'].includes(g.type)?g.type:null;
  if(type)return {...g,...REVIEW_QUALITY[type],category:type};
  if(g.type==='unverified')return {...g,label:'Исход не подтверждён',cls:'event',category:'event'};
- if(isTacticalEvent(g))return {...g,label:'Комбинация',cls:'event',category:'event'};
+ const event=tacticalInfo(g);
+ if(event.highlight)return {...g,label:event.label,cls:'event',category:'event'};
  return null;
 }
 

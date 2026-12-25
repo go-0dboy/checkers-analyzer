@@ -317,6 +317,53 @@ try {
  assert.equal(await page.evaluate(()=>window.reviewRequests),0);
  console.log('PASS R17 refutation preserved in PDN variation and completed quick report after reload');
  console.log('PASS R16 exact outcome, DTM, separate refutation, explicit transfer, old report retained and refreshed');
+ // R18: an obsolete R17 "combination" in a forced double exchange must not
+ // appear even as a cached seed; the rerun must store the full episode balance.
+ await page.reload();await page.waitForFunction(()=>window.nativeReady===1);
+ const exchangePDN='[Event "R18 exchange"]\n[Result "*"]\n\n1. c3-d4 f6-g5 2. d4-c5 b6:d4 3. e3:c5 d6:b4 4. a3:c5 *';
+ const oldExchange=await page.evaluate(async()=>{
+   const E=await import('/js/rules.js'),C=await import('/js/analysis-cache.js'),I=await import('/js/idb.js');
+   let s=E.initialState();const nodes=[{state:s,move:null}];
+   for(const san of 'c3-d4 f6-g5 d4-c5 b6:d4 e3:c5 d6:b4 a3:c5'.split(' ')){const m=E.getLegalMoves(s).find(m=>E.moveToString(m)===san);s=E.makeMove(s,m);nodes.push({state:s,move:m});}
+   const key=await C.reviewKey(nodes,{depth:4,timeMs:116,lines:8,hashMb:8},'quick:r17');
+   const played=nodes[5].move;
+   const c={gain:1,lost:1,taken:2,sacrifice:false,laterCapture:true,pv:'e3:c5 d6:b4 a3:c5'};
+   await I.idbPut('kv',{key,value:{mode:'quick',length:nodes.length,complete:true}});
+   await I.idbPut('kv',{key:key+':4',value:{reviewRevision:17,baseDone:true,result:{depth:8,scoreWhite:8,lines:[{san:'e3:c5',move:played,scoreWhite:8}]},grade:{type:'forced',turn:'w',bestWhite:8,playedWhite:8,bestSan:'e3:c5',playedSan:'e3:c5',bestMove:played,bestPV:c.pv,playedTactic:c,bestTactic:c}}});
+   return key;
+ });
+ async function importFixture(name,pdn){
+   if((await page.locator('#menu-toggle').getAttribute('aria-expanded')) !== 'true')await page.locator('#menu-toggle').click();
+   await page.locator('[data-toggle="load-menu"]').click();
+   const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
+   await (await chooser).setFiles({name,mimeType:'text/plain',buffer:Buffer.from(pdn)});
+   await page.locator('[data-tab="review-panel"]').click();
+ }
+ await importFixture('r18-exchange.pdn',exchangePDN);
+ // allow completed old reports to appear; the old forced label must be suppressed
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Предыдущий разбор'));
+ assert.equal(await page.locator('[data-review-group="4"]').count(),0);
+ await page.locator('#review-run').click();
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
+ assert.equal(await page.locator('[data-review-group="4"]').count(),0);
+ const corrected=await page.evaluate(async key=>{
+   const I=await import('/js/idb.js'),all=await I.idbAll('kv');
+   const old=await I.idbGet('kv',key);
+   const row=all.find(x=>x.value?.reviewRevision===18&&x.value.grade?.playedSan==='e3:c5'&&x.value.grade?.playedTactic?.phasePrefix?.join(' ')==='d4-c5 b6:d4');
+   return {old:!!old,phase:row?.value.grade.playedTactic.phaseGain,lost:row?.value.grade.playedTactic.phaseLost,taken:row?.value.grade.playedTactic.phaseTaken,forced:row?.value.grade.type};
+ },oldExchange);
+ assert.deepEqual(corrected,{old:true,phase:0,lost:2,taken:2,forced:'forced'});
+ // A genuine combination remains visible only at its initiating sacrifice.
+ await page.reload();await page.waitForFunction(()=>window.nativeReady===1);
+ await importFixture('r18-combination.pdn','[SetUp "1"]\n[FEN "b:W10-11,17-18,22:B9,12-13"]\n[Result "*"]\n\n1... b6-c5 2. d4:b6 a5:c7:e5:g7 *');
+ await page.locator('#review-run').click();
+ await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
+ const combo=page.locator('[data-review-group="0"]');await combo.locator('[data-review-index]').click();
+ assert.match(await combo.innerText(),/Жертва и ответный удар.*\+2 фиг./);
+ assert.equal(await page.locator('[data-review-group="1"] .review-detail').filter({hasText:'Комбинация'}).count(),0);
+ assert.equal(await page.locator('[data-review-group="2"] .review-detail').filter({hasText:'Комбинация'}).count(),0);
+ console.log('PASS R18 old forced false positive suppressed, complete exchange tracked and actual sacrifice retained');
+
 
  assert(requested.some(p=>p.includes('rd-tb-4.pack')));
  assert(!requested.some(p=>p.includes('rd-tb-4.gz')));

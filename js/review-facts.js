@@ -4,7 +4,7 @@
  * All proofs use the engine's current reversible-clock model, not a complete
  * implementation of tournament repetition and special endgame draw rules.
  */
-import {getLegalMoves,makeMove,moveToString,stateToFEN,toPosition,colorOf} from './rules.js';
+import {getLegalMoves,makeMove,moveToString,stateToFEN,toPosition,colorOf,isKingPiece} from './rules.js';
 import {verifiedTablebase} from './verified-tablebase.js';
 const winnerName=wdl=>wdl>0?'белых':'чёрных';
 export function scoreFact(scoreWhite){
@@ -68,9 +68,64 @@ export function mergeAnalysisEvidence(preferred,other,sign){
  return {...preferred,directFact:direct,fact:root,scoreWhite:ranked[0]?.scoreWhite??preferred.scoreWhite,
    lines:ranked.slice(0,preferred.lines?.length||1),...(preferred.allLines?{allLines:ranked}:{})};
 }
-export function isTacticalEvent(g){
- const c=g?.playedTactic;
- return !!c&&(c.gain>0&&(c.sacrifice||c.laterCapture||c.taken>=2)||c.sacrifice&&c.gain<0&&g.playedFact?.verified&&g.playedFact.wdl*(g.turn==='b'?-1:1)===1||c.promotion);
+// The classification belongs to an episode and a decision, not a suffix
+// of alternating captures. Older certificates lack the required context.
+export function tacticalInfo(g,kind='played'){
+ const c=kind==='best'?g?.bestTactic:g?.playedTactic;
+ const f=kind==='best'?g?.bestFact:g?.playedFact;
+ if(c?.schema!==18)return {kind:'none',label:'',detail:'',highlight:false};
+ const sign=g.turn==='b'?-1:1;
+ const provenWin=f?.verified&&f.wdl*sign===1&&f.plies!==null&&
+   (kind==='best'||g.playedSan===g.bestSan||g.bestFact?.verified&&g.bestFact.plies!==null&&f.plies<=g.bestFact.plies);
+ const provenSave=f?.verified&&f.wdl===0&&g.onlyOutcome==='draw'&&(kind==='best'||g.playedSan===g.bestSan);
+ const initiated=c.sacrifice&&!c.continuation&&c.choices>1&&c.phaseLost>0;
+ const material=c.phaseGain>0&&c.phaseKingGainMin>=0;
+ const crown=c.phaseGain>=0&&c.phaseKingGainMin>0&&c.promotion;
+ const promising=initiated&&(material||crown||(provenWin||provenSave)&&c.phaseGain<0);
+ const outcomeWorse=kind==='played'&&f?.verified&&g.bestFact?.verified&&f.wdl*sign<g.bestFact.wdl*sign;
+ if(promising&&(c.terminalLossPossible||outcomeWorse))return {kind:'failed',label:'Неудачная тактическая попытка',detail:c.terminalLossPossible?'В цепочке возможен проигрыш из-за отсутствия ходов':'Жертва не сохраняет подтверждённый исход',highlight:false,pv:c.pv};
+ const combination=promising;
+ const countText=(n)=>n+' фиг.';
+ if(combination){
+   const detail=(provenWin||provenSave)&&c.phaseGain<0?'Жертва: '+c.phaseLost+' фиг. в первой цепочке → '+(provenWin?'подтверждённый выигрыш':'подтверждённая ничья'):
+     'Жертва и ответный удар: '+(c.phaseGain>0?'+'+countText(c.phaseGain)+' по балансу':'равный обмен')+(c.promotion?' · выход в дамки':'');
+   const unrealized=kind==='played'&&c.recordedGain!==null&&c.recordedGain!==undefined&&
+     (material||crown)&&(material&&c.recordedGain<c.phaseGain||crown&&c.recordedKingGain<c.phaseKingGainMin);
+   return {kind:'combination',label:unrealized?'Комбинационная возможность':'Комбинация',detail:unrealized?(c.recordedGain>0?'В партии реализована не полностью. ':'В партии не реализована. ')+detail:detail,highlight:true,pv:c.pv,unrealized};
+ }
+ // An equal exchange remains an equal exchange even if this suffix restores
+ // one previously captured checker. Keep the source and balance explicit.
+ // A choice among legal captures is educational when it affects the grade
+ // or is the unique way to retain the known outcome. It is not a new combo.
+ const route=c.firstCapture&&c.choices>1&&(['great','brilliant','mistake','blunder','miss'].includes(g.type)||!!g.onlyOutcome);
+ if(route)return {kind:'route',label:'Тактический выбор взятия',detail:'Выбор взятия из '+c.choices+' допустимых вариантов'+(c.phaseGain<0?' · −'+countText(-c.phaseGain)+' по балансу':c.phaseGain>0&&c.phaseKingGainMin>=0?' · +'+countText(c.phaseGain)+' по балансу':''),highlight:true,pv:c.pv};
+ const exchange=c.phaseLost===c.phaseTaken&&c.phaseLost>0&&c.phaseKingGainMin===0&&!c.promotion;
+ if(exchange)return {kind:'exchange',label:'Размен',detail:'Размен: '+c.phaseLost+' на '+c.phaseTaken+' фиг.',highlight:false,pv:c.pv};
+ if(c.promotion)return {kind:'promotion',label:'Выход в дамки',detail:'Выход в дамки'+(c.phaseGain<0?' · −'+countText(-c.phaseGain)+' по балансу':''),highlight:!c.continuation&&!c.firstCapture,pv:c.pv};
+ if(c.phaseGain<0)return {kind:'material-loss',label:'Потеря материала',detail:'В цепочке взятий: −'+countText(-c.phaseGain)+' по балансу',highlight:false,pv:c.pv};
+ if(c.phaseGain>0&&c.phaseKingGainMin>=0)return {kind:'capture',label:'Выигрыш материала',detail:'По завершении цепочки: +'+countText(c.phaseGain)+' по балансу',highlight:false,pv:c.pv};
+ if(c.phaseKingGainMin<0)return {kind:'king-loss',label:'Размен с потерей дамки',detail:'В проверенной цепочке ухудшается баланс дамок',highlight:false,pv:c.pv};
+ return {kind:'recapture',label:'Ответное взятие',detail:'',highlight:false,pv:c.pv};
+}
+export function isTacticalEvent(g){return tacticalInfo(g).highlight;}
+export function isCombination(g,kind='played'){return tacticalInfo(g,kind).kind==='combination';}
+
+// Build the context of the actual capture episode from the recorded game.
+// The returned prefix is evidence only; PV transfer still starts at the
+// currently selected position.
+export function tacticalContextFor(nodes,i){
+ const move=nodes[i+1]?.move;if(!move||!nodes[i])return null;
+ let start=i;
+ if(move.isCapture){
+   while(start>0&&nodes[start].move?.isCapture)start--;
+   if(start>0&&nodes[start].move&&!nodes[start].move.isCapture)start--;
+ }
+ let end=i+1;
+ while(end+1<nodes.length&&nodes[end+1].move?.isCapture)end++;
+ const recordedEnd=nodes[end].state,recordedComplete=!getLegalMoves(recordedEnd).some(m=>m.isCapture);
+ return {startState:nodes[start].state,startPly:nodes[start].state.plies||0,
+   prefix:nodes.slice(start+1,i+1).map(n=>moveToString(n.move)),continuation:start<i,
+   playedSan:moveToString(move),recordedEnd,recordedComplete};
 }
 
 export function formatOutcome(fact,score,compact=false){
@@ -117,30 +172,44 @@ const balance=(s,c)=>count(s,c)-count(s,other(c));
  * This is a material certificate, not a proof of the game outcome.
  * Return null rather than a partly checked line if the budget is exhausted.
  */
-export function captureCertificate(before,move,ctx=makeReviewBudget()){
+export function captureCertificate(before,move,ctx=makeReviewBudget(),episode=null){
  if(!move||!spend(ctx))return null;
- const side=before.turn,after=makeMove(before,move),next=getLegalMoves(after);
- if(!move.isCapture&&!next[0]?.isCapture)return null;
+ const side=before.turn,after=makeMove(before,move),next=getLegalMoves(after),choices=getLegalMoves(before).length;
+ const rootPromotion=move.king&&!isKingPiece(before.board[move.from]);
+ if(!move.isCapture&&!next[0]?.isCapture&&!rootPromotion)return null;
  const base=balance(before,side),baseKings=kings(before,side);
+ const kingBalance=s=>kings(s,side)-kings(s,other(side)),baseKingBalance=kingBalance(before);
+ // A context belongs to the actual capture phase. Quiet alternatives
+ // start a new episode; do not attach an unrelated earlier exchange.
+ const phase=move.isCapture&&episode?.startState?episode.startState:before;
+ const phaseOffset=base-balance(phase,side),kingOffset=baseKingBalance-kingBalance(phase);
+ const prefix=move.isCapture&&episode?.prefix?episode.prefix:[];
+ const recorded=episode?.playedSan===moveToString(move)&&episode.recordedComplete?episode.recordedEnd:null;
+
  function solve(s,depth){
    if(!spend(ctx)||depth>24)return null;
    const moves=getLegalMoves(s);
-   if(!moves.length||!moves[0].isCapture)return {gain:balance(s,side)-base,pv:[],end:s,promotion:kings(s,side)>baseKings,leaves:1};
+   if(!moves.length||!moves[0].isCapture)return {gain:balance(s,side)-base,kingGainMin:kingBalance(s)-baseKingBalance,terminalLossPossible:!moves.length&&s.turn===side,pv:[],end:s,promotion:kings(s,side)>baseKings,leaves:1};
    const maximizing=s.turn===side;
-   let selected=null,leaves=0,allPromotion=true;
+   let selected=null,leaves=0,allPromotion=true,minKing=Infinity,anyTerminalLoss=false;
    for(const m of moves){
      const r=solve(makeMove(s,m),depth+1);if(!r)return null;
-     leaves+=r.leaves;allPromotion&&=r.promotion;
-     if(!selected||(maximizing?r.gain>selected.gain:r.gain<selected.gain))
+     leaves+=r.leaves;allPromotion&&=r.promotion;minKing=Math.min(minKing,r.kingGainMin);anyTerminalLoss||=r.terminalLossPossible;
+     if(!selected||(maximizing?r.gain>selected.gain:r.gain<selected.gain)||r.gain===selected.gain&&(maximizing?r.kingGainMin>selected.kingGainMin:r.kingGainMin<selected.kingGainMin))
        selected={...r,pv:[moveToString(m),...r.pv]};
    }
-   return {...selected,leaves,promotion:maximizing?selected.promotion:allPromotion};
+   return {...selected,leaves,promotion:maximizing?selected.promotion:allPromotion,kingGainMin:maximizing?selected.kingGainMin:minKing,terminalLossPossible:maximizing?selected.terminalLossPossible:anyTerminalLoss};
  }
  const r=solve(after,0);if(!r)return null;
  const lost=count(before,side)-count(r.end,side),taken=count(before,other(side))-count(r.end,other(side));
- return {gain:r.gain,lost,taken,promotion:r.promotion,pv:[moveToString(move),...r.pv].join(' '),
+ return {schema:18,gain:r.gain,lost,taken,promotion:r.promotion||rootPromotion,pv:[moveToString(move),...r.pv].join(' '),
    replies:next[0]?.isCapture?next.length:0,leaves:r.leaves,
-   sacrifice:!move.isCapture&&!!next[0]?.isCapture,laterCapture:r.pv.length>0};
+   sacrifice:!move.isCapture&&!!next[0]?.isCapture,laterCapture:r.pv.length>0,firstCapture:!!move.isCapture,
+   choices,terminalLossPossible:r.terminalLossPossible,continuation:!!(move.isCapture&&episode?.continuation),phaseStartPly:phase.plies||0,
+   phasePrefix:prefix,phaseGain:r.gain+phaseOffset,phaseKingGainMin:r.kingGainMin+kingOffset,
+   phaseLost:count(phase,side)-count(r.end,side),phaseTaken:count(phase,other(side))-count(r.end,other(side)),
+   recordedGain:recorded?balance(recorded,side)-balance(phase,side):null,
+   recordedKingGain:recorded?kingBalance(recorded)-kingBalance(phase):null};
 }
 /** Bounded AND/OR win proof. False means only that winning within h was
  * disproved. It is NOT an adjudicated draw. Null means unknown.
@@ -212,10 +281,5 @@ export function proveMove(before,move,fact,ctx,horizon=12){
  return result;
 }
 export function explainCertificate(c,kind){
- if(!c)return '';
- if(c.gain<0&&kind==='played')return 'В цепочке взятий теряется '+(-c.gain)+' фиг. по балансу';
- if(c.gain>0&&(c.sacrifice||c.laterCapture||c.taken>=2))
-   return (c.sacrifice?'Жертва и ответное взятие':'Цепочка взятий')+': +'+c.gain+' фиг. по балансу'+(c.promotion?' · выход в дамки':'');
- if(c.promotion)return 'Выход в дамки в проверенной цепочке';
- return '';
+ return tacticalInfo({turn:'w',playedTactic:c,bestTactic:c},kind).detail;
 }

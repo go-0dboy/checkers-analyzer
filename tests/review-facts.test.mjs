@@ -28,7 +28,7 @@ test('R16 exact per-move WDL and DTM include the candidate move; unknown zero no
  assert.equal(q.grade.playedFact.wdl,0);assert.equal(q.grade.bestFact.plies,5);
  assert.equal(outcomeReason(q.grade,'w'),'Упущенный выигрыш → ничья');
  assert(q.grade.playedPV.split(' ').length>1); // outside displayed MultiPV
- assert.equal(q.reviewRevision,17);
+ assert.equal(q.reviewRevision,18);
 });
 test('R16 exact loss, draw preservation, a slower win is not a blunder; both colors',()=>{
  const s=fenToState('W:WK23:BK13,K32'),a=reviewPosition(s,makeMove(s,move(s,'e3-a7')),{depth:12,timeMs:100,lines:3});
@@ -85,7 +85,7 @@ test('R16 review integrates bounded proof and does not call a winning sacrifice 
  const r=reviewPosition(s,makeMove(s,m),{depth:16,timeMs:800,lines:3,reviewMode:'deep'});
  assert.equal(r.grade.bestSan,'b6-c7');assert.equal(r.grade.bestFact.source,'proof');
  assert.equal(r.grade.bestFact.plies,5);assert.equal(r.grade.playedFact.verified,true);
- assert.equal(r.grade.playedTactic.gain,-2);assert.match(reviewText(r.grade,'w').playedTactic,/Жертва 2 фиг.*подтверждённый выигрыш/);
+ assert.equal(r.grade.playedTactic.gain,-2);assert.match(reviewText(r.grade,'w').playedTactic,/Жертва:? 2 фиг.*подтверждённый выигрыш/);
  assert(!reviewText(r.grade,'w').refutation);
  assert.equal(r.grade.bestPV,'b6-c7 g1:b6:d8 g5-f6 d8:g5 h4:f6');
  assert.equal(r.result.fact.shortest,false); // other root moves not solved
