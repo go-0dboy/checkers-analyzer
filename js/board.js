@@ -11,7 +11,7 @@
  * индекс d маппится в логический sq через {@link _displayToSq}.
  */
 
-import { WHITE, colorOf, isKingPiece, isDarkSquare, squareName } from './engine.js';
+import { WHITE, colorOf, isKingPiece, isDarkSquare, squareName } from './rules.js';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS_DESC = ['8', '7', '6', '5', '4', '3', '2', '1'];

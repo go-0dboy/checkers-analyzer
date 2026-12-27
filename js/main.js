@@ -8,29 +8,36 @@
 import {
   WHITE, BLACK, opposite,
   initialState, createState, cloneState,
-  getLegalMoves, getMovesForPiece, getJumpSteps,
+  getLegalMoves, getMovesForPiece,
   getGameStatus, hasMandatoryCapture,
   colorOf, isKingPiece, pieceChar, moveToString, isDarkSquare,
   sepForGameType, setCaptureSep, stateToFEN, SIZE, rankOf, fenToState
-} from './engine.js';
+} from './rules.js';
 import { BoardUI } from './board.js';
 import { GameHistory } from './history.js';
 import { parsePDN, generatePDN, formatDate, detectResult } from './pdn.js';
 import {
-  pickAndReadFile, downloadText, copyTextToClipboard, readTextFromClipboard,
-  suggestFilename, loadPrefs, savePrefs, saveFileWithPicker,
-  pickSaveHandle, writeHandle
+  pickAndReadFile, copyTextToClipboard, readTextFromClipboard,
+  suggestFilename, loadPrefs, savePrefs, saveFileWithPicker
 } from './storage.js';
 import { THEME_IDS, BOARD_IDS, bindThemePickers, updateThemeMenu, updateBoardMenu, closeThemeMenu, closeBoardMenu } from './themes.js';
 import { showToast } from './toast.js';
 import { saveSetupSVG } from './export.js';
-import { initLibraryUI, getLibraryStats, sampleGames } from './library.js';
+import { initLibraryUI, getLibraryStats } from './library.js';
 import { initSettings, getPanelPrefs, getSidePrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
-import { initOpeningsUI, getOpeningBook } from './openings.js';
+import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
-import { idbSeedIfEmpty, idbAll, idbBulkPut } from './idb.js';
+import { analysisPrefs } from './analysis-options.js';
+import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
+import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARROW_COLOR } from './move-quality.js';
+import { gradeFromAnalysis } from './ai.js';
+import {formatOutcome,mergeAnalysisEvidence} from './review-facts.js';
+import { initGameReview,continuationHTML } from './game-review.js';
+import { initMasterUI } from './master-ui.js';
+import { lookupMaster, normalizedMove } from './master-index.js';
 
 const $ = (sel) => document.querySelector(sel);
+const portraitPhone=window.matchMedia('(max-width: 920px) and (orientation: portrait)');
 const boardUI = new BoardUI({
   boardEl: $('#board'),
   frameEl: $('#board-frame'),
@@ -44,7 +51,8 @@ const boardUI = new BoardUI({
 const history = new GameHistory({ container: $('#movelist') });
 
 /* ── мутабельное состояние UI ── */
-let mode = 'analyze';
+let mode = 'analyze',arrowSource='analysis',previousAnalyzeTabs=null;
+let reviewUI=null,masterUI=null,libraryUI=null;
 let selected = null;
 let activeHints = null;
 let pending = null;
@@ -93,6 +101,7 @@ function sync() {
   syncNav(); syncPlayerBars(); updateAnnButtons();
   document.dispatchEvent(new CustomEvent('app:sync'));
   $('#board').classList.toggle('game-over', status.over);
+  reviewUI?.navigate();
   scheduleAnalysis();
 }
 function renderAnalyze(lastMove = history.lastMove) {
@@ -121,11 +130,12 @@ const SIDE_FOR = {
   'library-panel': 'library',
   'gamesdb-panel': 'gamesdb',
   'analysis-panel': 'analysis',
+  'review-panel': 'review',
 };
 
-const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 'Библиотека', openings: 'Дебюты', gamesdb: 'База', analysis: 'Анализ', setupTags: 'Теги' };
+const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 'Библиотека', openings: 'Дебюты', gamesdb: 'База', analysis: 'Анализ', review: 'Разбор', setupTags: 'Теги' };
 
-const TAB_ICON = { meta: 'П', notation: 'Н', library: 'Б', openings: 'Д', gamesdb: 'БЗ', analysis: 'А', setupTags: 'Т' };
+const TAB_ICON = { meta: 'П', notation: 'Н', library: 'Б', openings: 'Д', gamesdb: 'БЗ', analysis: 'А', review: 'Р', setupTags: 'Т' };
 
 function applyModeVisibility() {
   const setup = mode === 'setup';
@@ -138,6 +148,7 @@ function applyModeVisibility() {
     'openings-panel': !setup && show.openings,
     'gamesdb-panel': !setup && show.gamesdb,
     'analysis-panel': !setup && show.analysis !== false,
+    'review-panel': !setup && show.review !== false,
   };
   for (const [id, v] of Object.entries(vis)) {
     const el = document.getElementById(id); if (!el) continue;
@@ -151,7 +162,11 @@ function applyModeVisibility() {
   $('#player-top').hidden = setup || !show.players;
   $('#player-bottom').hidden = setup || !show.players;
   $('#controls').hidden = setup;
-  document.body.classList.toggle('compact', loadPrefs().compact !== false);
+  document.body.classList.add('compact');
+  document.body.classList.toggle('no-coordinates',loadPrefs().showCoordinates===false);
+  $('#mode-title').textContent=setup?'Расстановка позиции':'Анализ партии';
+  document.body.classList.toggle('setup-mode',setup);
+  document.body.classList.toggle('players-visible',!setup&&show.players);
   applyLayout();
 }
 
@@ -162,16 +177,18 @@ function applyLayout() {
   const order = getOrderPrefs();
   const orderVal = (key) => (key === 'setupTags' ? order.setup[key] : order.analyze[key]) ?? 0;
   const buckets = { left: [], right: [] };
+  const phone=portraitPhone.matches;left.hidden=phone;
   for (const [id, key] of Object.entries(SIDE_FOR)) {
     const el = document.getElementById(id);
     if (!el || el.dataset.forceHidden === '1') continue;
-    buckets[sides[key] === 'left' ? 'left' : 'right'].push({ el, key, id });
+    buckets[!phone&&sides[key] === 'left' ? 'left' : 'right'].push({ el, key, id });
   }
   for (const [name, col] of [['left', left], ['right', right]]) {
     const list = buckets[name].sort((a, b) => orderVal(a.key) - orderVal(b.key));
     let bar = col.querySelector('.col-tabs');
     if (!bar) { bar = document.createElement('div'); bar.className = 'col-tabs'; col.prepend(bar); }
-    const collapsed = col.classList.contains('collapsed');
+    const collapsed = !phone&&col.classList.contains('collapsed');
+    if(phone)col.classList.remove('collapsed');
     let active = col.dataset.activeTab;
     if (!list.some((x) => x.id === active)) active = list[0]?.id || '';
     // лента вкладок пересоздаётся ТОЛЬКО при смене состава/активной/свёрнутости
@@ -199,14 +216,36 @@ function applyLayout() {
   const app = document.querySelector('.app');
   app.classList.toggle('rail-left', left.classList.contains('collapsed'));
   app.classList.toggle('rail-right', right.classList.contains('collapsed'));
+  updateReviewBlocking();
 }
 
+function updateReviewBlocking(){
+ const blocked=!!reviewUI?.busy;
+ for(const tab of document.querySelectorAll('[data-tab="analysis-panel"]')){
+   tab.classList.toggle('review-blocked',blocked);
+   if(blocked)tab.setAttribute('aria-disabled','true');else tab.removeAttribute('aria-disabled');
+ }
+}
+function blockAnalysis(id){
+ if(id==='analysis-panel'&&reviewUI?.busy){showToast('Идёт разбор партии');return true;}
+ return false;
+}
+function openPanel(id){
+ if(blockAnalysis(id))return;
+ if(id==='review-panel'||id==='analysis-panel')arrowSource=id==='review-panel'?'review':'analysis';
+ const key=SIDE_FOR[id],prefs=loadPrefs();
+ if(getPanelPrefs()[key]===false){savePrefs({panels:{...prefs.panels,[key]:true}});applyModeVisibility();}
+ const panel=document.getElementById(id),col=panel.closest('.side-panel');
+ col.classList.remove('collapsed');col.dataset.activeTab=id;applyLayout();
+ document.dispatchEvent(new CustomEvent('app:sync'));scheduleAnalysis();
+ col.querySelector(`[data-tab="${id}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
+}
 function wireColumnTabs() {
   for (const col of [$('#side-left'), $('#side-right')]) {
     col?.addEventListener('click', (e) => {
-      if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); return; }
+      if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); return; }
       const t = e.target.closest('.col-tab');
-      if (t) { col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); scheduleAnalysis(); }
+      if (t) { if(blockAnalysis(t.dataset.tab))return; if(t.dataset.tab==='review-panel'||t.dataset.tab==='analysis-panel')arrowSource=t.dataset.tab==='review-panel'?'review':'analysis'; col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); if(t.dataset.tab==='review-panel')reviewUI?.open();drawAiArrow(); }
     });
   }
 }
@@ -286,14 +325,21 @@ function handleSquareClick(sq) {
 }
 function handleDragDrop(from, to) {
   stopAutoStart();
+  if(getGameStatus(history.currentState).over)return;
   if (pending) {
     if (from === pending.current) { const step = pending.nextSteps.find((s) => s.to === to); if (step) { performJumpStep(step); return; } }
     renderPending(); return;
   }
   const state = history.currentState;
-  const moves = getMovesForPiece(state, from).filter((m) => m.to === to);
-  if (moves.length) commitMove(pickMove(moves));
-  else { selected = null; activeHints = null; renderAnalyze(); }
+  const available=getMovesForPiece(state,from),moves=available.filter(m=>m.to===to);
+  if(moves.length===1){commitMove(moves[0]);return;}
+  if(available[0]?.isCapture&&(moves.length>1||available.some(m=>m.path[1]===to))){
+    startCaptureSequence(from);
+    const step=pending?.nextSteps.find(s=>s.to===to);
+    if(step)performJumpStep(step);else showToast('Выберите маршрут взятия');
+    maybeAutoCapture();return;
+  }
+  selected=null;activeHints=null;renderAnalyze();
 }
 function selectQuiet(sq, moves) { selected = sq; activeHints = moves.map((m) => ({ to: m.to, isCapture: false })); renderAnalyze(); }
 function startCaptureSequence(sq) {
@@ -304,16 +350,15 @@ function startCaptureSequence(sq) {
   selected = null; activeHints = null; renderPending();
 }
 function computeNextSteps() {
-  const k = pending.path.length;
-  const allowedTo = new Set();
-  for (const m of pending.allowedMoves) {
-    if (m.path.length <= k) continue;
-    let ok = true;
-    for (let i = 0; i < k; i++) if (m.path[i] !== pending.path[i]) { ok = false; break; }
-    if (ok) allowedTo.add(m.path[k]);
+  const k=pending.path.length;
+  const steps=new Map();
+  for(const m of pending.allowedMoves){
+    if(m.path.length<=k||!pending.path.every((sq,i)=>sq===m.path[i]))continue;
+    const to=m.path[k],captured=m.captures[k-1];
+    const king=pending.king||(pending.midState.turn===WHITE?rankOf(to)===7:rankOf(to)===0);
+    steps.set(to,{to,captured,king});
   }
-  const raw = getJumpSteps(pending.midState, pending.current, pending.captures, pending.king);
-  return raw.filter((s) => allowedTo.has(s.to));
+  return [...steps.values()];
 }
 function performJumpStep(step) {
   const color = pending.midState.turn;
@@ -329,10 +374,10 @@ function performJumpStep(step) {
 function finalizeCapture() {
   const state = history.currentState;
   const key = pending.path.join(',');
-  const move = getLegalMoves(state).find((m) => m.path.join(',') === key) ?? {
-    from: pending.origin, to: pending.current, path: [...pending.path], captures: [...pending.captures], king: pending.king, isCapture: true,
-  };
-  pending = null; commitMove(move);
+  const move = pending.allowedMoves.find(m=>m.path.join(',')===key);
+  pending=null;
+  if(!move){showToast('Маршрут не подтверждён движком','error');sync();return;}
+  commitMove(move);
 }
 const pickMove = (moves) => moves[0];
 
@@ -374,7 +419,7 @@ function maybeAutoStart() {
     maybeAutoCapture();
   }, autoDelay());
 }
-function commitMove(move) { selected = null; activeHints = null; history.addMove(move); maybeAutoStart(); }
+function commitMove(move) { if(getGameStatus(history.currentState).over)return; selected = null; activeHints = null; history.addMove(move); maybeAutoStart(); }
 function renderPending() {
   const display = cloneState(pending.midState);
   for (const c of pending.captures) display.board[c] = null;
@@ -384,6 +429,9 @@ function renderPending() {
 
 /* ── расстановка позиции ── */
 function enterSetup() {
+  if(mode==='setup')return;
+  previousAnalyzeTabs=[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab];
+  clearTimeout(aiTimer);aiSeq++;stopSearch();lastAi.result=null;lastAi.grade=null;drawAiArrow();
   mode = 'setup';
   setupBoard = history.currentState.board.slice();
   setupTurn = history.currentState.turn;
@@ -395,10 +443,10 @@ function enterSetup() {
   boardUI.setSetupMode(true);
   headersSnapshot = { ...gameHeaders };
   fillSetupMetaFields();
-  sync();
+  window.scrollTo(0,0);sync();
 }
 
-function exitSetup() { mode = 'analyze'; boardUI.setSetupMode(false); sync(); syncMetaPanel(); }
+function exitSetup() { mode = 'analyze'; boardUI.setSetupMode(false); if(previousAnalyzeTabs){[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab]=previousAnalyzeTabs;previousAnalyzeTabs=null;}window.scrollTo(0,0);sync(); syncMetaPanel(); }
 function syncSetup() { renderSetupBoard(); renderSetupMetaPreview(); $('#board').classList.remove('game-over'); }
 function renderSetupBoard() { boardUI.render({ board: setupBoard, turn: setupTurn, plies: 0 }, {}); updateSetupFen(); }
 function updateSetupFen() {
@@ -467,8 +515,9 @@ $('#btn-setup-apply').addEventListener('click', () => {
   const hasWhite = setupBoard.some((p) => p && colorOf(p) === WHITE);
   const hasBlack = setupBoard.some((p) => p && colorOf(p) === BLACK);
   if (!hasWhite || !hasBlack) { showToast('На доске нужны шашки обоих цветов', 'error'); return; }
+  if(['w','b'].some(c=>setupBoard.filter(p=>p&&colorOf(p)===c).length>12)){showToast('У каждого цвета не более 12 шашек','error');return;}
   collectSetupMetaFields();
-  history.reset(createState(setupBoard, setupTurn));
+  if(setupTurn!==history.currentState.turn||setupBoard.some((p,i)=>p!==history.currentState.board[i]))history.reset(createState(setupBoard, setupTurn));
   exitSetup();
   showToast(`Позиция применена — ход ${setupTurn === WHITE ? 'белых' : 'чёрных'}`);
 });
@@ -616,9 +665,11 @@ async function applySave() {
   const pdn = currentPDN(), channel = pendingSave;
   closeSaveModal();
   if (channel === 'file') {
-    const res = await saveFileWithPicker(suggestFilename(gameHeaders), pdn, 'application/x-draughts-pdn', { description: 'Партия PDN', extensions: ['.pdn'] });
-    if (res === 'fs') showToast('Файл PDN сохранён');
-    else if (res === 'download') showToast('PDN сохранён (скачивание)');
+    try {
+      const res = await saveFileWithPicker(suggestFilename(gameHeaders), pdn, 'application/x-draughts-pdn', { description: 'Партия PDN', extensions: ['.pdn'] });
+      if (res === 'fs') showToast('Файл PDN сохранён');
+      else if (res === 'download') showToast('PDN сохранён (скачивание)');
+    } catch (err) { showToast(err.message, 'error'); }
   } else if (channel === 'gdb') { await addCurrentToDb(gameHeaders, currentPDN()); }
   else { try { await copyTextToClipboard(pdn); showToast('PDN скопирован в буфер обмена'); } catch (err) { showToast(err.message, 'error'); } }
 }
@@ -697,6 +748,7 @@ $('#btn-delete-move').addEventListener('click', () => {
 /* ── загрузка/сохранение PDN ── */
 function loadPDNText(text) {
   const parsed = parsePDN(text);
+  setCaptureSep(parsed.headers.GameType?sepForGameType(parsed.headers.GameType):':');
   gameHeaders = {};
   for (const key of ['Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result', 'GameType']) if (parsed.headers[key]) gameHeaders[key] = parsed.headers[key];
   history.loadFromTree(parsed.rootState, parsed.tree);
@@ -708,6 +760,27 @@ function loadPDNText(text) {
   } else {
     showToast(parsed.result ? `Партия загружена · результат ${parsed.result}` : 'Партия загружена');
   }
+}
+let replacementPending=null;
+function confirmReplacement(source){
+ if(history.isEmpty)return Promise.resolve(true);
+ if(replacementPending)return Promise.resolve(false);
+ const modal=$('#replace-modal');$('#replace-title').textContent='Открыть партию из '+source+'?';modal.hidden=false;
+ return new Promise(resolve=>{
+   const finish=yes=>{modal.hidden=true;replacementPending=null;modal.removeEventListener('click',click);document.removeEventListener('keydown',key);resolve(yes);};
+   const click=e=>{if(e.target.closest('#replace-accept'))finish(true);else if(e.target===modal||e.target.closest('[data-cancel]'))finish(false);};
+   const key=e=>{if(e.key==='Escape')finish(false);};
+   replacementPending=finish;modal.addEventListener('click',click);document.addEventListener('keydown',key);modal.querySelector('[data-cancel]').focus();
+ });
+}
+async function loadSelectedGame(pdn,ply,source){
+ const root=history.root;
+ if(!await confirmReplacement(source)||history.root!==root)return false;
+ try{
+   if(mode==='setup')exitSetup();loadPDNText(pdn);
+   let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];
+   history.goToNode(node);if(source==='библиотеки')openPanel('notation-panel');return true;
+ }catch(e){showToast(e.message,'error');return false;}
 }
 function currentPDN() { return generatePDN(history, gameHeaders); }
 
@@ -741,7 +814,7 @@ document.addEventListener('app:gdb-add', () => { pendingSave = 'gdb'; openSaveMo
 document.addEventListener('app:settings', () => { applyLayout(); sync(); });
 async function runAction(action) {
   switch (action) {
-    case 'analyze': if (mode === 'setup') exitSetup(); history.toEnd(); break;
+    case 'analyze': if (mode === 'setup') {gameHeaders=headersSnapshot?{...headersSnapshot}:gameHeaders;exitSetup();} break;
     case 'setup': enterSetup(); break;
     case 'load-file': {
       let text;
@@ -794,137 +867,244 @@ window.addEventListener('keydown', (e) => {
 });
 
 /* ── ИИ-анализ (локальный движок в воркере, устойчивый к ошибкам) ── */
-let aiWorker = null, aiSeq = 0, aiTimer = null, aiWatchdog = null, pendingFen = null;
-let aiPending = 0;   // сколько сообщений ещё считает воркер
-const lastAi = { result: null, grade: null, book: [], stats: [] };
-function ensureAi() {
-  if (aiWorker !== null) return aiWorker;
-  try {
-    aiWorker = new Worker('js/ai-worker.js', { type: 'module' });
-    aiWorker.onmessage = onAi;
-    aiWorker.onerror = () => { aiWorker = false; };
-    
-    for (const [k, blob] of tbBlobs) aiWorker.postMessage({ cmd: 'tb-load', k, blob });
-    
-    if (loadPrefs().aiWeights) aiWorker.postMessage({ cmd:'weights', weights: loadPrefs().aiWeights });
-    document.dispatchEvent(new CustomEvent('ai-ready'));
-  } catch { aiWorker = false; }
-  return aiWorker;
+let aiWorker=null,aiSeq=0,aiTimer=null,pendingFen=null,aiPending=0;
+let cancelTimer=null,cancelSeq=0,jobTimer=null,activeJob=null,settingsOpen=false;
+let workerReady=false;
+const lastAi={result:null,grade:null,book:[],stats:[],masters:[]};
+const positionCache=new LruCache(1200),previewCache=new LruCache(1200),gradeCache=new LruCache(1200);
+let pendingKeys=null,lastOptionKey=null;
+function showProgress(percent=0,nodes=0,phase='analysis'){
+ const box=$('#analysis-body');if(!box)return;
+ let bar=box.querySelector('.analysis-progress');
+ if(!bar){
+   box.innerHTML='<div class="analysis-progress"><div class="analysis-progress-head"><span>Анализ позиции</span><span data-progress-percent>0%</span></div><div class="analysis-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="analysis-progress-fill"></div><span data-progress-nodes>0 узл.</span></div></div>';
+   bar=box.firstElementChild;
+ }
+ bar.querySelector('[data-progress-percent]').textContent=percent+'%';
+ bar.querySelector('[data-progress-nodes]').textContent=nodes.toLocaleString()+' узл.';
+ bar.querySelector('.analysis-progress-fill').style.width=percent+'%';
+ bar.querySelector('.analysis-progress-track').setAttribute('aria-valuenow',percent);
 }
-function onAi(e) {
-  const { id, result, grade, error } = e.data || {};
-  if (id !== aiSeq) return;
-  if (error) {
-    console.warn('ai:', error);
-    lastAi.result = null;
-    lastAi.grade = null;
-    renderAnalysis();
+function clearWorker(){
+ clearTimeout(cancelTimer);clearTimeout(jobTimer);cancelTimer=null;jobTimer=null;
+ aiWorker?.terminate();aiWorker=null;workerReady=false;aiPending=0;
+}
+function stopLiveForReview(){
+ clearTimeout(aiTimer);aiSeq++;activeJob=null;clearWorker();pendingKeys=null;
+}
+function retryActive(why){
+ const queued=activeJob;clearWorker();
+ if(!queued||queued.id!==aiSeq)return;
+ activeJob=null;
+ if(queued.attempt>=1){
+   $('#analysis-body').textContent='Анализ прерван: '+why+'. Выберите позицию для повторной попытки.';return;
+ }
+ doAnalysis(queued.id,queued.job,queued.attempt+1);
+}
+function watchJob(){
+ clearTimeout(jobTimer);
+ if(!activeJob||aiPending===0)return;
+ jobTimer=setTimeout(()=>retryActive('движок не отвечает'),workerReady?4000:15000);
+}
+function stopSearch(){
+ clearTimeout(aiTimer);clearTimeout(jobTimer);jobTimer=null;
+ activeJob=null;
+ if(!aiWorker||aiPending===0)return;
+ aiPending=0;
+ const n=++cancelSeq,w=aiWorker;
+ clearTimeout(cancelTimer);
+ w.postMessage({type:'cancel',cancelId:n});
+ // A root search is synchronous inside the engine. If it hasn't reached
+ // a cooperative yield, kill only this stale worker rather than queue behind it.
+ cancelTimer=setTimeout(()=>{if(aiWorker===w&&n===cancelSeq){const next=activeJob;clearWorker();if(next&&next.id===aiSeq)doAnalysis(next.id,next.job,next.attempt);}},350);
+}
+function ensureAi(){
+ if(aiWorker!==null)return aiWorker;
+ try{
+   const w=new Worker('js/ai-worker.js',{type:'module'});aiWorker=w;
+   w.onmessage=e=>{if(aiWorker===w)onAi(e);};
+   w.onerror=()=>{if(aiWorker===w)retryActive('ошибка воркера');};
+   document.dispatchEvent(new CustomEvent('ai-ready'));
+ }catch{aiWorker=null;}
+ return aiWorker;
+}
+document.addEventListener('app:settings-open',()=>{settingsOpen=true;aiSeq++;stopSearch();});
+document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();});
+function decorateGrade(g,before,move){
+ if(!g)return g;
+ const played=move?moveToString(move):g.playedSan;
+ let grade={...g,playedSan:played};
+ if(['best','good'].includes(g.type)){
+   const book=getOpeningBook().get(stateToFEN(before))||[];
+   if(book.some(m=>normalizedMove(m.str)===normalizedMove(played)))grade={...grade,...QUALITY.book,type:'book'};
+ }
+ return grade;
+}
+function onAi(e){
+  const {id,result,grade,error,type}=e.data||{};
+  if(type==='ready'){workerReady=true;watchJob();return;}
+  if(type==='cancelAck'){if(e.data.cancelId===cancelSeq){clearTimeout(cancelTimer);cancelTimer=null;}return;}
+  if(id!==aiSeq||pendingFen!==positionKey(history.currentState))return;
+  watchJob();
+  if(type==='progress'){
+    if(e.data.phase==='analysis'){
+      lastAi.percent=e.data.percent;
+      if(!lastAi.result)showProgress(e.data.percent,e.data.nodes);
+      else {const el=$('#analysis-body [data-refine]');if(el)el.textContent=' · '+e.data.percent+'%';}
+    }
     return;
   }
-  if (result) { lastAi.result = result; lastAi.fen = pendingFen; }
-  if (grade !== undefined) lastAi.grade = grade;
-  renderAnalysis();
-}function scheduleAnalysis() { clearTimeout(aiTimer); aiTimer = setTimeout(doAnalysis, 250); }
-
-function collectKnowledge(fen) {
-  try {
-    const book = (typeof getOpeningBook === 'function') ? (getOpeningBook().get(fen) || []) : [];
-    const lib  = (typeof getLibraryStats === 'function') ? (getLibraryStats(fen) || []) : [];
-    const gdb  = (typeof getGamesDbStats === 'function') ? (getGamesDbStats(fen) || []) : [];
-    return { book, stats: [...lib, ...gdb] };
-  } catch (e) {
-    console.warn('knowledge:', e);
-    return { book: [], stats: [] };
-  }
-}
-
-function doAnalysis() {
-  const body = $('#analysis-body');
-  if (!body || mode === 'setup' || $('#analysis-panel')?.hidden || loadPrefs().analysisOn === false) return;
-  aiSeq++;
-  const id = aiSeq, depth = Number(loadPrefs().analysisDepth) || 6;
-  const timeMs = Number(loadPrefs().aiTime) || (depth <= 4 ? 500 : depth <= 6 ? 1200 : 2500);
-  
-  const state = history.currentState, parent = history.current.parent;
-  body.innerHTML = '<div class="lib-empty">Считаем…</div>';
-
-  // знания: дебютная книга + статистика баз (если настройка включена)
-  let extra = null;
-  if (loadPrefs().aiKnowledge !== false) {
-    try {
-      const fen = stateToFEN(state);
-      extra = {
-        book: (typeof getOpeningBook === 'function') ? (getOpeningBook().get(fen) || []) : [],
-        stats: [
-          ...((typeof getLibraryStats === 'function') ? (getLibraryStats(fen) || []) : []),
-          ...((typeof getGamesDbStats === 'function') ? (getGamesDbStats(fen) || []) : []),
-        ],
-      };
-    } catch (e) { console.warn('knowledge:', e); extra = null; }
-  }
-  lastAi.book = extra?.book || [];
-  lastAi.stats = extra?.stats || [];
-
-if (ensureAi()) {
-    // воркер ещё считает прежний расчёт — убиваем и стартуем заново,
-    // иначе новый запрос будет стоять в очереди и панель покажет старое
-    if (aiPending > 0) { aiWorker.terminate(); aiWorker = null; aiPending = 0; ensureAi(); }
-    pendingFen = stateToFEN(state);
-    aiPending += 2;
-    aiWorker.postMessage({ id, type: 'analyze', state, opts: { depth, timeMs, lines: 8 }, extra });
-    aiWorker.postMessage({ id, type: 'grade', before: parent?.state ?? state, after: state, opts: { depth, timeMs: 700 }, extra });
-    if (!parent) lastAi.grade = null;
-  } else { 
-    import('./ai.js').then((ai) => {
-      lastAi.result = ai.analyze(state, { depth: 4, timeMs: 400, lines: 8 }, extra);
-      lastAi.grade = parent ? ai.gradeMove(parent.state, state, { depth: 4, timeMs: 300 }, extra) : null;
+  if(type==='partial'){
+    if(result?.depth&&(!lastAi.result||!lastAi.result.exact&&result.depth>=lastAi.result.depth)){
+      lastAi.result=mergeAnalysisEvidence(result,lastAi.result,history.currentState.turn==='w'?1:-1);lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);
+      lastAi.refining=true;
+      if(pendingKeys?.position)previewCache.set(pendingKeys.position,lastAi.result);
       renderAnalysis();
-    });
+    }return;
   }
+  if(error){retryActive(error);return;}
+  aiPending=Math.max(0,aiPending-1);
+  if(!aiPending){clearTimeout(jobTimer);activeJob=null;}
+  if(result){
+    const prior=lastAi.result;
+    const preferPrior=prior&&(prior.exact&&!result.exact||!result.exact&&prior.depth>result.depth);
+    const best=mergeAnalysisEvidence(preferPrior?prior:result,preferPrior?result:prior,history.currentState.turn==='w'?1:-1);
+    lastAi.result=best;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);lastAi.refining=false;
+    if(pendingKeys?.position&&(best.depth||best.exact||best.over)){positionCache.set(pendingKeys.position,best);previewCache.delete(pendingKeys.position);}
+  }
+  if(grade!==undefined){
+    const decorated=history.current.parent?decorateGrade(grade,history.current.parent.state,history.current.move):grade;
+    lastAi.grade=decorated;
+    if(pendingKeys?.grade&&decorated)gradeCache.set(pendingKeys.grade,decorated);
+    if(decorated&&!reviewUI?.lookup(history.current)?.grade){history.current.reviewGrade=decorated;history.render();}
+  }
+  renderAnalysis();
+}
+function scheduleAnalysis(force=false){
+  if(selectedAnalysis?.node!==history.current)selectedAnalysis=null;
+  clearTimeout(aiTimer);aiSeq++;stopSearch();
+  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];lastAi.refining=false;lastAi.percent=0;drawAiArrow();
+  const opts=analysisPrefs(loadPrefs());
+  const ok=optionKey(opts);
+  if(lastOptionKey!==null&&lastOptionKey!==ok)reviewUI?.deactivate();
+  lastOptionKey=ok;
+  if(settingsOpen)return;
+  if(mode==='setup'||$('#analysis-panel')?.hidden||!opts.enabled){
+    if($('#analysis-body'))$('#analysis-body').textContent='Анализ отключён или панель скрыта';
+    return;
+  }
+  const state=history.currentState,parent=history.current.parent;
+  const fen=stateToFEN(state),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
+  const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parent.state,state,gradeOpts):null;
+  if(force){positionCache.delete(pkey);previewCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
+  // A fresh standard initial position is idle until a move.
+  if(!force&&history.isEmpty&&!parent&&fen===stateToFEN(initialState())&&!positionCache.has(pkey)&&!reviewUI?.lookup(history.current)?.result){
+    $('#analysis-body').innerHTML='<div class="lib-empty">Сделайте первый ход.</div>';return;
+  }
+  if(opts.knowledge){
+    try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[];}catch(e){console.warn('Статистика:',e);}
+    const statsId=aiSeq;
+    getLibraryStats(fen).then(rows=>{if(statsId!==aiSeq)return;lastAi.stats=[...rows,...lastAi.stats];if(lastAi.result)renderAnalysis();}).catch(e=>console.warn('Библиотека:',e));
+    getGamesDbStats(fen).then(rows=>{if(statsId!==aiSeq)return;lastAi.stats=[...lastAi.stats,...rows];if(lastAi.result)renderAnalysis();}).catch(e=>console.warn('База партий:',e));
+  }
+  if(opts.knowledge){
+    const requestId=aiSeq;
+    lookupMaster(fen,0).then(rows=>{if(requestId!==aiSeq)return;lastAi.masters=rows;if(lastAi.result)renderAnalysis();}).catch(()=>{});
+  }
+  const reviewed=!force?reviewUI?.lookup(history.current):null;
+  const prior=positionCache.get(pkey),fromReview=reviewed?.result;
+  const preview=previewCache.get(pkey);
+  const choose=(a,b)=>{if(!a||!b)return a||b;const p=a.exact&&!b.exact||!b.exact&&a.depth>=b.depth;return mergeAnalysisEvidence(p?a:b,p?b:a,state.turn==='w'?1:-1);};
+  const cached=choose(choose(prior,fromReview),preview);
+  const finished=!!prior||!!cached&&(cached.exact||cached.over||cached.depth>=opts.depth||cached.timeMs>=opts.timeMs*.95);
+  let grade=gkey?(reviewed?.grade||gradeCache.get(gkey)):null;
+  if(gkey&&!grade&&!force){
+    const parentResult=positionCache.get(analysisKey(parent.state,opts));
+    if(parentResult){
+      grade=decorateGrade(gradeFromAnalysis(parent.state,state,parentResult),parent.state,history.current.move);
+      if(grade)gradeCache.set(gkey,grade);
+    }
+  }
+  if(grade&&parent)grade=decorateGrade(grade,parent.state,history.current.move);
+  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.position=positionKey(state);lastAi.grade=grade||null;lastAi.refining=!finished;renderAnalysis();}
+  if(grade){lastAi.grade=grade;history.current.reviewGrade=grade;history.render();}
+  if(reviewUI?.busy){
+    if(!cached)$('#analysis-body').innerHTML='<div class="analysis-empty">Выполняется разбор партии</div>';
+    return;
+  }
+  if(finished&&(!gkey||grade))return;
+  if(!cached)showProgress();
+  const id=aiSeq;
+  aiTimer=setTimeout(()=>doAnalysis(id,{state,parent,opts,gradeOpts,pkey,gkey,skip:finished,needGrade:!!gkey&&!grade}),60);
+}
+function doAnalysis(id,job,attempt=0){
+  if(id!==aiSeq)return;
+  const body=$('#analysis-body');if(!body||settingsOpen||mode==='setup'||$('#analysis-panel')?.hidden)return;
+  const {state,parent,opts,gradeOpts,pkey,gkey,skip,needGrade}=job;
+  pendingFen=positionKey(state);pendingKeys={position:pkey,grade:gkey};
+  if(ensureAi()){
+    aiPending=(skip?0:1)+(needGrade?1:0);activeJob={id,job,attempt};watchJob();
+    aiWorker.postMessage({id,type:'analyze',state,opts,skipAnalysis:skip,before:needGrade?parent.state:null,gradeOpts});
+  }else body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
 }
 
-const fmtScore = (sw) => ((sw > 0 ? '+' : '') + (sw / 100).toFixed(2));
+
+let selectedAnalysis=null;
+function selectedAnalysisSan(){return selectedAnalysis?.node===history.current?selectedAnalysis.san:null;}
 function renderAnalysis() {
-  const body = $('#analysis-body'); if (!body) return;
-  const r = lastAi.result, g = lastAi.grade;
-  if (!r) { drawAiArrow(); return; }
-  if (r.over) { body.innerHTML = `<div class="lib-empty">Партия окончена${r.winner ? ' · победа ' + (r.winner === 'w' ? 'белых' : 'чёрных') : ' · ничья'}</div>`; drawAiArrow(); return; }
-  const p = r.scoreWhite / 100;
-  const who = p > 0.35 ? 'лучше у белых' : p < -0.35 ? 'лучше у чёрных' : 'равная борьба';
-  let html = `<div class="ai-eval"><span class="ai-score">${(p > 0 ? '+' : '') + p.toFixed(2)}</span><span class="ai-who">${who}</span><span class="ai-meta">глубина ${r.depth} · ${r.nodes.toLocaleString()} поз.</span></div>`;
-  if (g) {
-    const delta = -g.loss;
-    const pos = 50 + Math.max(-1, Math.min(1, delta / 200)) * 50;
-    const cls = g.loss <= 15 ? 'good' : g.loss <= 40 ? 'ok' : g.loss <= 90 ? 'bad' : 'blunder';
-    const val = (delta > 0 ? '+' : '') + (delta / 100).toFixed(2);
-    html += `<div class="ai-movebar ${cls}" title="Изменение оценки последним ходом"><span class="ai-movebar-mark" style="left:${pos.toFixed(1)}%"></span></div><div class="ai-movebar-note">${val}${g.loss > 40 && g.bestSan ? ` · сильнее ${g.bestSan}` : ''}</div>`;
-  }
-  
+  const body=$('#analysis-body');if(!body)return;
+  const r=lastAi.result;
+  if(!r){drawAiArrow();return;}
+  const state=history.currentState;
+  if(selectedAnalysis&&(!selectedAnalysisSan()||!r.lines?.some(l=>l.san===selectedAnalysisSan())))selectedAnalysis=null;
+  const expanded=body.dataset.position===lastAi.position?new Set([...body.querySelectorAll('details[open]')].map(e=>e.dataset.pvKey)):new Set();
+  const p=r.scoreWhite/100;
+  const who=r.over?(r.fact?.source==='clock'?'Ничья по счётчику':('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья'))):r.fact?.verified||Math.abs(r.scoreWhite)>90000?formatOutcome(r.fact,r.scoreWhite):p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
+  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
+   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${formatOutcome(r.fact,r.scoreWhite,true)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${formatOutcome(r.fact,r.scoreWhite,true)}</span><span class="position-black-label">Ч</span></div>`;
+
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
   const mb = (lastAi.book || []).find((b) => b.from === l.move.from && b.to === l.move.to);
-  const ms = (lastAi.stats || []).find((s) => s.from === l.move.from && s.to === l.move.to);
-  const badges = (mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
-    (ms ? `<span class="ai-badge stat" title="В базах: ${ms.total} партий (${ms.w}–${ms.d}–${ms.l})">${ms.total}·${Math.round(((ms.w + 0.5 * ms.d) / ms.total) * 100)}%</span>` : '');
-  return `<div class="ai-line" data-ai="${i}" title="Сыграть ход ${l.san}">` +
-    `<span class="ai-n">${i + 1}.</span><b class="ai-mv">${l.san}</b><span class="ai-ls">${fmtScore(l.scoreWhite)}</span>` +
-    `<span class="ai-sub">${badges}<span class="ai-pv">${l.pv}</span></span></div>`;
+  const records = [...lastAi.stats.filter(s=>normalizedMove(s.mv||'')===normalizedMove(l.san)),
+    ...lastAi.masters.filter(s=>s.move===normalizedMove(l.san))];
+  const ms=records.reduce((a,s)=>{for(const k of ['total','w','d','l','unknown'])a[k]+=s[k]||0;return a;},{total:0,w:0,d:0,l:0,unknown:0});
+  const known=ms.w+ms.d+ms.l;
+  const guarantee=l.fact?.verified&&l.fact.wdl!==null?'<span class="ai-badge stat">Подтверждено</span>':Math.abs(l.scoreWhite)>90000?'<span class="ai-badge stat">Поиск, не доказано</span>':'';
+  const badges=guarantee+(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
+    (ms.total ? `<span class="ai-badge stat" title="В базах: ${ms.total} записей (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
+  const chosen=selectedAnalysisSan()===l.san;
+  return `<div class="ai-line${chosen?' preview-selected':''}" data-ai="${i}" title="Показать вариант ${esc(l.san)}">` +
+    `<span class="ai-n">${i + 1}.</span><button type="button" class="ai-mv ai-preview-btn" aria-pressed="${chosen}" aria-label="Показать вариант ${esc(l.san)}">${esc(l.san)}</button><span class="ai-ls">${formatOutcome(l.fact,l.scoreWhite,true)}</span>` +
+    `<div class="ai-sub">${badges}${continuationHTML(l.pv||l.san,state,'analysis',i,l.san,expanded.has(l.san),chosen)}</div></div>`;
 }).join('') + `</div>`;
 
-  body.innerHTML = html;
+  const scroll=body.scrollTop;body.dataset.position=lastAi.position||'';body.innerHTML = html;body.scrollTop=scroll;
   drawAiArrow();
 }
 
-$('#analysis-body')?.addEventListener('click', (e) => {
+$('#analysis-body')?.addEventListener('click',(e)=>{
+  const play=e.target.closest('[data-ai-play]');
+  if(play){const l=lastAi.result?.lines?.[Number(play.dataset.aiPlay)];if(l&&lastAi.position===positionKey(history.currentState))playAiMove(l.move);return;}
+  const alternative=e.target.closest('[data-ai-alternative]');
+  if(alternative){
+    const l=lastAi.result?.lines?.[Number(alternative.dataset.aiAlternative)];if(!l||lastAi.position!==positionKey(history.currentState))return;
+    try{const result=history.addAnalysisLine(history.current,l.pv||l.san,{allowExtend:true});if(result.changed||result.alternative||result.extended){openPanel('notation-panel');showToast(result.changed?(result.extended?'Продолжение добавлено в нотацию':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}else showToast('Вариант уже есть в нотации');}catch(err){showToast(err.message,'error');}return;
+  }
+  if(e.target.closest('details'))return;
   const line = e.target.closest('.ai-line[data-ai]'); if (!line) return;
   const l = lastAi.result?.lines?.[Number(line.dataset.ai)];
-  if (l?.move) playAiMove(l.move);
+  if(l?.move&&lastAi.position===positionKey(history.currentState)){
+    selectedAnalysis=selectedAnalysisSan()===l.san?null:{node:history.current,san:l.san};
+    renderAnalysis();
+  }
 });
 function playAiMove(mv) {
   const state = history.currentState;
   if (getGameStatus(state).over) return;
   const candidates = getLegalMoves(state).filter((m) => m.from === mv.from && m.to === mv.to);
   if (!candidates.length) { showToast('Этот ход недоступен в текущей позиции', 'error'); return; }
-  const move = candidates.find((m) => m.path.length === (mv.path?.length || 0) && m.path.every((s, i) => s === mv.path[i])) || candidates[0];
+  const move = candidates.find((m) => m.path.length === (mv.path?.length || 0) && m.path.every((s, i) => s === mv.path[i]) && m.captures.length === mv.captures.length && m.captures.every((s, i) => s === mv.captures[i]));
+  if (!move) { showToast('Маршрут хода не совпадает', 'error'); return; }
   commitMove(move);
 }
 (function ensureArrow() {
@@ -936,189 +1116,73 @@ function playAiMove(mv) {
 })();
 function drawAiArrow() {
   const svg = document.getElementById('ai-arrow'); if (!svg) return;
-  const boardEl = $('#board');
-  const mv = lastAi.result?.lines?.[0]?.move;
-  
-  const show = mv && mode !== 'setup' && !$('#analysis-panel')?.hidden &&
-  loadPrefs().analysisOn !== false && loadPrefs().aiArrow !== false &&
-  !lastAi.result?.over && lastAi.fen === stateToFEN(history.currentState);
-  
-  if (!show) { svg.innerHTML = ''; svg.style.display = 'none'; return; }
-  const squares = [...boardEl.children].filter((el) => el.classList.contains('square'));
-  const dFrom = squares.findIndex((el) => Number(el.dataset.sq) === mv.from);
-  const dTo = squares.findIndex((el) => Number(el.dataset.sq) === mv.to);
-  if (dFrom < 0 || dTo < 0) { svg.style.display = 'none'; return; }
-  const W = boardEl.clientWidth || 600, H = boardEl.clientHeight || 600;
-  const x1 = ((dFrom & 7) + .5) / 8 * W, y1 = ((dFrom >> 3) + .5) / 8 * H;
-  const x2 = ((dTo & 7) + .5) / 8 * W, y2 = ((dTo >> 3) + .5) / 8 * H;
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  svg.style.display = 'block';
-  const sw = Math.max(4, W * 0.018);
-  svg.innerHTML = `<defs><marker id="ai-arrow-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="rgba(142,196,111,.85)"></path></marker></defs><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(142,196,111,.8)" stroke-width="${sw}" stroke-linecap="round" marker-end="url(#ai-arrow-head)"></line>`;
+  const boardEl = $('#board'),prefs=loadPrefs();
+  const live=!reviewUI?.busy&&!$('#analysis-panel')?.hidden&&prefs.analysisOn!==false;
+  const reviewing=!$('#review-panel')?.hidden;
+  if(mode==='setup'||prefs.aiArrow===false||(!live&&!reviewing)){svg.replaceChildren();svg.style.display='none';return;}
+  // The blue arrow is the recorded *next* half-move from the position on
+  // screen, not the move that produced this position or a variation.
+  const node=history.current,line=mainLine(history.root),idx=line.indexOf(node);
+  const played=idx>=0?line[idx+1]?.move:null;
+  const review=reviewing?reviewUI?.boardMoves(node):null;
+  const legalResult=live&&lastAi.position===positionKey(history.currentState)&&!lastAi.result?.over?lastAi.result?.lines:null;
+  const useReview=reviewing&&(!live||arrowSource==='review');
+  const limit=Math.max(1,Math.min(5,Number(prefs.aiArrowCount)||3));
+  const recommendations=useReview?(review?.best?[{move:review.best,rank:1,kind:'recommended',color:BEST_ARROW_COLOR,width:.05,loss:0}]:[]):
+    recommendedArrowPlan(legalResult,history.currentState.turn,limit,selectedAnalysisSan());
+  const samePath=(a,b)=>a&&b&&a.path.length===b.path.length&&a.path.every((sq,i)=>sq===b.path[i]);
+  const arrows=recommendations.filter(a=>!samePath(a.move,played)).reverse();
+  if(played)arrows.push({move:played,color:PLAYED_ARROW_COLOR,kind:'played',rank:0,width:.05,loss:0});
+  if(!arrows.length){svg.replaceChildren();svg.style.display='none';return;}
+  const squares=[...boardEl.children].filter(el=>el.classList.contains('square'));
+  const W=boardEl.clientWidth,H=boardEl.clientHeight,cell=W/8;
+  const bounds=boardEl.getBoundingClientRect();
+  const ox=bounds.left+boardEl.clientLeft,oy=bounds.top+boardEl.clientTop;
+  if(!W||!H)return;
+  const paths=[];
+  arrows.forEach(({move,color,kind,rank,width,loss})=>{
+    const sw=Math.max(.9,cell*width),scale=width/.05;
+    const points=move.path.map(sq=>squares.findIndex(el=>Number(el.dataset.sq)===sq));
+    if(points.length<2||points.some(i=>i<0))return;
+    const coords=points.map(i=>{const r=squares[i].getBoundingClientRect();return [r.left+r.width/2-ox,r.top+r.height/2-oy];});
+    const tip=coords.at(-1),prev=coords.at(-2),dx=tip[0]-prev[0],dy=tip[1]-prev[1],len=Math.hypot(dx,dy);
+    if(!len)return;
+    const ux=dx/len,uy=dy/len;
+    const headLength=Math.min(cell*(.10+.06*scale),len*.65),half=cell*(.045+.03*scale);
+    const base=[tip[0]-ux*headLength,tip[1]-uy*headLength];
+    const left=[base[0]-uy*half,base[1]+ux*half],right=[base[0]+uy*half,base[1]-ux*half];
+    // Shaft ends just 2 CSS pixels inside the triangle. Draw both
+    // dark edge first, then opaque shaft and head; no seam at junction.
+    const overlap=Math.min(2,headLength*.15),end=[base[0]+ux*overlap,base[1]+uy*overlap];
+    const shaft=[...coords.slice(0,-1),end].map(p=>p.join(',')).join(' ');
+    const route=coords.map(p=>p.join(',')).join(' '),d=`M${left.join(',')} L${tip.join(',')} L${right.join(',')} Z`;
+    const outline=Math.min(.75,Math.max(.45,cell*.013));
+    paths.push(`<g data-arrow-group="${kind}" data-rank="${rank}"><polyline data-arrow-outline="shaft" points="${shaft}" fill="none" stroke="#101820" stroke-width="${sw+2*outline}" stroke-linecap="round" stroke-linejoin="round"/><path data-arrow-outline="head" d="${d}" fill="#101820" stroke="#101820" stroke-width="${2*outline}" stroke-linejoin="round"/><polyline data-arrow="${kind}" data-rank="${rank}" data-route="${route}" data-overlap="${overlap}" data-loss="${loss}" points="${shaft}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="butt" stroke-linejoin="round"/><circle cx="${coords[0][0]}" cy="${coords[0][1]}" r="${sw/2}" fill="${color}"/><path data-arrowhead="${kind}" data-rank="${rank}" data-tip="${tip.join(',')}" data-base="${base.join(',')}" d="${d}" fill="${color}"/></g>`);
+  });
+  svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.style.display=paths.length?'block':'none';
+  svg.innerHTML=paths.join('');
+
 }
 
 window.addEventListener('resize', () => drawAiArrow());
+document.addEventListener('app:board-style',drawAiArrow);
+if(globalThis.ResizeObserver)new ResizeObserver(drawAiArrow).observe($('#board'));
+for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis']])$('#'+id).addEventListener('pointerdown',()=>{arrowSource=source;drawAiArrow();});
+const portraitChanged=()=>{applyLayout();scheduleAnalysis();};
+if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portraitChanged);else portraitPhone.addListener(portraitChanged);
 
 
-
-/* ── эндшпильные базы v2 (бинарные .bin): расчёт/сохранение/подключение ── */
-let tbWorker = null;
-const tbBlobs = new Map();   // k → Blob подключённых баз (анализ + «lower» для расчёта)
-const tbHandles = new Map(); // k → handle файла автосохранения: СВОЙ на каждый k
-const tbStatus = (t) => { const el = $('#tb-status'); if (el) el.textContent = t; };
-function ensureTB() {
-  if (tbWorker === false) return null;
-  if (tbWorker) return tbWorker;
-  try {
-    const w = new Worker('js/tb-worker.js', { type: 'module' });
-    w.onmessage = onTb;
-    w.onerror = (e) => { console.warn('tb worker error:', e); tbWorker = false; };
-    tbWorker = w;
-  } catch (e) { console.warn('tb worker init:', e); tbWorker = false; return null; }
-  return tbWorker;
-}
-function tbConnect(k, blob) {
-  tbBlobs.set(k, blob);
-  if (aiWorker) aiWorker.postMessage({ cmd: 'tb-load', k, blob });
-}
-function onTb(e) {
-  const d = e.data || {};
-  if (d.progress != null) tbStatus(`${d.phase}… ${Math.round(d.progress * 100)}%`);
-  if (d.error) showToast('База: ' + d.error, 'error', 6000);
-  if (d.lowerReady != null) tbStatus(`младшая база ${d.lowerReady} загружена`);
-  if (d.done !== undefined) {
-    const k = Number($('#tb-k')?.value || 0);
-    if (d.done) {
-      if (d.buf) {
-        tbConnect(k, new Blob([d.buf], { type: 'application/octet-stream' }));
-        tbStatus(`готово · база ${k} подключена`);
-        showToast(`База ${k} рассчитана и подключена к анализу`);
-      } else if (tbHandles.get(k)?.getFile) {
-        tbHandles.get(k).getFile().then((f) => { tbConnect(k, f); tbStatus(`готово · база ${k} из файла`); showToast(`База ${k} записана в файл и подключена`); }).catch(() => {});
-      } else {
-        tbStatus('готово · положите .bin в data/ и добавьте в manifest.json');
-        showToast('База рассчитана — положите .bin в data/ и добавьте в manifest.json', 'ok', 6000);
-      }
-      savePrefs({ tbDoneK: Math.max(loadPrefs().tbDoneK || 0, k) });
-    } else tbStatus('прервано');
-  }
-}
-$('#tb-run')?.addEventListener('click', async () => {
-  const k = Number($('#tb-k')?.value || 3);
-  if (k >= 5 && !confirm('5+ фигур — сотни МБ на диске и долгий расчёт. Продолжить?')) return;
-  else if (k >= 4 && !confirm('4 фигуры — десятки МБ. Продолжить?')) return;
-  const w = ensureTB();
-  if (!w) { showToast('Расчёт баз недоступен в этом браузере', 'error'); return; }
-  // свой файл на каждый k: расчёт большего k НЕ трогает младшие файлы
-  if (window.showSaveFilePicker && !tbHandles.get(k)) {
-    try {
-      tbHandles.set(k, await window.showSaveFilePicker({ suggestedName: `tb-${k}.bin`, types: [{ description: 'Эндшпильная база', accept: { 'application/octet-stream': ['.bin'] } }] }));
-    } catch (e) { if (e?.name === 'AbortError') { /* отмена диалога — считаем без файла, база подключится из памяти */ } }
-  }
-  if (tbHandles.get(k)) w.postMessage({ cmd: 'set-file', handle: tbHandles.get(k) });
-  for (const [k2, blob] of tbBlobs) if (k2 < k) w.postMessage({ cmd: 'lower', k: k2, blob });
-  tbStatus('старт…');
-  w.postMessage({ cmd: 'run', k });
-});
-$('#tb-pause')?.addEventListener('click', () => { tbWorker?.postMessage({ cmd: 'pause' }); tbStatus('пауза (всё решённое — в файле)'); });
-$('#tb-export')?.addEventListener('click', async () => {
-  const k = Number($('#tb-k')?.value || 3);
-  const blob = tbBlobs.get(k);
-  if (!blob) { showToast('База этого размера ещё не рассчитана', 'error'); return; }
-  if (window.showSaveFilePicker) {
-    try {
-      const h = await window.showSaveFilePicker({ suggestedName: `tb-${k}.bin`, types: [{ description: 'Эндшпильная база', accept: { 'application/octet-stream': ['.bin'] } }] });
-      const w = await h.createWritable(); await w.write(blob); await w.close();
-      showToast('База сохранена — можно положить в data/');
-      return;
-    } catch (e) { if (e?.name === 'AbortError') return; }
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = `tb-${k}.bin`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 800);
-  showToast('База скачана — положите в data/ и добавьте в manifest.json');
-});
-$('#tb-import')?.addEventListener('change', async (e) => {
-  const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
-  const k = Number(/tb-(\d+)\.bin/.exec(f.name)?.[1] || 0);
-  if (!k) { showToast('Имя файла должно быть tb-<k>.bin', 'error'); return; }
-  tbConnect(k, f);
-  tbStatus(`база ${k} подключена из файла`);
-  showToast(`База ${k} подключена к анализу`);
-});
-
-
-/* ── обучение весов оценки (библиотека + самоигра) ── */
-let trainWorker = null, curWeights = loadPrefs().aiWeights || null;
-const trainStatus = (t) => { const el = $('#train-status'); if (el) el.textContent = t; };
-function applyWeights(w) { curWeights = w; savePrefs({ aiWeights: w }); if (aiWorker) aiWorker.postMessage({ cmd: 'weights', weights: w }); }
-function ensureTrain() {
-  if (trainWorker) return trainWorker;
-  try {
-    trainWorker = new Worker('js/train-worker.js', { type: 'module' });
-    trainWorker.onmessage = (e) => {
-      const d = e.data || {};
-      if (d.ready) { trainStatus('воркер готов'); return; }
-      if (d.progress != null) trainStatus(`${d.phase}… ${Math.round(d.progress * 100)}%`);
-      if (d.error) { console.warn('[train]', d.error); showToast('Ошибка обучения: ' + d.error, 'error'); }
-      if (d.weights) applyWeights(d.weights);
-      if (d.done) { trainStatus(`готово · обновлено ходов: ${d.ups ?? 0}`); showToast('Веса оценки обучены'); }
-    };
-    trainWorker.onerror = (e) => { console.warn('[train] worker error:', e); showToast('Воркер обучения не запустился', 'error'); };
-  } catch (e) { console.warn('[train] init:', e); trainWorker = null; }
-  return trainWorker;
-}
-$('#train-run')?.addEventListener('click', () => {
-  const g = sampleGames(1000);
-  if (!g.length) { showToast('Библиотека пуста', 'error'); return; }
-  const w = ensureTrain(); if (!w) return;
-  trainStatus('старт…');
-  w.postMessage({ cmd: 'learn', games: g, weights: curWeights, eta: 0.02 });
-});
-$('#train-self')?.addEventListener('click', () => {
-  const w = ensureTrain(); if (!w) return;
-  trainStatus('самоигра… 0%');
-  w.postMessage({ cmd: 'self', n: 50, weights: curWeights, eta: 0.01 });
-});
-$('#train-pause')?.addEventListener('click', () => { trainWorker?.postMessage({ cmd: 'pause' }); trainStatus('пауза'); });
-$('#train-reset')?.addEventListener('click', () => { applyWeights(null); trainStatus('веса: стандартные'); });
-$('#train-export')?.addEventListener('click', () => { downloadText('checkers-weights.json', JSON.stringify({ app: 'ru-checkers-weights', weights: curWeights }), 'application/json'); showToast('Веса выгружены в файл'); });
-$('#train-import')?.addEventListener('change', async (e) => {
-  const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
-  try { applyWeights(JSON.parse(await f.text()).weights || null); showToast('Веса загружены'); }
-  catch { showToast('Файл весов не читается', 'error'); }
-});
 
 /* ── запуск ── */
 (function boot() {
   let prefs = loadPrefs();
-  if (prefs.orientFix !== 2) prefs = savePrefs({ flipped: false, orientFix: 3 });
+  if (!prefs.orientFix) prefs = savePrefs({ flipped: false, orientFix: 3 });
   if (THEME_IDS.includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
-  // поставляемые знания: веса + эндшпильные базы из manifest.json
-  fetch('data/manifest.json', { cache: 'no-store' }).then((r) => r.ok ? r.json() : {}).then(async (man) => {
-    await ensureAi();
-    if (!loadPrefs().aiWeights && man.weights) {
-      try {
-        const j = await fetch('data/' + man.weights, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null);
-        if (j?.weights && aiWorker) aiWorker.postMessage({ cmd: 'weights', weights: j.weights });
-      } catch { /* нет файла весов — остаются стандартные */ }
-    }
-    for (const f of (man.tb || [])) {
-      const k = Number(/tb-(\d+)\.bin/.exec(f)?.[1] || 0);
-      if (!k) continue;
-      try {
-        const blob = await fetch('data/' + f, { cache: 'no-store' }).then((r) => r.ok ? r.blob() : null);
-        if (blob) tbConnect(k, blob);
-      } catch { /* файла нет — пропускаем */ }
-    }
-    if ((man.tb || []).length) tbStatus(`базы из manifest: ${man.tb.join(', ')}`);
-  }).catch(() => {});
-  
-
-  idbSeedIfEmpty();
+  masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
   wireColumnTabs();
@@ -1129,6 +1193,13 @@ $('#train-import')?.addEventListener('change', async (e) => {
   syncMetaPanel();
   updateThemeMenu();
   updateBoardMenu();
-  initLibraryUI({ history });
-  initGamesDBUI({ history, loadPdn: (text) => { if (mode === 'setup') exitSetup(); loadPDNText(text); } });
+  libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>loadSelectedGame(pdn,ply,'библиотеки')});
+  initGamesDBUI({history,loadPdn:text=>loadSelectedGame(text,0,'базы')});
+  const native=globalThis.CheckersAndroid;
+  if(native)document.documentElement.classList.add('android-app');
+  // Paint only after final layout, no detached panels or delayed fade-in.
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    document.documentElement.removeAttribute('data-booting');
+    window.__checkersBootReady=true;native?.ready?.();
+  }));
 })();

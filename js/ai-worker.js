@@ -1,30 +1,38 @@
-/**
- * @module ai-worker
- * Воркер анализа. Базы — как TBReader (ленивые Blob-читатели):
- * зонд синхронный из LRU-кеша, вся таблица в память не грузится.
- */
-import { analyze, gradeMove, setWeights, setTablebaseProbe } from './ai.js';
-import { TBReader } from './tb.js';
-
-const readers = new Map(); // k → TBReader
-
-function tbProbe(state) {
-  let n = 0;
-  for (const p of state.board) if (p) n++;
-  const r = readers.get(n);
-  return r ? r.probe(state) : null;
+/** Persistent worker: load verified bases once; only one active search. */
+import {analyzeProgressively,gradeFromAnalysis,reviewPosition} from './ai.js';
+import {initializeTablebase} from './verified-tablebase.js';
+let latest=null,running=false;
+const ready=initializeTablebase().then(()=>{self.postMessage({type:'ready'});return null;}).catch(err=>String(err?.message||err));
+async function pump(){
+ if(running)return;running=true;
+ try{
+   const failure=await ready;
+   while(latest){
+     const d=latest,valid=()=>latest===d;
+     if(failure){self.postMessage({id:d.id,error:'Эндшпильные базы: '+failure});if(valid())latest=null;continue;}
+     try{
+       const progress=phase=>data=>{if(valid())self.postMessage({id:d.id,type:'progress',phase,...data});};
+       if(d.type==='review'){
+         const review=reviewPosition(d.state,d.after,d.opts,progress('review'),d.playedMove,d.tacticalContext);
+         if(valid())self.postMessage({id:d.id,review});
+       }else{
+         if(!d.skipAnalysis){
+           const result=await analyzeProgressively(d.state,d.opts,progress('analysis'),result=>{if(valid())self.postMessage({id:d.id,type:'partial',result});},()=>!valid());
+           if(valid()&&result)self.postMessage({id:d.id,result});
+         }
+         if(valid()&&d.before){
+           const r=await analyzeProgressively(d.before,d.gradeOpts,progress('grade'),null,()=>!valid());
+           if(valid()&&r)self.postMessage({id:d.id,grade:gradeFromAnalysis(d.before,d.state,r)});
+         }
+       }
+     }catch(err){if(valid())self.postMessage({id:d.id,error:String(err?.message||err)});}
+     if(valid())latest=null;
+   }
+ }finally{running=false;if(latest)pump();}
 }
-setTablebaseProbe(tbProbe);
-
-self.onmessage = (e) => {
-  const d = e.data || {};
-  const { id, type, state, before, after, opts, extra } = d;
-  try {
-    if (type === 'analyze') self.postMessage({ id, result: analyze(state, opts, extra) });
-    else if (type === 'grade') self.postMessage({ id, grade: gradeMove(before, after, opts) });
-    else if (d.cmd === 'tb-load') readers.set(d.k, new TBReader(d.blob));
-    else if (d.cmd === 'weights') setWeights(d.weights);
-  } catch (err) {
-    self.postMessage({ id, error: String(err?.message || err) });
-  }
+self.onmessage=e=>{
+ const d=e.data||{};
+ if(d.type==='cancel'){latest=null;self.postMessage({type:'cancelAck',cancelId:d.cancelId});return;}
+ if(!['analyze','review'].includes(d.type))return;
+ latest=d;pump();
 };

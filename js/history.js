@@ -14,7 +14,9 @@
  * перед чёрным ходом только когда последовательность стартует с чёрного.
  */
 
-import { initialState, makeMove, moveToString } from './engine.js';
+import { initialState, makeMove, moveToString, getLegalMoves } from './rules.js';
+
+import {visibleGrade} from './move-quality.js';
 
 let NEXT_NID = 1;
 
@@ -28,6 +30,7 @@ export class HistoryNode {
     this.children = [];
     this.commentsBefore = [];  // комментарии перед ходом
     this.commentsAfter = [];   // комментарии после хода
+    this.reviewGrade=null;    // engine annotation, not serialized to PDN
     this.annotation = '';      // характеристика хода (!, ?, !! и т.д.)
   }
 }
@@ -106,6 +109,59 @@ export class GameHistory {
     return child;
   }
 
+  /** Validate the complete route before mutation. Review never extends the
+   * recorded main line; explicit insertion from Analysis may extend a leaf. */
+  addAnalysisLine(start,pv,{allowExtend=false,preserveRecordedTail=false}={}) {
+    if(!start||this._byNid.get(start.nid)!==start)throw new Error('Позиция больше не существует');
+    const tokens=String(pv||'').trim().split(/\s+/).filter(Boolean);
+    if(!tokens.length)throw new Error('Нет продолжения');
+    const canon=m=>String(m).toLowerCase().replace(/[x×]/g,':');
+    const same=(a,b)=>canon(moveToString(a))===canon(moveToString(b))&&a.captures.length===b.captures.length&&a.captures.every((sq,i)=>sq===b.captures[i]);
+    let state=start.state,actual=start,firstDifferent=-1,extended=false,atLeaf=false,tailIndex=-1;
+    const plan=[];
+    for(let i=0;i<tokens.length;i++){
+      const matches=getLegalMoves(state).filter(m=>canon(moveToString(m))===canon(tokens[i]));
+      if(matches.length!==1)throw new Error('Недопустимый или неоднозначный ход: '+tokens[i]);
+      const move=matches[0];state=makeMove(state,move);plan.push({move,state});
+      if(firstDifferent<0&&!atLeaf){
+        if(!actual.children[0]){atLeaf=true;tailIndex=i;if(allowExtend){firstDifferent=i;extended=true;}}
+        else if(same(actual.children[0].move,move))actual=actual.children[0];
+        else firstDifferent=i;
+      }
+    }
+    // PDN variations begin before a recorded move. If the refutation shares
+    // the recorded tail and continues past it, duplicate that last move as a
+    // sibling RAV. The original mainline ends at precisely the same move.
+    if(firstDifferent<0&&preserveRecordedTail&&tailIndex>=0&&actual.parent){
+      const parent=actual.parent;
+      let alt=parent.children.slice(1).find(x=>same(x.move,actual.move));
+      let changed=false;
+      if(!alt){
+        alt=new HistoryNode(actual.move,parent,actual.state);
+        alt.commentsBefore=['Аналитическое продолжение'];
+        parent.children.push(alt);this._byNid.set(alt.nid,alt);changed=true;
+      }
+      let node=alt;
+      for(const step of plan.slice(tailIndex)){
+        let child=node.children.find(x=>same(x.move,step.move));
+        if(!child){child=new HistoryNode(step.move,node,step.state);node.children.push(child);this._byNid.set(child.nid,child);changed=true;}
+        node=child;
+      }
+      this.current=alt;this._notify();
+      return {node:alt,changed,alternative:true,extended:false,analysisTail:true};
+    }
+    if(firstDifferent<0)return {node:start,changed:false,alternative:false,extended:false};
+    let node=start,first=null,changed=false;
+    for(let i=0;i<plan.length;i++){
+      const {move,state}=plan[i];
+      let child=node.children.find(x=>same(x.move,move));
+      if(!child){child=new HistoryNode(move,node,state);node.children.push(child);this._byNid.set(child.nid,child);changed=true;}
+      node=child;if(i===firstDifferent)first=node;
+    }
+    this.current=first;this._notify();
+    return {node:first,changed,alternative:!extended,extended};
+  }
+
   back()    { if (this.canBack)    { this.current = this.current.parent;      this._notify(); } }
   forward() { if (this.canForward) { this.current = this.current.children[0]; this._notify(); } }
   toStart() { if (this.current !== this.root) { this.current = this.root; this._notify(); } }
@@ -179,9 +235,21 @@ export class GameHistory {
     s.className = 'move' + (node.move.isCapture ? ' capture-move' : '');
     s.dataset.nid = node.nid;
     const ann = node.annotation || '';
-    s.innerHTML = moveToString(node.move) + (ann ? `<i class="mv-ann">${ann}</i>` : '');
-    s.title = 'Перейти к позиции после этого хода';
+    s.textContent = moveToString(node.move);
+    if(ann){const i=document.createElement('i');i.className='mv-ann';i.textContent=ann;s.appendChild(i);}
+    const grade=visibleGrade(node.reviewGrade);
+    if(grade&&grade.category!=='event')s.dataset.quality=grade.category;
+    s.title=grade?grade.label+' · Перейти к позиции после хода':'Перейти к позиции после этого хода';
     return s;
+  }
+
+  updateReviewGrade(node,grade){
+    if(!node||node.reviewGrade===grade)return;
+    node.reviewGrade=grade;
+    const el=this.container?.querySelector('.move[data-nid="'+node.nid+'"]');if(!el)return;
+    const shown=visibleGrade(grade);
+    if(shown&&shown.category!=='event')el.dataset.quality=shown.category;else delete el.dataset.quality;
+    el.title=shown?shown.label+' · Перейти к позиции после хода':'Перейти к позиции после этого хода';
   }
 
   _commentSpan(text, node, phase, index) {

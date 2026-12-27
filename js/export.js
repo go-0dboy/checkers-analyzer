@@ -103,6 +103,6 @@ ${ranks.join('\n')}
 ${pieces.join('\n')}
 </svg>`;
 
-  const res = await downloadSVG(`shashki-position-${formatDate().replace(/\./g, '-')}.svg`, svg);
+  let res; try { res = await downloadSVG(`shashki-position-${formatDate().replace(/\./g, '-')}.svg`, svg); } catch (err) { showToast(err.message, 'error'); return; }
   if (res) showToast('Позиция сохранена в SVG');
 }
