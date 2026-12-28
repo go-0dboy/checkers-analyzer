@@ -26,3 +26,7 @@ node_modules/
 *.apk
 *.jks
 *.keystore
+
+# Standalone RDG utility generated outputs
+tools/rdg/dist/
+tools/rdg/android-build/
