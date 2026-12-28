@@ -1,5 +1,5 @@
 /** Real Rust v1.11.1 WASM backend, ABI 1. Only the selected worker loads it. */
-import {getLegalMoves,makeMove,encode} from './rules.js';
+import {getLegalMoves,makeMove,encode,stateToFEN} from './rules.js';
 export const RUST_NAME='Russian Draughts Classic 1.11.1';
 export const RUST_REV='rdclassic1111-wasm1';
 
@@ -61,7 +61,7 @@ export function rustBackend(exports){
     if(a.length%3)throw new Error('Rust: неверный формат ходов');
     for(let i=0;i<a.length;i+=3)rust.add(key(a.slice(i,i+3)));
     const js=new Set(getLegalMoves(state).map(m=>key(moveSpec(m))));
-    if(rust.size!==js.size||[...js].some(k=>!rust.has(k)))throw new Error('Rust и JS: различие легальных ходов');
+    if(rust.size!==js.size||[...js].some(k=>!rust.has(k)))throw new Error('Rust и JS: различие легальных ходов '+stateToFEN(state)+'; только Rust: '+[...rust].filter(k=>!js.has(k)).join(',')+'; только JS: '+[...js].filter(k=>!rust.has(k)).join(','));
     return {
       staticRoot(move){
         const score=e.rd_eval(...moveSpec(move));
