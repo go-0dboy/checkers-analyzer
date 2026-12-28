@@ -1,0 +1,27 @@
+{
+  "baseline": {
+    "loss": 0.6858038150083915,
+    "brier": 0.08409817054380683,
+    "mae": 0.19036797816731274,
+    "decisive_accuracy": 0.5757423422165243
+  },
+  "original_phase": {
+    "loss": 0.68229527723435,
+    "brier": 0.08236796620776106,
+    "mae": 0.192426653992304,
+    "decisive_accuracy": 0.6269512268337114
+  },
+  "constrained": {
+    "loss": 0.6831971079915259,
+    "brier": 0.08280187648352388,
+    "mae": 0.1903195107888448,
+    "decisive_accuracy": 0.6169319567491541
+  },
+  "dev": {
+    "loss": 0.6819369858051086,
+    "brier": 0.08461203914154956,
+    "mae": 0.19630377087670783,
+    "decisive_accuracy": 0.6376690402443166
+  },
+  "note": "same reused final; all candidates selected only by dev"
+}
