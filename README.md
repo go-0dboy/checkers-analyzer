@@ -3,7 +3,7 @@
 Веб‑приложение для разбора партий в **русские шашки**: дерево ходов с вариациями
 и комментариями, импорт/экспорт **PDN 3.0**, расстановка позиций с живой
 FEN‑плашкой и экспортом в **SVG**, семь цветовых тем и семь скинов доски.
-Чистый JavaScript (ES‑модули), **без серверных зависимостей**. Новый движок Russian Draughts JS v0.4.1; веб-версия запускается по HTTPS/localhost. Для Android есть автономный APK, не требующий сервера.
+Чистый JavaScript (ES‑модули), **без серверных зависимостей**. Два локальных движка: Russian Draughts JS v0.4.1 и Russian Draughts Classic Rust v1.11.1 (WebAssembly); веб-версия запускается по HTTPS/localhost. Для Android есть автономный APK, не требующий сервера.
 
 > Живое демо: https://go-0dboy.github.io/checkers-analyzer/
 
@@ -33,6 +33,8 @@ FEN‑плашкой и экспортом в **SVG**, семь цветовых
 ```bash
 git clone https://github.com/go-0dboy/checkers-analyzer.git
 cd checkers-analyzer
+# собрать локальный Rust-модуль (первый раз нужен интернет для исходников и toolchain)
+bash scripts/build-rust-engine.sh
 # любой статический сервер, например:
 python3 -m http.server 8000
 # открыть http://localhost:8000
@@ -43,3 +45,4 @@ Android: [сборка и установка](android/README.md).
 ## Скриншоты
 ![Анализ партии](docs/screenshots/analysis.png)
 ![Расстановка позиции](docs/screenshots/setup.png)
+[Интеграция двух движков R19, ограничения и проверка](docs/RUST-R19.md).

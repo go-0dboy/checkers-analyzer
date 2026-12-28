@@ -236,7 +236,7 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R18 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        return "R19 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 
@@ -292,6 +292,7 @@ public final class MainActivity extends Activity {
             return denied(404, "Not Found");
         String mime = "application/octet-stream";
         if (path.endsWith(".html")) mime = "text/html";
+        else if (path.endsWith(".wasm")) mime = "application/wasm";
         else if (path.endsWith(".js")) mime = "text/javascript";
         else if (path.endsWith(".css")) mime = "text/css";
         else if (path.endsWith(".json")) mime = "application/json";
@@ -303,7 +304,7 @@ public final class MainActivity extends Activity {
             Map<String,String> headers = new HashMap<>();
             headers.put("Cache-Control", "no-store");
             headers.put("X-Content-Type-Options", "nosniff");
-            headers.put("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'");
+            headers.put("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'");
             return new WebResourceResponse(mime, mime.startsWith("text/") || mime.endsWith("json") ? "UTF-8" : null,
                 200, "OK", headers, stream);
         } catch (IOException e) { return denied(404, "Not Found"); }

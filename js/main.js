@@ -27,6 +27,7 @@ import { initLibraryUI, getLibraryStats } from './library.js';
 import { initSettings, getPanelPrefs, getSidePrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
 import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
+import { engineHistory } from './rust-engine.js';
 import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
 import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARROW_COLOR } from './move-quality.js';
@@ -904,7 +905,8 @@ function retryActive(why){
 function watchJob(){
  clearTimeout(jobTimer);
  if(!activeJob||aiPending===0)return;
- jobTimer=setTimeout(()=>retryActive('движок не отвечает'),workerReady?4000:15000);
+ const rust=activeJob.job.opts.engine==='rust';
+ jobTimer=setTimeout(()=>retryActive('движок не отвечает'),rust?Math.max(15000,activeJob.job.opts.timeMs+activeJob.job.gradeOpts.timeMs+5000):workerReady?4000:15000);
 }
 function stopSearch(){
  clearTimeout(aiTimer);clearTimeout(jobTimer);jobTimer=null;
@@ -929,6 +931,12 @@ function ensureAi(){
  return aiWorker;
 }
 document.addEventListener('app:settings-open',()=>{settingsOpen=true;aiSeq++;stopSearch();});
+document.addEventListener('app:engine-change',()=>{
+ aiSeq++;activeJob=null;clearTimeout(aiTimer);clearWorker();pendingKeys=null;selectedAnalysis=null;
+ // Remove old-engine annotations, including alternatives, without modifying PDN.
+ const stack=[history.root];while(stack.length){const n=stack.pop();n.reviewGrade=null;stack.push(...n.children);}
+ reviewUI?.engineChanged();history.render();
+});
 document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();});
 function decorateGrade(g,before,move){
  if(!g)return g;
@@ -993,9 +1001,10 @@ function scheduleAnalysis(force=false){
     if($('#analysis-body'))$('#analysis-body').textContent='Анализ отключён или панель скрыта';
     return;
   }
-  const state=history.currentState,parent=history.current.parent;
+  const state=engineHistory(history.current,opts),parent=history.current.parent;
+  const parentState=engineHistory(parent,opts);
   const fen=stateToFEN(state),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
-  const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parent.state,state,gradeOpts):null;
+  const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parentState,state,gradeOpts):null;
   if(force){positionCache.delete(pkey);previewCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
   // A fresh standard initial position is idle until a move.
   if(!force&&history.isEmpty&&!parent&&fen===stateToFEN(initialState())&&!positionCache.has(pkey)&&!reviewUI?.lookup(history.current)?.result){
@@ -1019,7 +1028,7 @@ function scheduleAnalysis(force=false){
   const finished=!!prior||!!cached&&(cached.exact||cached.over||cached.depth>=opts.depth||cached.timeMs>=opts.timeMs*.95);
   let grade=gkey?(reviewed?.grade||gradeCache.get(gkey)):null;
   if(gkey&&!grade&&!force){
-    const parentResult=positionCache.get(analysisKey(parent.state,opts));
+    const parentResult=positionCache.get(analysisKey(parentState,opts));
     if(parentResult){
       grade=decorateGrade(gradeFromAnalysis(parent.state,state,parentResult),parent.state,history.current.move);
       if(grade)gradeCache.set(gkey,grade);
@@ -1035,16 +1044,16 @@ function scheduleAnalysis(force=false){
   if(finished&&(!gkey||grade))return;
   if(!cached)showProgress();
   const id=aiSeq;
-  aiTimer=setTimeout(()=>doAnalysis(id,{state,parent,opts,gradeOpts,pkey,gkey,skip:finished,needGrade:!!gkey&&!grade}),60);
+  aiTimer=setTimeout(()=>doAnalysis(id,{state,parent,parentState,opts,gradeOpts,pkey,gkey,skip:finished,needGrade:!!gkey&&!grade}),60);
 }
 function doAnalysis(id,job,attempt=0){
   if(id!==aiSeq)return;
   const body=$('#analysis-body');if(!body||settingsOpen||mode==='setup'||$('#analysis-panel')?.hidden)return;
-  const {state,parent,opts,gradeOpts,pkey,gkey,skip,needGrade}=job;
+  const {state,parent,parentState,opts,gradeOpts,pkey,gkey,skip,needGrade}=job;
   pendingFen=positionKey(state);pendingKeys={position:pkey,grade:gkey};
   if(ensureAi()){
     aiPending=(skip?0:1)+(needGrade?1:0);activeJob={id,job,attempt};watchJob();
-    aiWorker.postMessage({id,type:'analyze',state,opts,skipAnalysis:skip,before:needGrade?parent.state:null,gradeOpts});
+    aiWorker.postMessage({id,type:'analyze',state,opts,skipAnalysis:skip,before:needGrade?parentState:null,gradeOpts});
   }else body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
 }
 
@@ -1060,7 +1069,7 @@ function renderAnalysis() {
   const expanded=body.dataset.position===lastAi.position?new Set([...body.querySelectorAll('details[open]')].map(e=>e.dataset.pvKey)):new Set();
   const p=r.scoreWhite/100;
   const who=r.over?(r.fact?.source==='clock'?'Ничья по счётчику':('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья'))):r.fact?.verified||Math.abs(r.scoreWhite)>90000?formatOutcome(r.fact,r.scoreWhite):p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
-  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
+  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta"><span data-active-engine>${esc(r.engine?.includes("Classic")?"Rust":"JS")}</span> · ${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
    <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${formatOutcome(r.fact,r.scoreWhite,true)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${formatOutcome(r.fact,r.scoreWhite,true)}</span><span class="position-black-label">Ч</span></div>`;
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {

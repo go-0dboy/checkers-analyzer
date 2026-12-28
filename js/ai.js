@@ -3,6 +3,7 @@ import rd from './vendor/rd-engine.js';
 import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode } from './rules.js';
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove } from './move-quality.js';
+import { RUST_NAME } from './rust-engine.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
 import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
@@ -74,8 +75,9 @@ function scoreFallback(p,m){
   try {return -evaluator(p);}
   finally{p.undoMove();}
 }
-function* analysisSteps(state,options={},single=false,onProgress=null,stream=false){
+function* analysisSteps(state,options={},single=false,onProgress=null,stream=false,backend=null){
   const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines}=opts;
+  if(opts.engine==='rust'&&!backend)throw new Error('Rust-движок не загружен');
   const start=performance.now(),deadline=start+budget;
   let lastProgress=0,lastPercent=0;
   const report=(n,d,done=false)=>{
@@ -84,7 +86,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     if(done||now-lastProgress>=80||pct>lastPercent+9){lastProgress=now;lastPercent=pct;onProgress({nodes:n,depth:d,percent:pct});}
   };
   const p=toPosition(state),sign=state.turn==='w'?1:-1;
-  const common={engine:'Russian Draughts JS 0.4.1',evaluator:'strategic',hashMb:opts.hashMb};
+  const common={engine:backend?RUST_NAME:'Russian Draughts JS 0.4.1',evaluator:backend?'classic-hce':'strategic',hashMb:opts.hashMb};
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;
   common.rootCount=root.length;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
@@ -106,11 +108,12 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
       scoreWhite:allLines[0].scoreWhite,fact:rootOutcome(allLines,sign,direct,true),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:0,nodes:0,
       tbHits:raw.filter(m=>m.tb).length,timeMs:performance.now()-start};
   }
-  const s=getSearcher(opts,p.reversiblePly);
+  const native=backend?.prepare(state,opts);
+  const s=native||getSearcher(opts,p.reversiblePly);
   s.progressHook=onProgress?(n)=>report(nodes+n,finalDepth):null;
   // Single-PV uses the engine's native PVS/aspiration search. For move
   // grading and MultiPV, compare all candidates at a completed common depth.
-  if(!stream&&single&&lines===1&&!resolved.size&&!direct&&performance.now()<deadline){
+  if(!native&&!stream&&single&&lines===1&&!resolved.size&&!direct&&performance.now()<deadline){
     const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>report(r.nodes,r.depth)});
     nodes=r.nodes||0;tbHits=r.tbHits||0;
     s.progressHook=null;
@@ -121,7 +124,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     }
   }
   const snapshot=(final=false)=>{
-    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m),pv:[m]})).sort((a,b)=>b.score-a.score);
+    const ranking=best||root.map(m=>({...m,score:resolved.get(key(m.lo,m.hi))?.score??(native?native.staticRoot(m.move):scoreFallback(p,m)),pv:[m]})).sort((a,b)=>b.score-a.score);
     const allLines=rankRecommendations(ranking.map(r=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,fact:r.fact?whiteFact(r.fact,sign):resolved.has(key(r.lo,r.hi))?whiteFact(resolved.get(key(r.lo,r.hi)).fact,sign):scoreFact(sign*r.score||0),pv:pvText(state,r.pv)})),sign,direct);
     if(final)for(const l of allLines.slice(0,lines)){
       const packed=encode(state,l.move);
@@ -139,7 +142,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
         if(known){round.push({...m,score:known.score,fact:known.fact,pv:[m]});if(known.tb&&d===1)tbHits++;continue;}
         const left=deadline-performance.now();if(left<=0)break;
         s.progressHook=onProgress?(n)=>report(nodes+n,d-1):null;
-        const r=s.searchRootMove(p,m.lo,m.hi,d,left);
+        const r=native?native.searchRoot(m.move,d,left):s.searchRootMove(p,m.lo,m.hi,d,left);
         nodes+=r.nodes||0;tbHits+=r.tbHits||0;report(nodes,d-1);
         if(!r.completed||!r.exact)break;
         round.push({...m,score:r.score,pv:r.pv});
@@ -153,16 +156,16 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     }
     // A fallback is labelled static, not a completed search depth.
     return snapshot(true);
-  }finally{s.progressHook=null;}
+  }finally{s.progressHook=null;native?.release();}
 }
-function fullAnalysis(state,opts,single,onProgress){
- const it=analysisSteps(state,opts,single,onProgress);let r;
+function fullAnalysis(state,opts,single,onProgress,backend=null){
+ const it=analysisSteps(state,opts,single,onProgress,false,backend);let r;
  do{r=it.next();}while(!r.done);return r.value;
 }
 // One iterative search: no restarting at depth 1 for each preview. The
 // time budget stays the user setting; yield to worker messages periodically.
-export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false){
- const it=analysisSteps(state,opts,false,onProgress,true);
+export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false,backend=null){
+ const it=analysisSteps(state,opts,false,onProgress,true,backend);
  let lastYield=performance.now(),lastPartial=-Infinity,first=true;
  const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
  try{
@@ -175,8 +178,8 @@ export async function analyzeProgressively(state,opts={},onProgress=null,onParti
    return null;
  }finally{it.return();}
 }
-export function analyze(state,opts={},_extra=null,onProgress=null){
-  const result=fullAnalysis(state,opts,true,onProgress);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
+export function analyze(state,opts={},_extra=null,onProgress=null,backend=null){
+  const result=fullAnalysis(state,opts,true,onProgress,backend);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
 }
 export function gradeFromAnalysis(before,after,result){
   if(before.turn===after.turn||(!result.depth&&!result.exact)||!result.allLines?.length||result.allLines.length!==result.rootCount)return null;
@@ -197,8 +200,8 @@ export function gradeMove(before,after,opts={},onProgress=null){
 }
 // For whole-game review, one completed common-depth root round supplies both
 // engine lines and the actual played-move grade, including moves outside MultiPV.
-export function reviewPosition(before,after,opts={},onProgress=null,playedMove=null,tacticalContext=null){
- const all=fullAnalysis(before,opts,false,onProgress);
+export function reviewPosition(before,after,opts={},onProgress=null,playedMove=null,tacticalContext=null,backend=null){
+ const all=fullAnalysis(before,opts,false,onProgress,backend);
  let grade=after?gradeFromAnalysis(before,after,all):null;
  if(grade){
    const actual=all.allLines.find(l=>l.san===grade.playedSan),initialBest=all.allLines[0];

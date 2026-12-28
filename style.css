@@ -1006,3 +1006,5 @@ body.compact .col-tab { padding: .3rem .55rem; }
 .review-entry .review-reason{color:var(--text);font-weight:600}
 
 [data-quality="event"]{--quality-color:var(--text-dim)}
+
+.set-engine { display:block; width:100%; margin:8px 0; padding:8px; color:inherit; background:var(--bg, Canvas); border:1px solid currentColor; border-radius:6px; font:inherit; }

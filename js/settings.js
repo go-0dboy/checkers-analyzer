@@ -64,6 +64,19 @@ export function initSettings() {
     savePrefs(cb.dataset.auto === 'move' ? { autoMove: cb.checked } : { autoCapture: cb.checked });
   }));
   
+  const engineSelect=modal.querySelector('#ai-engine');
+  function saveSearchPref(name,value){
+    const p=loadPrefs();
+    if(p.aiEngine==='rust')savePrefs({rustSearch:{...(p.rustSearch||{}),[name]:value}});
+    else savePrefs({[name]:value});
+  }
+  function syncEngine(){engineSelect.value=analysisPrefs(loadPrefs()).engine;}
+  engineSelect.addEventListener('change',()=>{
+    savePrefs({aiEngine:engineSelect.value==='rust'?'rust':'js'});
+    syncEngine();syncSearchOptions();syncAiTime();
+    document.dispatchEvent(new CustomEvent('app:engine-change'));
+    document.dispatchEvent(new CustomEvent('app:settings'));
+  });
   const sliders=[
     {id:'ai-depth',pref:'analysisDepth',read:p=>p.depth,value:Number,label:v=>String(v)},
     {id:'ai-lines',pref:'aiLines',read:p=>p.lines,value:Number,label:v=>String(v)},
@@ -80,7 +93,7 @@ export function initSettings() {
   for(const s of sliders){
     s.input.addEventListener('input',()=>showSlider(s));
     s.input.addEventListener('change',()=>{
-      savePrefs({[s.pref]:s.value(s.input.value)});
+      saveSearchPref(s.pref,s.value(s.input.value));
       syncSearchOptions();document.dispatchEvent(new CustomEvent('app:settings'));
     });
   }
@@ -105,7 +118,7 @@ export function initSettings() {
   }
   aiRange?.addEventListener('input', () => { if(aiVal)aiVal.textContent=(Number(aiRange.value)/1000).toFixed(1)+' с'; });
   aiRange?.addEventListener('change', () => {
-    savePrefs({ aiTime: Number(aiRange.value) });syncAiTime();document.dispatchEvent(new CustomEvent('app:settings'));
+    saveSearchPref("aiTime",Number(aiRange.value));syncAiTime();document.dispatchEvent(new CustomEvent('app:settings'));
   });
   
 
@@ -164,7 +177,7 @@ export function initSettings() {
     });
   }
 
-  const open = () => { if(!modal.hidden)return; document.dispatchEvent(new CustomEvent('app:settings-open')); syncSearchOptions(); syncAiTime(); syncArrowCount(); syncSpeed(); renderPanelRows(); syncBoxes(); refreshActive(); modal.hidden = false; };
+  const open = () => { if(!modal.hidden)return; document.dispatchEvent(new CustomEvent('app:settings-open')); syncEngine(); syncSearchOptions(); syncAiTime(); syncArrowCount(); syncSpeed(); renderPanelRows(); syncBoxes(); refreshActive(); modal.hidden = false; };
   const close = () => { if(modal.hidden)return;modal.hidden = true;document.dispatchEvent(new CustomEvent('app:settings-close')); };
 
   gear.addEventListener('click', (e) => { e.stopPropagation(); open(); });

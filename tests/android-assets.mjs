@@ -5,8 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import assert from 'node:assert/strict';
 const root = resolve(process.argv[2] || 'android/build/stage/web');
-const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
-const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip'};
+const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip','.wasm':'application/wasm'};
 const browser = await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
 try {
  const context = await browser.newContext({viewport:{width:390,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'});
@@ -58,6 +58,22 @@ try {
  assert.equal(await page.locator('#train-run,#tb-run,#tb-k').count(),0);
  assert.equal(await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'));return Object.hasOwn(p,'aiWeights')||Object.hasOwn(p,'tbDoneK')||Object.hasOwn(p,'aiTablebase');}),false);
  console.log('PASS offline secure asset origin, mobile UI, actual module worker and new engine');
+ if(process.env.REQUIRE_RUST_WASM==='1'){
+   const board=await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';'));
+   await page.locator('#settings-toggle').click();
+   await page.locator('#ai-engine').selectOption('rust');
+   await page.locator('#ai-depth').fill('2');
+   await page.locator('#settings-modal [data-close]').click();
+   await page.waitForFunction(()=>document.querySelector('[data-active-engine]')?.textContent==='Rust',{},{timeout:30000});
+   assert(requested.some(p=>p.endsWith('rd-classic.wasm')));
+   assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';')),board);
+   await page.locator('#settings-toggle').click();await page.locator('#ai-engine').selectOption('js');
+   assert.equal(await page.locator('#ai-depth').inputValue(),'4');
+   await page.locator('#settings-modal [data-close]').click();
+   await page.waitForFunction(()=>document.querySelector('[data-active-engine]')?.textContent==='JS',{},{timeout:30000});
+   console.log('PASS offline Rust/JS switch, independent settings and unchanged board');
+ }
+
 
  await page.locator('#settings-toggle').click();
  assert.equal(await page.locator('#native-fullscreen,[data-pref="compact"],.set-side').count(),0);

@@ -5,6 +5,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 out = pathlib.Path(sys.argv[1]).resolve()
 expected = "dcd0f1a5c32bffffe66e1a4d8a1244645e9348b1453addd52a53c5ed898315f5"
 out.mkdir(parents=True, exist_ok=True)
+assert (root / "js/vendor/rd-classic.wasm").is_file(), "Run scripts/build-rust-engine.sh first"
 for path in ("js", "data", "icons"):
     shutil.copytree(root / path, out / path, dirs_exist_ok=True)
 shutil.copy2(root / "style.css", out)

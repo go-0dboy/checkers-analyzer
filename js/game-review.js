@@ -1,3 +1,4 @@
+import {engineHistory} from './rust-engine.js';
 import {mainLine,reviewKey,positionKey} from './analysis-cache.js';
 import {idbGet,idbPut,idbBulkPut} from './idb.js';
 import {isError,visibleGrade,REVIEW_QUALITY,classifyMove} from './move-quality.js';
@@ -256,7 +257,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
        pendingReject=null;
        if(d.error)reject(new Error(d.error));else if(d.review){if(d.review.grade&&nodes[i+1])d.review.grade=decorateGrade?.(d.review.grade,nodes[i].state,nodes[i+1].move)||d.review.grade;resolve(d.review);}
      };
-     worker.postMessage({id,type:'review',state:nodes[i].state,after:nodes[i+1]?.state||null,playedMove:nodes[i+1]?.move||null,tacticalContext:tacticalContextFor(nodes,i),opts:{...opts,reviewMode:report.mode}});
+     worker.postMessage({id,type:'review',state:engineHistory(nodes[i],opts),after:nodes[i+1]?.state||null,playedMove:nodes[i+1]?.move||null,tacticalContext:tacticalContextFor(nodes,i),opts:{...opts,reviewMode:report.mode}});
    });
  }
  function releaseWorker(){worker?.terminate();worker=null;}
@@ -269,8 +270,8 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  async function run(mode){
    if(running||loading||history.isEmpty)return;
-   loading=true;starting=true;stopLive();$('#review-progress-label').textContent='Подготовка разбора';draw();let loaded=false;const root=history.root;
-   try{await beforeRun?.();if(history.root===root)loaded=await load(mode,true);}catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}finally{loading=false;starting=false;draw();}
+   loading=true;starting=true;stopLive();$('#review-progress-label').textContent='Подготовка разбора';draw();let loaded=false;const root=history.root,beginGeneration=generation;
+   try{await beforeRun?.();if(history.root===root&&generation===beginGeneration)loaded=await load(mode,true);}catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}finally{loading=false;starting=false;draw();}
    if(!loaded||!belongs()||report.complete){onUpdate();return;}
    running=true;draw();const token=++generation;
    try{
@@ -343,8 +344,15 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  return {
    open, nextError, get running(){return running;},get busy(){return starting||running;},
    navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
-   lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===18&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
-   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===18&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
+   lookup(node){if(!active||!report||report.opts.engine!==getOptions().engine||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===18&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
+   boardMoves(node){if(!report||report.opts.engine!==getOptions().engine||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===18&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
    deactivate(){active=false;},
+   engineChanged(){
+     generation++;running=false;starting=false;loading=false;releaseWorker();
+     pendingReject?.(new Error('engine changed'));pendingReject=null;stage=null;
+     active=false;report=null;nodes=[];persistKey=null;lastSelected=null;
+     draw();setProgress(0,0);
+     // Reopen only on the next UI navigation after this reset.
+   },
  };
 }

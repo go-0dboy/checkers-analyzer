@@ -1,0 +1,33 @@
+name: Dual engine R19
+on:
+  pull_request:
+  push:
+    branches: [integration/rd-rust-dual-r19]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: bash scripts/build-rust-engine.sh
+      - run: npm ci
+      - run: npm test
+        env:
+          REQUIRE_RUST_WASM: '1'
+      - run: npx playwright-core install chromium --with-deps --only-shell
+      - run: npm run test:browser
+      - run: python3 android/prepare_assets.py /tmp/checkers-r19-assets
+      - run: node tests/android-assets.mjs /tmp/checkers-r19-assets
+        env:
+          REQUIRE_RUST_WASM: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rdclassic-wasm-r19
+          path: |
+            js/vendor/rd-classic.wasm
+            js/vendor/rd-classic-LICENSE.txt

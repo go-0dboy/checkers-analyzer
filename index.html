@@ -480,7 +480,12 @@
         </section>
         
 <section class="set-section">
-  <h4>Движок · Russian Draughts JS 0.4.1</h4>
+  <h4>Движок</h4>
+  <label class="set-speed-label" for="ai-engine">Шашечный движок</label>
+  <select id="ai-engine" class="set-engine">
+    <option value="js">Russian Draughts JS 0.4.1</option>
+    <option value="rust">Russian Draughts Classic 1.11.1 (Rust)</option>
+  </select>
   <div class="set-hint">Стратегическая оценка, полнооконный MultiPV, таблица транспозиций. Фактическая глубина зависит от лимита времени.</div>
   <label class="set-check"><input type="checkbox" data-pref="analysisOn"> Включить анализ позиции</label>
   <label class="set-check"><input type="checkbox" data-pref="aiGrade"> Оценивать предыдущий ход (отдельный расчёт до 0,7 с)</label>
