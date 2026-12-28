@@ -41,7 +41,7 @@ jobs:
             js/vendor/rd-classic-LICENSE.txt
 
   test-apk:
-    needs: validate
+    # Independent test artifact; validate remains the separate PR gate.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -50,8 +50,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK platform and build-tools
-        run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Install Android SDK command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Verify SDK components
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -x "$sdk/build-tools/35.0.0/aapt2"
+          test -x "$sdk/build-tools/35.0.0/apksigner"
       - name: Build separate test APK (does not replace R18)
         env:
           APK_KEYSTORE: ${{ runner.temp }}/r19-test.jks
