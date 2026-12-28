@@ -1,0 +1,205 @@
+{
+  "dataset_commit": "6a3d5287751e3c30d9153d251c878f46d68b3de4",
+  "dataset_sha256": "0692f5138a9644ba6c451fc9c8c9579ebab1516acdd11f899be86c8edda47370",
+  "lidraughts_source_commit": "c7feaf1810c34f44f9b5f2b719a4aa795f9c7618",
+  "game_benchmark": {
+    "games": 11368,
+    "positions": 501987,
+    "forced": 110081,
+    "nonstandard": 1425,
+    "indexRows": 513355,
+    "metrics": {
+      "pdn": {
+        "raw": 4536735,
+        "blocks": 45,
+        "dir": 720,
+        "global": {
+          "gzip": 817866,
+          "brotli": 491046,
+          "zstd": 484017,
+          "xz": 499836
+        },
+        "block": {
+          "gzip": 874428,
+          "brotli": 735838,
+          "zstd": 732798,
+          "xz": 720168
+        },
+        "roundtrip": true
+      },
+      "text": {
+        "raw": 3178655,
+        "blocks": 45,
+        "dir": 720,
+        "global": {
+          "gzip": 535713,
+          "brotli": 348232,
+          "zstd": 341170,
+          "xz": 348576
+        },
+        "block": {
+          "gzip": 588497,
+          "brotli": 514074,
+          "zstd": 518857,
+          "xz": 516140
+        }
+      },
+      "lid-pair": {
+        "raw": 1084871,
+        "blocks": 45,
+        "dir": 720,
+        "global": {
+          "gzip": 669929,
+          "brotli": 481785,
+          "zstd": 489170,
+          "xz": 479308
+        },
+        "block": {
+          "gzip": 783540,
+          "brotli": 759858,
+          "zstd": 761277,
+          "xz": 759848
+        },
+        "roundtrip": true
+      },
+      "coord": {
+        "raw": 751862,
+        "blocks": 45,
+        "dir": 720,
+        "global": {
+          "gzip": 595748,
+          "brotli": 470459,
+          "zstd": 465811,
+          "xz": 460476
+        },
+        "block": {
+          "gzip": 667666,
+          "brotli": 666366,
+          "zstd": 648182,
+          "xz": 652820
+        },
+        "roundtrip": true
+      },
+      "rank-fixed": {
+        "raw": 184767,
+        "blocks": 45,
+        "dir": 720,
+        "global": {
+          "gzip": 170034,
+          "brotli": 165177,
+          "zstd": 165694,
+          "xz": 165908
+        },
+        "block": {
+          "gzip": 177675,
+          "brotli": 176536,
+          "zstd": 176866,
+          "xz": 180612
+        },
+        "roundtrip": true
+      },
+      "rank-trunc": {
+        "raw": 170783,
+        "blocks": 45,
+        "dir": 720,
+        "global": {
+          "gzip": 160316,
+          "brotli": 156335,
+          "zstd": 156545,
+          "xz": 156820
+        },
+        "block": {
+          "gzip": 166772,
+          "brotli": 165715,
+          "zstd": 165276,
+          "xz": 168452
+        },
+        "roundtrip": true
+      }
+    },
+    "compressionAndRoundtripSeconds": 119.916519
+  },
+  "index10": {
+    "positions": 513355,
+    "unique": 302422,
+    "queries": 2002,
+    "metrics": {
+      "sqlite": {
+        "bytes": 9830820,
+        "build_s": 1.0674810110000124,
+        "query_ms": 0.012265607892104766
+      },
+      "128": {
+        "bytes": 3461585,
+        "build_s": 0.860742111999997,
+        "query_ms": 0.115816504495507,
+        "blocks": 2363
+      },
+      "256": {
+        "bytes": 3333420,
+        "build_s": 0.8745631869999784,
+        "query_ms": 0.2666859840159789,
+        "blocks": 1182
+      },
+      "512": {
+        "bytes": 3257241,
+        "build_s": 0.8299550509999847,
+        "query_ms": 0.4654293681318671,
+        "blocks": 591
+      },
+      "1024": {
+        "bytes": 3213176,
+        "build_s": 0.7813099200000124,
+        "query_ms": 0.8483063456543414,
+        "blocks": 296
+      }
+    }
+  },
+  "index13": {
+    "positions": 513355,
+    "unique": 302422,
+    "queries": 2002,
+    "metrics": {
+      "sqlite": {
+        "bytes": 11379108,
+        "build_s": 1.0791237130000013,
+        "query_ms": 0.014627733766228421
+      },
+      "128": {
+        "bytes": 3153528,
+        "build_s": 0.910185537000018,
+        "query_ms": 0.10920050799201475,
+        "blocks": 2363,
+        "exhaustive_keys": 302422
+      },
+      "256": {
+        "bytes": 2981856,
+        "build_s": 1.1230202209999902,
+        "query_ms": 0.23125599400598051,
+        "blocks": 1182,
+        "exhaustive_keys": 302422
+      },
+      "512": {
+        "bytes": 2859430,
+        "build_s": 1.005780222999988,
+        "query_ms": 0.4516081348651131,
+        "blocks": 591,
+        "exhaustive_keys": 302422
+      },
+      "1024": {
+        "bytes": 2769774,
+        "build_s": 0.9050198010000372,
+        "query_ms": 0.9734528116883222,
+        "blocks": 296,
+        "exhaustive_keys": 302422
+      }
+    }
+  },
+  "environment": {
+    "node": "24.24.0",
+    "python": "3.12.16",
+    "zstd": "1.5.7",
+    "xz": "5.8.1"
+  },
+  "notes": "Global estimates are concatenated independent bit blocks; random-access block sizes include a 16-byte directory entry per game block. PDN round-trip verified separately after the timed run. Index13 exhaustive sequential verification verified after initial timing."
+}
