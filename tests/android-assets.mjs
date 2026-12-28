@@ -25,8 +25,8 @@ try {
  page.on('console',m=>{if(m.type()==='error')console.log('console',m.text());});
  await page.addInitScript(()=>{
    localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:"teal",board:"ocean",analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
-   window.reviewRequests=0;window.liveRequests=0;window.cancelRequests=0;const original=Worker.prototype.postMessage;
-   Worker.prototype.postMessage=function(m,...args){if(m?.type==='review')window.reviewRequests++;if(m?.type==='analyze')window.liveRequests++;if(m?.type==='cancel')window.cancelRequests++;return original.call(this,m,...args);};
+   window.reviewRequests=0;window.liveRequests=0;window.positionRequests=0;window.cancelRequests=0;const original=Worker.prototype.postMessage;
+   Worker.prototype.postMessage=function(m,...args){if(m?.type==='review')window.reviewRequests++;if(m?.type==='analyze'){window.liveRequests++;if(!m.skipAnalysis)window.positionRequests++;}if(m?.type==='cancel')window.cancelRequests++;return original.call(this,m,...args);};
    window.saved={};window.nativeReady=0;window.nativeError=null;
    let chunks=[];
    window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},
@@ -66,6 +66,16 @@ try {
    await page.locator('#settings-modal [data-close]').click();
    await page.waitForFunction(()=>document.querySelector('[data-active-engine]')?.textContent==='Rust',{},{timeout:30000});
    assert(requested.some(p=>p.endsWith('rd-classic.wasm')));
+   await page.waitForFunction(()=>document.querySelector('[data-active-engine]')?.textContent==='Rust'&&!document.querySelector('[data-refine]'));
+   const positionRequests=await page.evaluate(()=>window.positionRequests);
+   await page.locator('#btn-prev').click();await page.waitForFunction(()=>document.querySelector('[data-active-engine]')?.textContent==='Rust'&&!document.querySelector('[data-refine]'));
+   await page.locator('#btn-end').click();await page.waitForFunction(()=>document.querySelector('[data-active-engine]')?.textContent==='Rust'&&!document.querySelector('[data-refine]'));
+   // Going back may compute the initial position once; forward to the
+   // completed position, and a visibility change, must not recompute it.
+   const afterNav=await page.evaluate(()=>window.positionRequests);assert(afterNav<=positionRequests+1);
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+   await page.waitForTimeout(350);assert.equal(await page.evaluate(()=>window.positionRequests),afterNav);
+
    assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';')),board);
    await page.locator('#settings-toggle').click();await page.locator('#ai-engine').selectOption('js');
    assert.equal(await page.locator('#ai-depth').inputValue(),'4');

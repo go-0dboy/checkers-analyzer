@@ -20,7 +20,7 @@ async function pump(){
          if(valid())self.postMessage({id:d.id,review});
        }else{
          if(!d.skipAnalysis){
-           const result=await analyzeProgressively(d.state,d.opts,progress('analysis'),result=>{if(valid())self.postMessage({id:d.id,type:'partial',result});},()=>!valid(),backend);
+           const result=await analyzeProgressively(d.state,d.opts,progress('analysis'),result=>{if(valid())self.postMessage({id:d.id,type:'partial',result});},()=>!valid(),backend,{live:true,checkpoint:d.checkpoint});
            if(valid()&&result)self.postMessage({id:d.id,result});
          }
          if(valid()&&d.before){

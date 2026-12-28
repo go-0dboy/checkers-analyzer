@@ -75,22 +75,23 @@ function scoreFallback(p,m){
   try {return -evaluator(p);}
   finally{p.undoMove();}
 }
-function* analysisSteps(state,options={},single=false,onProgress=null,stream=false,backend=null){
+function* analysisSteps(state,options={},single=false,onProgress=null,stream=false,backend=null,run={}){
   const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines}=opts;
   if(opts.engine==='rust'&&!backend)throw new Error('Rust-движок не загружен');
-  const start=performance.now(),deadline=start+budget;
+  const start=performance.now();let spent=0,deadline=start+budget;
+  const elapsed=()=>spent+performance.now()-start;
   let lastProgress=0,lastPercent=0;
   const report=(n,d,done=false)=>{
     if(!onProgress)return;
-    const now=performance.now(),pct=done?100:Math.min(99,Math.max(lastPercent,Math.floor(Math.max((now-start)/budget,d/top)*100)));
-    if(done||now-lastProgress>=80||pct>lastPercent+9){lastProgress=now;lastPercent=pct;onProgress({nodes:n,depth:d,percent:pct});}
+    const now=performance.now(),pct=done?100:Math.min(99,Math.max(lastPercent,Math.floor(elapsed()/budget*100)));
+    if(done||now-lastProgress>=80||pct>lastPercent+9){lastProgress=now;lastPercent=pct;onProgress({nodes:n,depth:d,percent:pct,timeMs:elapsed()});}
   };
   const p=toPosition(state),sign=state.turn==='w'?1:-1;
   const common={engine:backend?RUST_NAME:'Russian Draughts JS 0.4.1',evaluator:backend?'classic-hce':'strategic',hashMb:opts.hashMb};
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;
   common.rootCount=root.length;
-  if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
-  if(p.reversiblePly>=30)return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,'clock'),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
+  if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',stopReason:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
+  if(p.reversiblePly>=30)return {...common,over:true,winner:null,exact:true,source:'terminal',stopReason:'terminal',scoreWhite:0,fact:exactFact(0,'clock'),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
   const base=verifiedTablebase.probeScore(p);
   const direct=base?whiteFact(exactFact(base.wdl,'tablebase',base.dtm),sign):null;
   const resolved=new Map();
@@ -104,15 +105,32 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     const raw=root.map(m=>({...m,...resolved.get(key(m.lo,m.hi))}));
     const allLines=rankRecommendations(raw.map(m=>({move:m.move,san:moveToString(m.move),scoreWhite:sign*m.score||0,fact:whiteFact(m.fact,sign),pv:moveToString(m.move)})),sign,direct);
     for(const l of allLines.slice(0,lines))Object.assign(l,exactContinuation(state,l.move));
-    return {...common,source:raw.some(m=>m.tb)||direct?'tablebase':'terminal',exact:true,over:false,
+    return {...common,source:raw.some(m=>m.tb)||direct?'tablebase':'terminal',stopReason:raw.some(m=>m.tb)||direct?'tablebase':'terminal',exact:true,over:false,
       scoreWhite:allLines[0].scoreWhite,fact:rootOutcome(allLines,sign,direct,true),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:0,nodes:0,
       tbHits:raw.filter(m=>m.tb).length,timeMs:performance.now()-start};
   }
   const native=backend?.prepare(state,opts);
   const s=native||getSearcher(opts,p.reversiblePly);
+  // Live analysis only needs exact scores for the requested top K. A
+  // narrow-window rejection cannot be used as an exact score for grading.
+  // Keep all candidate scores when any direct proof affects ranking.
+  const narrow=stream&&run.live===true&&!resolved.size&&!direct&&lines<root.length&&(!native||native.canProbe);
+  const cp=stream?run.checkpoint:null;
+  if(cp&&Number.isInteger(cp.depth)&&cp.depth>0&&cp.depth<=top&&Number.isFinite(cp.timeMs)&&cp.timeMs>=0&&cp.timeMs<=budget+250&&
+     Number.isFinite(cp.nodes)&&cp.nodes>=0&&Array.isArray(cp.order)&&Array.isArray(cp.best)&&cp.narrow===!!narrow){
+    const map=new Map(root.map(m=>[key(m.lo,m.hi),m]));
+    const order=cp.order.map(k=>map.get(k));
+    const saved=cp.best.map(m=>{const legal=map.get(key(m.lo,m.hi));return legal&&Number.isFinite(m.score)&&Array.isArray(m.pv)?{...legal,score:m.score,rawScore:m.rawScore,pv:m.pv,fact:resolved.get(key(m.lo,m.hi))?.fact}:null;});
+    if(order.length===root.length&&new Set(order).size===root.length&&order.every(Boolean)&&saved.length>=(narrow?lines:root.length)&&saved.length<=root.length&&saved.every(Boolean)&&new Set(saved.map(m=>key(m.lo,m.hi))).size===saved.length){
+      root=order;best=saved;finalDepth=cp.depth;nodes=cp.nodes;tbHits=cp.tbHits||0;spent=Math.min(budget,cp.timeMs);deadline=start+budget-spent;
+    }
+  }
+  let stopReason='depth',checkpoint=cp&&best?cp:null;
+  const saveCheckpoint=()=>{if(stream&&best)checkpoint={depth:finalDepth,timeMs:elapsed(),nodes,tbHits,narrow:!!narrow,order:root.map(m=>key(m.lo,m.hi)),
+    best:best.map(({lo,hi,score,rawScore,pv})=>({lo,hi,score,rawScore,pv}))};};
   s.progressHook=onProgress?(n)=>report(nodes+n,finalDepth):null;
   // Single-PV uses the engine's native PVS/aspiration search. For move
-  // grading and MultiPV, compare all candidates at a completed common depth.
+  // grading, compare all candidates at a completed common depth.
   if(!native&&!stream&&single&&lines===1&&!resolved.size&&!direct&&performance.now()<deadline){
     const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>report(r.nodes,r.depth)});
     nodes=r.nodes||0;tbHits=r.tbHits||0;
@@ -120,7 +138,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     const m=root.find(x=>x.lo===r.moveLo&&x.hi===r.moveHi);
     if(r.depth&&m){
       const line={move:m.move,san:moveToString(m.move),scoreWhite:sign*r.score||0,fact:scoreFact(sign*r.score||0),pv:pvText(state,r.pv)};
-      return {...common,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:[line],depth:r.depth,nodes,tbHits,timeMs:performance.now()-start};
+      return {...common,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:[line],depth:r.depth,nodes,tbHits,timeMs:elapsed(),stopReason:r.depth>=top?'depth':performance.now()>=deadline?'time':'search-outcome'};
     }
   }
   const snapshot=(final=false)=>{
@@ -130,30 +148,38 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
       const packed=encode(state,l.move);
       if(resolved.has(key(packed.lo,packed.hi)))Object.assign(l,exactContinuation(state,l.move));
     }
-    return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,fact:rootOutcome(allLines,sign,direct),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
+    return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,fact:rootOutcome(allLines,sign,direct),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:finalDepth,nodes,tbHits,timeMs:elapsed(),...(final?{stopReason}:{}),
+      ...(checkpoint?{checkpoint}:{})};
   };
-  // Only complete full-window rounds are published. Yield between roots
+  // Only complete common-depth rounds are published. Yield between roots
   // so the worker can receive a newer position and abandon the old one.
   try{
-    for(let d=1;d<=top;d++){
-      const round=[];
+    // A checkpoint retains a complete round; never present an interrupted
+    // round as a completed depth, and resume at the next depth.
+    report(nodes,finalDepth);
+    for(let d=finalDepth+1;d<=top;d++){
+      const round=[],exactRound=[];
       for(const m of root){
         const known=resolved.get(key(m.lo,m.hi));
-        if(known){round.push({...m,score:known.score,fact:known.fact,pv:[m]});if(known.tb&&d===1)tbHits++;continue;}
-        const left=deadline-performance.now();if(left<=0)break;
+        if(known){const item={...m,score:known.score,fact:known.fact,pv:[m],exact:true};round.push(item);exactRound.push(item);if(known.tb&&d===1)tbHits++;continue;}
+        const left=deadline-performance.now();if(left<=0){stopReason='time';break;}
+        const cutoff=narrow&&exactRound.length>=lines?exactRound.slice().sort((a,b)=>b.score-a.score)[lines-1]:null;
         s.progressHook=onProgress?(n)=>report(nodes+n,d-1):null;
-        const r=native?native.searchRoot(m.move,d,left):s.searchRootMove(p,m.lo,m.hi,d,left);
+        const r=native?native.searchRoot(m.move,d,left,cutoff?.rawScore):cutoff?s.searchRootMoveWindow(p,m.lo,m.hi,d,cutoff.score,left):s.searchRootMove(p,m.lo,m.hi,d,left);
         nodes+=r.nodes||0;tbHits+=r.tbHits||0;report(nodes,d-1);
-        if(!r.completed||!r.exact)break;
-        round.push({...m,score:r.score,pv:r.pv});
+        if(!r.completed||!r.exact&&!cutoff){stopReason=r.stopReason==='time'||performance.now()>=deadline-2?'time':r.stopReason||'interrupted';break;}
+        const item={...m,score:r.score,rawScore:r.rawScore,pv:r.pv,exact:r.exact};round.push(item);
+        if(r.exact)exactRound.push(item);
         if(stream)yield null;
       }
       if(round.length!==root.length)break;
-      round.sort((a,b)=>b.score-a.score);
-      best=round;finalDepth=d;root=round;
+      round.sort((a,b)=>b.score-a.score||Number(b.exact)-Number(a.exact));
+      best=exactRound.sort((a,b)=>b.score-a.score);finalDepth=d;root=round;saveCheckpoint();
       if(stream)yield snapshot();
-      if(performance.now()>=deadline)break;
+      if(performance.now()>=deadline){stopReason='time';break;}
     }
+    if(finalDepth>=top)stopReason='depth';
+    else if(performance.now()>=deadline)stopReason='time';
     // A fallback is labelled static, not a completed search depth.
     return snapshot(true);
   }finally{s.progressHook=null;native?.release();}
@@ -164,13 +190,13 @@ function fullAnalysis(state,opts,single,onProgress,backend=null){
 }
 // One iterative search: no restarting at depth 1 for each preview. The
 // time budget stays the user setting; yield to worker messages periodically.
-export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false,backend=null){
- const it=analysisSteps(state,opts,false,onProgress,true,backend);
+export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false,backend=null,run={}){
+ const it=analysisSteps(state,opts,false,onProgress,true,backend,run);
  let lastYield=performance.now(),lastPartial=-Infinity,first=true;
  const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
  try{
    while(!cancelled()){
-     const r=it.next();if(r.done){if(cancelled())return null;onProgress?.({nodes:r.value.nodes,depth:r.value.depth,percent:100});return r.value;}
+     const r=it.next();if(r.done){if(cancelled())return null;onProgress?.({nodes:r.value.nodes,depth:r.value.depth,percent:100,timeMs:r.value.timeMs});return r.value;}
      const now=performance.now();
      if(r.value&&(first||now-lastPartial>=80)){first=false;lastPartial=now;onPartial?.(r.value);}
      if(now-lastYield>=25||r.value&&lastPartial===now){await pause();lastYield=performance.now();}
@@ -179,7 +205,7 @@ export async function analyzeProgressively(state,opts={},onProgress=null,onParti
  }finally{it.return();}
 }
 export function analyze(state,opts={},_extra=null,onProgress=null,backend=null){
-  const result=fullAnalysis(state,opts,true,onProgress,backend);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
+  const result=fullAnalysis(state,opts,true,onProgress,backend);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100,timeMs:result.timeMs});return result;
 }
 export function gradeFromAnalysis(before,after,result){
   if(before.turn===after.turn||(!result.depth&&!result.exact)||!result.allLines?.length||result.allLines.length!==result.rootCount)return null;

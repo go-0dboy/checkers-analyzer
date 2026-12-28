@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import rd from '../js/vendor/rd-engine.js';
-import {boardSpec,moveSpec,engineHistory,historyIdentity,rustBackend,rustScore} from '../js/rust-engine.js';
+import {boardSpec,moveSpec,engineHistory,historyIdentity,rustBackend,rustScore,instantiateRust} from '../js/rust-engine.js';
 import {analysisPrefs,normalizeAnalysisOptions} from '../js/analysis-options.js';
 import {analysisKey,reviewKey} from '../js/analysis-cache.js';
 import {initialState,getLegalMoves,makeMove,moveToString,fromPosition,fenToState,createState,nameToIdx} from '../js/rules.js';
@@ -44,8 +44,8 @@ const file=new URL('../js/vendor/rd-classic.wasm',import.meta.url);
 const available=fs.existsSync(file);
 if(process.env.REQUIRE_RUST_WASM==='1')assert(available,'Rust WASM missing');
 test('real Rust module: common-depth MultiPV, executable PV, review, history, cancellation, generator parity and tablebase', {skip:!available}, async()=>{
- const {instance}=await WebAssembly.instantiate(fs.readFileSync(file),{env:{rd_now_ms:()=>performance.now()}});
- const backend=rustBackend(instance.exports);
+ const {backend,abi}=await instantiateRust(fs.readFileSync(file));
+ if(process.env.REQUIRE_RUST_WASM==='1')assert.equal(abi,3);
  backend.prepare(corrected,opts);
  // Imported reversible clock and a quiet king move use the same 30-ply
  // application adjudication policy, including inside Rust search.
@@ -60,6 +60,16 @@ test('real Rust module: common-depth MultiPV, executable PV, review, history, ca
  assert(a.nodes>0);assert.equal(a.lines.length,3);assert.equal(a.allLines.length,7);
  for(const l of a.lines){let s=initial;for(const san of l.pv.split(' ')){const m=getLegalMoves(s).find(m=>moveToString(m)===san);assert(m,san);s=makeMove(s,m);}}
  assert.equal(a.scoreWhite,a.lines[0].scoreWhite);
+ if(abi===3){
+   const session=backend.prepare(initial,opts),move=getLegalMoves(initial)[0];
+   const rejected=session.searchRoot(move,4,1000,31000);assert(rejected.completed&&!rejected.exact);
+   const contender=session.searchRoot(move,4,1000,-31000);assert(contender.completed&&contender.exact);
+   const reports=[];session.progressHook=n=>reports.push(n);
+   const searched=session.searchRoot(move,16,1500);session.release();
+   assert(reports.length>0);assert(reports.every((n,i)=>n<=searched.nodes&&(!i||n>reports[i-1])));
+   assert(['completed','time'].includes(searched.stopReason));
+ }
+
  const next=makeMove(initial,a.allLines.at(-1).move);
  const r=reviewPosition(initial,next,opts,null,a.allLines.at(-1).move,null,backend);
  assert(r.grade);assert.equal(r.grade.playedSan,a.allLines.at(-1).san);

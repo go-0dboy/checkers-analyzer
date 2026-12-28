@@ -29,7 +29,7 @@ import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { engineHistory } from './rust-engine.js';
 import { analysisPrefs } from './analysis-options.js';
-import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
+import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine, isFinishedAnalysis, analysisWatchdogMs } from './analysis-cache.js';
 import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARROW_COLOR } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
 import {formatOutcome,mergeAnalysisEvidence} from './review-facts.js';
@@ -869,20 +869,24 @@ window.addEventListener('keydown', (e) => {
 
 /* ── ИИ-анализ (локальный движок в воркере, устойчивый к ошибкам) ── */
 let aiWorker=null,aiSeq=0,aiTimer=null,pendingFen=null,aiPending=0;
-let cancelTimer=null,cancelSeq=0,jobTimer=null,activeJob=null,settingsOpen=false;
+let cancelTimer=null,cancelSeq=0,jobTimer=null,activeJob=null,queuedJob=null,settingsOpen=false;
 let workerReady=false;
 const lastAi={result:null,grade:null,book:[],stats:[],masters:[]};
 const positionCache=new LruCache(1200),previewCache=new LruCache(1200),gradeCache=new LruCache(1200);
+const FINAL_CACHE='ru-checkers-analyzer:live-final-v1',PREVIEW_CACHE='ru-checkers-analyzer:live-preview-v1';
+try{positionCache.restore(localStorage,FINAL_CACHE);previewCache.restore(localStorage,PREVIEW_CACHE);}catch{}
+function persistResults(){try{positionCache.persist(localStorage,FINAL_CACHE,80,700000);previewCache.persist(localStorage,PREVIEW_CACHE,16,300000);}catch{}}
 let pendingKeys=null,lastOptionKey=null;
-function showProgress(percent=0,nodes=0,phase='analysis'){
+function showProgress(percent=0,nodes=0,timeMs=0){
  const box=$('#analysis-body');if(!box)return;
  let bar=box.querySelector('.analysis-progress');
  if(!bar){
-   box.innerHTML='<div class="analysis-progress"><div class="analysis-progress-head"><span>Анализ позиции</span><span data-progress-percent>0%</span></div><div class="analysis-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="analysis-progress-fill"></div><span data-progress-nodes>0 узл.</span></div></div>';
+   box.innerHTML='<div class="analysis-progress"><div class="analysis-progress-head"><span>Анализ позиции</span><span data-progress-percent>0%</span></div><div class="analysis-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="analysis-progress-fill"></div><span data-progress-nodes>0 узл.</span></div><span data-progress-time>0 мс</span></div>';
    bar=box.firstElementChild;
  }
  bar.querySelector('[data-progress-percent]').textContent=percent+'%';
  bar.querySelector('[data-progress-nodes]').textContent=nodes.toLocaleString()+' узл.';
+ bar.querySelector('[data-progress-time]').textContent=Math.round(timeMs)+' мс';
  bar.querySelector('.analysis-progress-fill').style.width=percent+'%';
  bar.querySelector('.analysis-progress-track').setAttribute('aria-valuenow',percent);
 }
@@ -891,27 +895,31 @@ function clearWorker(){
  aiWorker?.terminate();aiWorker=null;workerReady=false;aiPending=0;
 }
 function stopLiveForReview(){
- clearTimeout(aiTimer);aiSeq++;activeJob=null;clearWorker();pendingKeys=null;
+ clearTimeout(aiTimer);aiSeq++;activeJob=null;queuedJob=null;persistResults();clearWorker();pendingKeys=null;
 }
 function retryActive(why){
  const queued=activeJob;clearWorker();
  if(!queued||queued.id!==aiSeq)return;
  activeJob=null;
  if(queued.attempt>=1){
-   $('#analysis-body').textContent='Анализ прерван: '+why+'. Выберите позицию для повторной попытки.';return;
+   lastAi.refining=false;lastAi.progress=null;lastAi.failure=why;
+   if(lastAi.result)renderAnalysis();else $('#analysis-body').textContent='Анализ прерван: '+why+'. Выберите позицию для повторной попытки.';
+   persistResults();return;
  }
- doAnalysis(queued.id,queued.job,queued.attempt+1);
+ const old=queued.job,skip=old.skip||positionCache.has(old.pkey),needGrade=old.needGrade&&!gradeCache.has(old.gkey);
+ if(skip&&!needGrade){lastAi.refining=false;lastAi.progress=null;renderAnalysis();return;}
+ doAnalysis(queued.id,{...old,skip,needGrade,checkpoint:previewCache.get(old.pkey)?.checkpoint||old.checkpoint},queued.attempt+1);
 }
 function watchJob(){
  clearTimeout(jobTimer);
- if(!activeJob||aiPending===0)return;
- const rust=activeJob.job.opts.engine==='rust';
- jobTimer=setTimeout(()=>retryActive('движок не отвечает'),rust?Math.max(15000,activeJob.job.opts.timeMs+activeJob.job.gradeOpts.timeMs+5000):workerReady?4000:15000);
+ if(!activeJob||aiPending===0||document.hidden)return;
+ jobTimer=setTimeout(()=>retryActive('движок не отвечает'),analysisWatchdogMs(activeJob.job));
 }
 function stopSearch(){
  clearTimeout(aiTimer);clearTimeout(jobTimer);jobTimer=null;
- activeJob=null;
+ activeJob=null;queuedJob=null;
  if(!aiWorker||aiPending===0)return;
+ persistResults();
  aiPending=0;
  const n=++cancelSeq,w=aiWorker;
  clearTimeout(cancelTimer);
@@ -932,12 +940,17 @@ function ensureAi(){
 }
 document.addEventListener('app:settings-open',()=>{settingsOpen=true;aiSeq++;stopSearch();});
 document.addEventListener('app:engine-change',()=>{
- aiSeq++;activeJob=null;clearTimeout(aiTimer);clearWorker();pendingKeys=null;selectedAnalysis=null;
+ aiSeq++;activeJob=null;queuedJob=null;clearTimeout(aiTimer);persistResults();clearWorker();pendingKeys=null;selectedAnalysis=null;
  // Remove old-engine annotations, including alternatives, without modifying PDN.
  const stack=[history.root];while(stack.length){const n=stack.pop();n.reviewGrade=null;stack.push(...n.children);}
  reviewUI?.engineChanged();history.render();
 });
 document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();});
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){clearTimeout(jobTimer);persistResults();}
+ else watchJob(); // A resumed WebView is not a new analysis request.
+});
+window.addEventListener('pagehide',persistResults);
 function decorateGrade(g,before,move){
  if(!g)return g;
  const played=move?moveToString(move):g.playedSan;
@@ -956,17 +969,24 @@ function onAi(e){
   watchJob();
   if(type==='progress'){
     if(e.data.phase==='analysis'){
-      lastAi.percent=e.data.percent;
-      if(!lastAi.result)showProgress(e.data.percent,e.data.nodes);
-      else {const el=$('#analysis-body [data-refine]');if(el)el.textContent=' · '+e.data.percent+'%';}
+      lastAi.percent=e.data.percent;lastAi.progress={nodes:e.data.nodes,timeMs:Number(e.data.timeMs)||0,percent:e.data.percent};
+      if(!lastAi.result)showProgress(e.data.percent,e.data.nodes,lastAi.progress.timeMs);
+      else{
+        const el=$('#analysis-body [data-refine]');if(el)el.textContent=' · '+e.data.percent+'%';
+        const n=$('#analysis-body [data-live-nodes]');if(n)n.textContent=e.data.nodes.toLocaleString()+' узл.';
+        const t=$('#analysis-body [data-live-time]');if(t)t.textContent=Math.round(lastAi.progress.timeMs)+' мс';
+      }
     }
     return;
   }
   if(type==='partial'){
+    if(result?.checkpoint&&pendingKeys?.position){
+      const old=previewCache.get(pendingKeys.position);
+      if(!old||result.depth>=old.depth)previewCache.set(pendingKeys.position,result);
+    }
     if(result?.depth&&(!lastAi.result||!lastAi.result.exact&&result.depth>=lastAi.result.depth)){
       lastAi.result=mergeAnalysisEvidence(result,lastAi.result,history.currentState.turn==='w'?1:-1);lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);
       lastAi.refining=true;
-      if(pendingKeys?.position)previewCache.set(pendingKeys.position,lastAi.result);
       renderAnalysis();
     }return;
   }
@@ -977,22 +997,32 @@ function onAi(e){
     const prior=lastAi.result;
     const preferPrior=prior&&(prior.exact&&!result.exact||!result.exact&&prior.depth>result.depth);
     const best=mergeAnalysisEvidence(preferPrior?prior:result,preferPrior?result:prior,history.currentState.turn==='w'?1:-1);
-    lastAi.result=best;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);lastAi.refining=false;
-    if(pendingKeys?.position&&(best.depth||best.exact||best.over)){positionCache.set(pendingKeys.position,best);previewCache.delete(pendingKeys.position);}
+    lastAi.result=best;lastAi.fen=stateToFEN(history.currentState);lastAi.position=positionKey(history.currentState);lastAi.refining=false;lastAi.progress=null;lastAi.failure=null;
+    if(pendingKeys?.position){
+      if(isFinishedAnalysis(result)){const {checkpoint,...final}=best;positionCache.set(pendingKeys.position,final);previewCache.delete(pendingKeys.position);}
+      else if(result.checkpoint)previewCache.set(pendingKeys.position,result);
+      persistResults();
+    }
   }
   if(grade!==undefined){
     const decorated=history.current.parent?decorateGrade(grade,history.current.parent.state,history.current.move):grade;
     lastAi.grade=decorated;
-    if(pendingKeys?.grade&&decorated)gradeCache.set(pendingKeys.grade,decorated);
+    if(pendingKeys?.grade)gradeCache.set(pendingKeys.grade,decorated||null);
     if(decorated&&!reviewUI?.lookup(history.current)?.grade){history.current.reviewGrade=decorated;history.render();}
   }
   renderAnalysis();
 }
 function scheduleAnalysis(force=false){
   if(selectedAnalysis?.node!==history.current)selectedAnalysis=null;
-  clearTimeout(aiTimer);aiSeq++;stopSearch();
-  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];lastAi.refining=false;lastAi.percent=0;drawAiArrow();
   const opts=analysisPrefs(loadPrefs());
+  const available=!settingsOpen&&mode!=='setup'&&!$('#analysis-panel')?.hidden&&opts.enabled&&!reviewUI?.busy;
+  const state=engineHistory(history.current,opts),parent=history.current.parent;
+  const parentState=engineHistory(parent,opts),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
+  const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parentState,state,gradeOpts):null;
+  const currentJob=activeJob?.job||queuedJob;
+  if(!force&&available&&currentJob?.pkey===pkey&&currentJob.gkey===gkey){drawAiArrow();return;}
+  clearTimeout(aiTimer);aiSeq++;stopSearch();
+  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];lastAi.refining=false;lastAi.percent=0;lastAi.progress=null;lastAi.failure=null;drawAiArrow();
   const ok=optionKey(opts);
   if(lastOptionKey!==null&&lastOptionKey!==ok)reviewUI?.deactivate();
   lastOptionKey=ok;
@@ -1001,11 +1031,8 @@ function scheduleAnalysis(force=false){
     if($('#analysis-body'))$('#analysis-body').textContent='Анализ отключён или панель скрыта';
     return;
   }
-  const state=engineHistory(history.current,opts),parent=history.current.parent;
-  const parentState=engineHistory(parent,opts);
-  const fen=stateToFEN(state),gradeOpts={...opts,timeMs:Math.min(opts.timeMs,700)};
-  const pkey=analysisKey(state,opts),gkey=parent&&opts.grade?gradeKey(parentState,state,gradeOpts):null;
-  if(force){positionCache.delete(pkey);previewCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();}
+  const fen=stateToFEN(state);
+  if(force){positionCache.delete(pkey);previewCache.delete(pkey);if(gkey)gradeCache.delete(gkey);reviewUI?.deactivate();persistResults();}
   // A fresh standard initial position is idle until a move.
   if(!force&&history.isEmpty&&!parent&&fen===stateToFEN(initialState())&&!positionCache.has(pkey)&&!reviewUI?.lookup(history.current)?.result){
     $('#analysis-body').innerHTML='<div class="lib-empty">Сделайте первый ход.</div>';return;
@@ -1025,26 +1052,29 @@ function scheduleAnalysis(force=false){
   const preview=previewCache.get(pkey);
   const choose=(a,b)=>{if(!a||!b)return a||b;const p=a.exact&&!b.exact||!b.exact&&a.depth>=b.depth;return mergeAnalysisEvidence(p?a:b,p?b:a,state.turn==='w'?1:-1);};
   const cached=choose(choose(prior,fromReview),preview);
-  const finished=!!prior||!!cached&&(cached.exact||cached.over||cached.depth>=opts.depth||cached.timeMs>=opts.timeMs*.95);
+  const finished=!!prior||!!cached&&(cached.exact||cached.over||cached.depth>=opts.depth||!!fromReview&&fromReview.timeMs>=opts.timeMs);
+  if(finished&&!prior&&preview?.depth>=opts.depth){const {checkpoint,...final}=preview;final.stopReason='depth';positionCache.set(pkey,final);previewCache.delete(pkey);persistResults();}
   let grade=gkey?(reviewed?.grade||gradeCache.get(gkey)):null;
-  if(gkey&&!grade&&!force){
+  let gradeKnown=!!grade||!!gkey&&gradeCache.has(gkey);
+  if(gkey&&!gradeKnown&&!force){
     const parentResult=positionCache.get(analysisKey(parentState,opts));
     if(parentResult){
       grade=decorateGrade(gradeFromAnalysis(parent.state,state,parentResult),parent.state,history.current.move);
-      if(grade)gradeCache.set(gkey,grade);
+      if(grade){gradeCache.set(gkey,grade);gradeKnown=true;}
     }
   }
   if(grade&&parent)grade=decorateGrade(grade,parent.state,history.current.move);
-  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.position=positionKey(state);lastAi.grade=grade||null;lastAi.refining=!finished;renderAnalysis();}
+  if(cached){lastAi.result=cached;lastAi.fen=fen;lastAi.position=positionKey(state);lastAi.grade=grade||null;lastAi.refining=!finished&&!reviewUI?.busy;lastAi.progress=preview?.checkpoint?{nodes:preview.checkpoint.nodes,timeMs:preview.checkpoint.timeMs}:null;lastAi.percent=preview?.checkpoint?Math.min(99,Math.floor(preview.checkpoint.timeMs/opts.timeMs*100)):0;renderAnalysis();}
   if(grade){lastAi.grade=grade;history.current.reviewGrade=grade;history.render();}
   if(reviewUI?.busy){
     if(!cached)$('#analysis-body').innerHTML='<div class="analysis-empty">Выполняется разбор партии</div>';
     return;
   }
-  if(finished&&(!gkey||grade))return;
+  if(finished&&(!gkey||gradeKnown))return;
   if(!cached)showProgress();
   const id=aiSeq;
-  aiTimer=setTimeout(()=>doAnalysis(id,{state,parent,parentState,opts,gradeOpts,pkey,gkey,skip:finished,needGrade:!!gkey&&!grade}),60);
+  queuedJob={state,parent,parentState,opts,gradeOpts,pkey,gkey,skip:finished,needGrade:!!gkey&&!gradeKnown,checkpoint:!finished?preview?.checkpoint:null};
+  aiTimer=setTimeout(()=>{const job=queuedJob;queuedJob=null;if(job)doAnalysis(id,job);},60);
 }
 function doAnalysis(id,job,attempt=0){
   if(id!==aiSeq)return;
@@ -1053,7 +1083,7 @@ function doAnalysis(id,job,attempt=0){
   pendingFen=positionKey(state);pendingKeys={position:pkey,grade:gkey};
   if(ensureAi()){
     aiPending=(skip?0:1)+(needGrade?1:0);activeJob={id,job,attempt};watchJob();
-    aiWorker.postMessage({id,type:'analyze',state,opts,skipAnalysis:skip,before:needGrade?parentState:null,gradeOpts});
+    aiWorker.postMessage({id,type:'analyze',state,opts,skipAnalysis:skip,before:needGrade?parentState:null,gradeOpts,checkpoint:job.checkpoint});
   }else body.textContent='Воркер движка недоступен. Перезапустите приложение или обновите WebView.';
 }
 
@@ -1069,7 +1099,10 @@ function renderAnalysis() {
   const expanded=body.dataset.position===lastAi.position?new Set([...body.querySelectorAll('details[open]')].map(e=>e.dataset.pvKey)):new Set();
   const p=r.scoreWhite/100;
   const who=r.over?(r.fact?.source==='clock'?'Ничья по счётчику':('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья'))):r.fact?.verified||Math.abs(r.scoreWhite)>90000?formatOutcome(r.fact,r.scoreWhite):p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
-  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta"><span data-active-engine>${esc(r.engine?.includes("Classic")?"Rust":"JS")}</span> · ${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
+  const metrics=lastAi.refining&&lastAi.progress?lastAi.progress:r;
+  const stopText={time:'лимит времени',depth:'лимит глубины',terminal:'точный результат',tablebase:'точно по базе','search-outcome':'оценка поиском','history-limit':'предел истории','node-limit':'предел узлов',interrupted:'поиск прерван',completed:'поиск прерван'}[r.stopReason];
+  const status=lastAi.failure?' · Анализ прерван: '+lastAi.failure:!lastAi.refining&&stopText&&!r.exact?' · '+stopText:'';
+  let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta"><span data-active-engine>${esc(r.engine?.includes("Classic")?"Rust":"JS")}</span> · ${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · <span data-live-nodes>${metrics.nodes.toLocaleString()} узл.</span> · <span data-live-time>${Math.round(metrics.timeMs)} мс</span>${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':esc(status)}</span></div>
    <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${formatOutcome(r.fact,r.scoreWhite,true)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${formatOutcome(r.fact,r.scoreWhite,true)}</span><span class="position-black-label">Ч</span></div>`;
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {

@@ -27,6 +27,10 @@ s=search.read_text()
 old='use std::time::{Duration, Instant};'
 assert s.count(old)==1
 s=s.replace(old,'use std::time::Duration;\nuse crate::wasm_clock::Instant;')
+# Emit real in-flight counts at a sparse checkpoint, not inferred clock ticks.
+needle='        self.stats.nodes = self.stats.nodes.saturating_add(1);'
+assert s.count(needle)==1
+s=s.replace(needle,needle+'\n        if self.stats.nodes % 4096 == 0 { crate::wasm_clock::report_nodes(self.stats.nodes); }')
 search.write_text(s+'\n'+(p/'adapter/root_search.rs').read_text())
 lib=p/'upstream/src/lib.rs'
 lib.write_text(lib.read_text()+"\n#[allow(unsafe_code)]\nmod wasm_clock;\n")

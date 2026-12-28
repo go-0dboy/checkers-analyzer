@@ -1,6 +1,7 @@
 // Browser monotonic clock adapter. No clock dependency or WASI runtime.
 #[link(wasm_import_module = "env")]
-extern "C" { fn rd_now_ms() -> f64; }
+extern "C" { fn rd_now_ms() -> f64; fn rd_progress(lo: u32, hi: u32); }
+pub(crate) fn report_nodes(n: u64) { unsafe { rd_progress(n as u32, (n >> 32) as u32) } }
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub(crate) struct Instant(f64);
 impl Instant {

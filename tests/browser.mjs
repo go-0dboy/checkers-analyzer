@@ -16,8 +16,8 @@ try{
  page.on('pageerror',e=>{errors.push(e.message);console.log('pageerror:',e.message)});page.on('requestfailed',r=>console.log('requestfailed:',r.url(),r.failure()));page.on('console',m=>{if(m.type()==='error')console.log('console:',m.text());});
  await page.addInitScript(()=>{
    localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:300,aiArrow:true,aiKnowledge:true,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
-   window.searchRequests=0;window.reviewRequests=0;const original=Worker.prototype.postMessage;
-   Worker.prototype.postMessage=function(m,...rest){if(m?.type==='analyze')window.searchRequests++;if(m?.type==='review')window.reviewRequests++;return original.call(this,m,...rest);};
+   window.searchRequests=0;window.positionRequests=0;window.reviewRequests=0;const original=Worker.prototype.postMessage;
+   Worker.prototype.postMessage=function(m,...rest){if(m?.type==='analyze'){window.searchRequests++;if(!m.skipAnalysis)window.positionRequests++;}if(m?.type==='review')window.reviewRequests++;return original.call(this,m,...rest);};
  });
  await page.goto(url);await page.locator('[data-tab="analysis-panel"]').click();assert.equal(await page.locator('.ai-line').count(),0);assert.equal(await page.evaluate(()=>window.searchRequests),0);await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();try{await page.locator('.ai-line').first().waitFor({timeout:15000});}catch(e){console.log('body',await page.locator('body').innerText(), 'analysis',await page.locator('#analysis-body').innerText().catch(()=>''));throw e;}
  assert.equal(await page.locator('.ai-line').count(),7);
@@ -45,6 +45,12 @@ try{
  await page.locator('#btn-end').click();await page.locator('.position-balance').waitFor({timeout:15000});
  await page.waitForTimeout(350);assert.equal(await page.evaluate(()=>window.searchRequests),beforeNav);
  console.log('PASS desktop: cached navigation produced zero new search requests; initial best',first);
+ const positionRequests=await page.evaluate(()=>window.positionRequests);
+ await page.evaluate(()=>{document.dispatchEvent(new Event('visibilitychange'));document.dispatchEvent(new Event('visibilitychange'));});
+ await page.waitForTimeout(300);assert.equal(await page.evaluate(()=>window.positionRequests),positionRequests);
+ assert.equal(await page.locator('[data-refine]').count(),0);
+ assert(await page.locator('[data-live-nodes]').count()>0);assert(await page.locator('[data-live-time]').count()>0);
+
  await page.locator('[data-toggle="load-menu"]').click();
  const chooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
  await (await chooser).setFiles({name:'case.pdn',mimeType:'text/plain',buffer:Buffer.from('[Event "Integration"]\n[Result "*"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 *')});
@@ -149,7 +155,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v22-dual-r19-rules1');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v23-dual-r19-live1');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

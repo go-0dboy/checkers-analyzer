@@ -1,7 +1,7 @@
-/** Real Rust v1.11.1 WASM backend, ABI 2. Only the selected worker loads it. */
+/** Real Rust v1.11.1 WASM backend, ABI 3. Only the selected worker loads it. */
 import {getLegalMoves,makeMove,encode,stateToFEN} from './rules.js';
 export const RUST_NAME='Russian Draughts Classic 1.11.1';
-export const RUST_REV='rdclassic1111-wasm2-rules1';
+export const RUST_REV='rdclassic1111-wasm3-live1';
 
 const sq=i=>Math.floor(i/8)*4+Math.floor((i%8)/2);
 export function moveSpec(move){
@@ -39,9 +39,10 @@ export function historyIdentity(state){
 export function rustScore(score){
   return Math.abs(score)>=29000?Math.sign(score)*(100000-(30000-Math.min(30000,Math.abs(score)))):score;
 }
-export function rustBackend(exports){
+export function rustBackend(exports,bridge={hook:null}){
   const e=exports;
-  if(e.rd_abi()!==2||!(e.memory instanceof WebAssembly.Memory))throw new Error('Несовместимый Rust ABI');
+  const abi=e.rd_abi();
+  if(![2,3].includes(abi)||!(e.memory instanceof WebAssembly.Memory))throw new Error('Несовместимый Rust ABI');
   let hash=0;
   const requireOk=(x,msg)=>{if(x!==1)throw new Error(msg);};
   function result(){
@@ -64,37 +65,48 @@ export function rustBackend(exports){
     const js=new Set(getLegalMoves(state).map(m=>key(moveSpec(m))));
     if(rust.size!==js.size||[...js].some(k=>!rust.has(k)))throw new Error('Rust и JS: различие легальных ходов '+stateToFEN(state)+'; только Rust: '+[...rust].filter(k=>!js.has(k)).join(',')+'; только JS: '+[...js].filter(k=>!rust.has(k)).join(','));
     return {
+      canProbe:abi>=3,
+      set progressHook(fn){bridge.hook=fn;},
       staticRoot(move){
         const score=e.rd_eval(...moveSpec(move));
         if(score===-2147483648)throw new Error('Rust: неверный корневой ход');
         return rustScore(score);
       },
-      searchRoot(move,depth,left){
-        requireOk(e.rd_search(...moveSpec(move),depth,Math.max(1,Math.min(20000,Math.floor(left)))),'Rust: ошибка поиска');
+      searchRoot(move,depth,left,alpha){
+        requireOk(e.rd_search(...moveSpec(move),depth,Math.max(1,Math.min(20000,Math.floor(left))),Number.isInteger(alpha)?alpha:-2147483648),'Rust: ошибка поиска');
         const a=result();
-        if(a.length<4||(a.length-4)%3)throw new Error('Rust: неверный формат PV');
+        const header=abi>=3?6:4;
+        if(a.length<header||(a.length-header)%3)throw new Error('Rust: неверный формат PV');
         const pv=[];let s=state;
-        for(let i=4;i<a.length&&pv.length<32;i+=3){
+        for(let i=header;i<a.length&&pv.length<32;i+=3){
           const wanted=key(a.slice(i,i+3));
-          const m=i===4&&key(moveSpec(move))===wanted?move:getLegalMoves(s).find(m=>key(moveSpec(m))===wanted);
+          const m=i===header&&key(moveSpec(move))===wanted?move:getLegalMoves(s).find(m=>key(moveSpec(m))===wanted);
           if(!m)break;
           pv.push(encode(s,m));s=makeMove(s,m);
         }
         if(!pv.length)pv.push(encode(state,move));
-        return {score:rustScore(a[0]|0),completed:a[1]===depth,exact:a[1]===depth,pv,nodes:a[2]+a[3]*4294967296,tbHits:0};
+        return {score:rustScore(a[0]|0),rawScore:a[0]|0,completed:a[1]===depth,exact:a[1]===depth&&(abi<3||a[4]===1),
+          stopReason:abi>=3?['completed','time','node-limit','interrupted','history-limit','search-outcome'][a[5]]:undefined,
+          pv,nodes:a[2]+a[3]*4294967296,tbHits:0};
       },
-      release(){}
+      release(){bridge.hook=null;}
     };
   }
   return {prepare};
+}
+export async function instantiateRust(bytes){
+  const bridge={hook:null};
+  const {instance}=await WebAssembly.instantiate(bytes,{env:{rd_now_ms:()=>performance.now(),rd_progress:(lo,hi)=>bridge.hook?.((lo>>>0)+(hi>>>0)*4294967296)}});
+  return {backend:rustBackend(instance.exports,bridge),abi:instance.exports.rd_abi()};
 }
 let loaded=null;
 export function initializeRust(){
   if(!loaded)loaded=(async()=>{
     const r=await fetch(new URL('./vendor/rd-classic.wasm',import.meta.url));
     if(!r.ok)throw new Error('Модуль Rust не установлен. Требуется сборка с Rust.');
-    const {instance}=await WebAssembly.instantiate(await r.arrayBuffer(),{env:{rd_now_ms:()=>performance.now()}});
-    return rustBackend(instance.exports);
+    const {backend,abi}=await instantiateRust(await r.arrayBuffer());
+    if(abi!==3)throw new Error('Требуется актуальный модуль Rust ABI 3');
+    return backend;
   })().catch(e=>{loaded=null;throw e;});
   return loaded;
 }

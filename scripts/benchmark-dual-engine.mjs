@@ -19,7 +19,7 @@ import {gunzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {analyze} from '../js/ai.js';
 import {fenToState,stateToFEN,getLegalMoves,makeMove,moveToString,getGameStatus} from '../js/rules.js';
-import {engineHistory,moveSpec,rustBackend} from '../js/rust-engine.js';
+import {engineHistory,moveSpec,instantiateRust} from '../js/rust-engine.js';
 import {installSmall,installDense4,installCompact4} from '../js/verified-tablebase.js';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -36,8 +36,7 @@ const wasm=fs.readFileSync(path.resolve(args.wasm??path.join(root,'js/vendor/rd-
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const out=path.resolve(args.out??'r19-benchmark.json');
 if(fs.existsSync(out))throw Error('Output already exists');
-const {instance}=await WebAssembly.instantiate(wasm,{env:{rd_now_ms:()=>performance.now()}});
-const rust=rustBackend(instance.exports);
+const {backend:rust}=await instantiateRust(wasm);
 function readMaybeGzip(file){const b=fs.readFileSync(file);return b[0]===31&&b[1]===139?gunzipSync(b):b;}
 const small=readMaybeGzip(path.join(data,'rd-tb-123.gz'));
 await installSmall(small);
