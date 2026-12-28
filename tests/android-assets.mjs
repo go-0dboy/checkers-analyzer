@@ -349,7 +349,7 @@ try {
  const corrected=await page.evaluate(async key=>{
    const I=await import('/js/idb.js'),all=await I.idbAll('kv');
    const old=await I.idbGet('kv',key);
-   const row=all.find(x=>x.value?.reviewRevision===18&&x.value.grade?.playedSan==='e3:c5'&&x.value.grade?.playedTactic?.phasePrefix?.join(' ')==='d4-c5 b6:d4');
+   const row=all.find(x=>x.value?.reviewRevision===22&&x.value.grade?.playedSan==='e3:c5'&&x.value.grade?.playedTactic?.phasePrefix?.join(' ')==='d4-c5 b6:d4');
    return {old:!!old,phase:row?.value.grade.playedTactic.phaseGain,lost:row?.value.grade.playedTactic.phaseLost,taken:row?.value.grade.playedTactic.phaseTaken,forced:row?.value.grade.type};
  },oldExchange);
  assert.deepEqual(corrected,{old:true,phase:0,lost:2,taken:2,forced:'forced'});

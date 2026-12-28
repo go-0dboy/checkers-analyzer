@@ -1,6 +1,6 @@
 import {mainLine,reviewKey,positionKey} from './analysis-cache.js';
 import {idbGet,idbPut,idbBulkPut} from './idb.js';
-import {isError,visibleGrade,REVIEW_QUALITY,classifyMove} from './move-quality.js';
+import {isError,visibleGrade,REVIEW_QUALITY,classifyMove,stabilizeGrade} from './move-quality.js';
 import {moveToString} from './rules.js';
 import {MAX_ANALYSIS_TIME_MS} from './analysis-options.js';
 import {formatOutcome,outcomeReason,tacticalInfo,isCombination,tacticalContextFor,betterFact,rankRecommendations,rootOutcome} from './review-facts.js';
@@ -14,7 +14,7 @@ export function criticalReview(row,previous,mode){
  const g=row?.grade,r=row?.result;if(!r||r.exact||r.over)return false;
  if(!r.depth)return true;
  if(!g)return false;
- if(isError(g)||['great','brilliant','unverified'].includes(g.type))return true;
+ if(g.needsVerification||isError(g)||['great','brilliant','unverified'].includes(g.type))return true;
  if(mode!=='deep')return false;
  const prev=previous?.result?.scoreWhite;
  return g.loss>=25||Math.abs(g.bestWhite)>90000||Math.abs(g.playedWhite)>90000||
@@ -65,7 +65,7 @@ export function retainProofs(preferred,other,opts={}){
    const revised=classifyMove({best:sign*g.bestWhite,actual:sign*g.playedWhite,
       second:ranked[1]?sign*ranked[1].scoreWhite:null,secondFact:ranked[1]?.fact?f(ranked[1].fact):null,
       count:result.rootCount,exact:g.exact,allKnown:complete,book:g.type==='book',combination:combo,bestFact:f(g.bestFact),actualFact:f(g.playedFact)});
-   Object.assign(g,revised);
+   Object.assign(g,stabilizeGrade({...g,...revised,rawType:revised.type},{rounds:g.stability?.rounds,model:g.stability?.model,reference:g.stability?.reference}));
    if(complete){const wins=evidence.filter(l=>l.fact.wdl*sign===1).length,draws=evidence.filter(l=>l.fact.wdl===0).length;
      g.onlyOutcome=wins===1?'win':!wins&&draws===1?'draw':null;}
  }
@@ -78,7 +78,12 @@ export function reconcileReview(prior,next,opts={}){
  const proved=(!prior.grade?.bestFact?.verified&&use.grade?.bestFact?.verified)||(!prior.grade?.playedFact?.verified&&use.grade?.playedFact?.verified)||
    (!prior.result.fact?.verified&&use.result.fact?.verified);
  const status=proved?'proved':b.exact?'exact':!comparable||b.depth<=a.depth?'limited':prior.grade?.type===use.grade?.type?'confirmed':'revised';
- return {...use,verification:{status,depth:b.depth,initialDepth:a.depth}};
+ const disagreed=prior.grade&&use.grade&&prior.grade.rawType!==use.grade.rawType&&
+   !(use.grade.bestFact?.verified&&use.grade.playedFact?.verified);
+ if(disagreed&&['mistake','blunder','miss'].includes(use.grade.rawType)){
+   use.grade=stabilizeGrade(use.grade,{...use.grade.stability,disagreement:true});
+ }
+ return {...use,verification:{status:use.grade?.needsVerification?'uncertain':status,depth:b.depth,initialDepth:a.depth}};
 }
 export function formatReviewPV(pv, state){
  const start=Number(state.plies)||0;
@@ -125,7 +130,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  function mark(){
    if(!belongs())return;
-   let changed=false;for(let i=1;i<nodes.length;i++){const row=report?.rows[i-1],g=row?.reviewRevision===18&&row.baseDone?row.grade||null:null;if(nodes[i].reviewGrade!==g){nodes[i].reviewGrade=g;changed=true;}}
+   let changed=false;for(let i=1;i<nodes.length;i++){const row=report?.rows[i-1],g=row?.reviewRevision===22&&row.baseDone?row.grade||null:null;if(nodes[i].reviewGrade!==g){nodes[i].reviewGrade=g;changed=true;}}
    if(changed)history.render();
  }
  function syncSelection(scroll=false){
@@ -203,19 +208,19 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    const token=++generation;
    nodes=mainLine(history.root);report=null;
    const opts=optsFor(mode);
-   const key=await reviewKey(nodes,opts,mode+':r18');
+   const key=await reviewKey(nodes,opts,mode+':r22');
    const meta=(await idbGet('kv',key).catch(()=>null))?.value;
    let rows=Array(nodes.length).fill(null),complete=false;
    if(meta?.length===nodes.length){
      const records=await Promise.all(rows.map((_,i)=>idbGet('kv',key+':'+i)));
-     rows=records.map(x=>x?.value||null);complete=!!meta.complete&&rows.every(r=>r?.reviewRevision===18&&r.baseDone);
+     rows=records.map(x=>x?.value||null);complete=!!meta.complete&&rows.every(r=>r?.reviewRevision===22&&r.baseDone);
    }
    if(!rows.some(Boolean)&&allowSeeds){
      // Preserve older reports as displayable seeds. Their data cannot
      // certify DTM or explanations; the new run refreshes them once.
      const previous=mode==='deep'?['deep','detail','quick']:mode==='detail'?['detail','quick']:['quick'];
      for(const m of previous){
-       for(const suffix of (m===mode?[':r17',':r16',':r9','']:[':r18',':r17',':r16',':r9',''])){
+       for(const suffix of (m===mode?[':r17',':r16',':r9','']:[':r22',':r18',':r17',':r16',':r9',''])){
          const oldKey=await reviewKey(nodes,optsFor(m),m+suffix);
          const old=(await idbGet('kv',oldKey).catch(()=>null))?.value;
          if(!old)continue;
@@ -235,7 +240,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    if(token!==generation||!belongs())return false;
    persistKey=key;report={mode,opts,rows,complete};active=true;mark();draw();setProgress(rows.filter(r=>r?.baseDone).length,nodes.length);
    if(report.complete)$('#review-progress-label').textContent='Разбор завершён · '+nodes.length+' позиций';
-   else if(rows.some(r=>r&&r.reviewRevision!==18))$('#review-progress-label').textContent='Предыдущий разбор · обновите результаты';
+   else if(rows.some(r=>r&&r.reviewRevision!==22))$('#review-progress-label').textContent='Предыдущий разбор · обновите результаты';
    return true;
  }
  async function saveRow(i){
@@ -274,23 +279,23 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    if(!loaded||!belongs()||report.complete){onUpdate();return;}
    running=true;draw();const token=++generation;
    try{
-     const todo=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>!row||!row.baseDone||row.reviewRevision!==18||(criticalReview(row,report.rows[i-1],mode)&&!row.verification));
+     const todo=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>!row||!row.baseDone||row.reviewRevision!==22||(criticalReview(row,report.rows[i-1],mode)&&!row.verification));
      stage={done:nodes.length-todo.length,total:nodes.length};
      setProgress(stage.done,stage.total);
      for(const {i} of todo){
        if(token!==generation)break;
        let prior=report.rows[i];stage.phase=0;
-       if(!prior||!prior.baseDone||prior.reviewRevision!==18){
+       if(!prior||!prior.baseDone||prior.reviewRevision!==22){
          const result=await requestPosition(i,report.opts,token);
          if(token!==generation)break;
-         const useNew=!prior||prior.reviewRevision!==18||result.result.exact||!prior.result.exact&&result.result.depth>=prior.result.depth;
-         prior=prior?.reviewRevision===18?(useNew?retainProofs(result,prior,report.opts):retainProofs(prior,result,report.opts)):result;
+         const useNew=!prior||prior.reviewRevision!==22||result.result.exact||!prior.result.exact&&result.result.depth>=prior.result.depth;
+         prior=prior?.reviewRevision===22?(useNew?retainProofs(result,prior,report.opts):retainProofs(prior,result,report.opts)):result;
          report.rows[i]=prior={...prior,baseDone:true,verification:null};
          await saveRow(i);if(token!==generation)break;
        }
        if(criticalReview(prior,report.rows[i-1],mode)&&!prior.verification){
          if(prior.result.depth>=report.opts.depth){
-           report.rows[i]={...prior,verification:{status:'at-limit',depth:prior.result.depth}};
+           report.rows[i]={...prior,verification:{status:prior.grade?.needsVerification?'uncertain':'at-limit',depth:prior.result.depth}};
          }else{
            stage.phase=.5;const next=await requestPosition(i,verificationOptions(report.opts,mode),token);
            if(token!==generation)break;
@@ -321,7 +326,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
      try{
        const root=history.root,line=mainLine(root),token=++generation;
        const candidates=await Promise.all(['deep','detail','quick'].map(async mode=>{
-         const key=await reviewKey(line,optsFor(mode),mode+':r18');
+         const key=await reviewKey(line,optsFor(mode),mode+':r22');
          const meta=(await idbGet('kv',key).catch(()=>null))?.value;
          return {mode,meta};
        }));
@@ -343,8 +348,8 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  return {
    open, nextError, get running(){return running;},get busy(){return starting||running;},
    navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
-   lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===18&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
-   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===18&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
+   lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===22&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
+   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===22&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
    deactivate(){active=false;},
    resetForEvaluator(){running=false;stage=null;generation++;releaseWorker();pendingReject?.(new Error('evaluator changed'));pendingReject=null;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);},
  };

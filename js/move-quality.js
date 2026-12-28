@@ -6,7 +6,7 @@ export const QUALITY={
  best:{symbol:'★',label:'Лучший',cls:'good'},good:{symbol:'✓',label:'Хороший',cls:'good'},
  forced:{symbol:'↪',label:'Вынужденный',cls:'forced'},book:{symbol:'Т',label:'Теоретический',cls:'book'},
  inaccuracy:{symbol:'?!',label:'Неточность',cls:'ok'},mistake:{symbol:'?',label:'Ошибка',cls:'bad'},
- blunder:{symbol:'??',label:'Грубая ошибка',cls:'blunder'},unverified:{symbol:'',label:'Исход не подтверждён',cls:'event'},miss:{symbol:'⚠',label:'Упущенный выигрыш',cls:'blunder'}
+ blunder:{symbol:'??',label:'Грубая ошибка',cls:'blunder'},provisional:{symbol:'',label:'Оценка требует проверки',cls:'event'},unverified:{symbol:'',label:'Исход не подтверждён',cls:'event'},miss:{symbol:'⚠',label:'Упущенный выигрыш',cls:'blunder'}
 };
 export function classifyMove({best,actual,second=null,count,exact=false,forced=false,book=false,combination=false,bestFact=null,actualFact=null,secondFact=null,allKnown=exact}){
  const pairKnown=!!bestFact?.verified&&!!actualFact?.verified;
@@ -27,6 +27,28 @@ export function classifyMove({best,actual,second=null,count,exact=false,forced=f
  else if(loss<=90)type='mistake';
  else type='blunder';
  return {type,loss,...QUALITY[type],best,actual,exact,decisive};
+}
+// Distinguish the raw numerical category from reliable review evidence.
+// A score scale or one horizon cannot establish a bad move. Preserve exact
+// WDL, and let provisional numeric errors request a second pass without
+// being rendered as red annotations.
+export function stabilizeGrade(g,{rounds=g?.stability?.rounds||[],model=g?.stability?.model||'strategic',reference=g?.stability?.reference||null,disagreement=false}={}){
+ if(!g)return g;
+ const raw=g.rawType||g.type,proven=g.bestFact?.verified&&g.playedFact?.verified;
+ const stability={rounds,model,reference};
+ const out={...g,rawType:raw,stability};
+ if(proven||g.exact||raw==='forced')return {...out,type:raw,...QUALITY[raw],needsVerification:false};
+ const serious=['mistake','blunder','miss'].includes(raw);
+ const recent=rounds.slice(-2);
+ const threshold=raw==='mistake'?41:91;
+ // Exact win/loss claims require actual proof, not a selective mate-band estimate.
+ const numericStable=recent.length===2&&recent[1].depth>recent[0].depth&&recent[0].depth>=6&&recent.every(x=>x.numeric&&x.loss>=threshold);
+ const referenceOK=model!=='rdg-hce-experimental'||reference?.completed&&reference.loss>=threshold&&reference.depth>=Math.max(6,Math.min(12,(g.depth||0)-2));
+ if(serious&&(!numericStable||!referenceOK||g.decisive||disagreement))
+   return {...out,type:g.decisive?'unverified':'provisional',...QUALITY[g.decisive?'unverified':'provisional'],needsVerification:true};
+ if(['great','brilliant'].includes(raw)&&!g.decisive&&!(recent.length===2&&recent.every(x=>x.numeric&&x.loss<=3&&x.gap>=90)))
+   return {...out,type:'best',...QUALITY.best,needsVerification:true};
+ return {...out,type:raw,...QUALITY[raw],needsVerification:false};
 }
 export function isError(g){return !!g&&['mistake','blunder','miss'].includes(g.type);}
 export function displayScore(score){

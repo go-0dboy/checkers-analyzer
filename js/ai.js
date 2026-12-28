@@ -2,7 +2,7 @@
 import rd from './vendor/rd-engine.js';
 import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode } from './rules.js';
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
-import { classifyMove } from './move-quality.js';
+import { classifyMove, stabilizeGrade } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
 import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
@@ -89,7 +89,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
   const p=toPosition(state),sign=state.turn==='w'?1:-1;
   const evaluator=chooseEvaluator(opts);
   const common={engine:'Russian Draughts JS 0.4.2',evaluator:opts.evalModel==='rdg'?'rdg-hce-experimental':'strategic',hashMb:opts.hashMb};
-  let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;
+  let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;const completedRounds=[];
   common.rootCount=root.length;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
   if(p.reversiblePly>=30)return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,'clock'),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
@@ -131,7 +131,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
       const packed=encode(state,l.move);
       if(resolved.has(key(packed.lo,packed.hi)))Object.assign(l,exactContinuation(state,l.move));
     }
-    return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,fact:rootOutcome(allLines,sign,direct),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
+    return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,completedRounds:completedRounds.slice(),fact:rootOutcome(allLines,sign,direct),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
   };
   // Only complete full-window rounds are published. Yield between roots
   // so the worker can receive a newer position and abandon the old one.
@@ -152,6 +152,8 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
       if(round.length!==root.length)break;
       round.sort((a,b)=>b.score-a.score);
       best=round;finalDepth=d;root=round;
+      completedRounds.push({depth:d,scores:round.map(x=>({san:moveToString(x.move),score:x.score}))});
+      if(completedRounds.length>3)completedRounds.shift();
       if(stream)yield snapshot();
       if(performance.now()>=deadline)break;
     }
@@ -191,7 +193,8 @@ export function gradeFromAnalysis(before,after,result){
   const combination=false;
   const bestFact=factForLine(best),playedFact=factForLine(actual);
   const g=classifyMove({best:sign*best.scoreWhite,actual:sign*actual.scoreWhite,second:result.allLines[1]?sign*result.allLines[1].scoreWhite:null,count:result.allLines.length,exact:result.exact===true,combination,allKnown:result.allLines.every(l=>l.fact?.verified),bestFact:whiteFact(bestFact,sign),actualFact:whiteFact(playedFact,sign),secondFact:result.allLines[1]?whiteFact(factForLine(result.allLines[1]),sign):null});
-  return {...g,turn:before.turn,bestSan:best.san,playedSan:actual.san,playedMove:actual.move,bestMove:best.move,bestPV:best.pv,bestPVEnd:best.pvEnd,playedPV:actual.pv,depth:result.depth,bestWhite:best.scoreWhite,playedWhite:actual.scoreWhite,bestFact,playedFact};
+  const rounds=(result.completedRounds||[]).map(r=>{const played=r.scores.find(x=>x.san===actual.san),best=r.scores[0],second=r.scores[1];return {depth:r.depth,numeric:!!played&&!!best&&Math.abs(played.score)<=90000&&Math.abs(best.score)<=90000,loss:played?Math.max(0,best.score-played.score):Infinity,gap:second?best.score-second.score:0};});
+  return stabilizeGrade({...g,turn:before.turn,bestSan:best.san,playedSan:actual.san,playedMove:actual.move,bestMove:best.move,bestPV:best.pv,bestPVEnd:best.pvEnd,playedPV:actual.pv,depth:result.depth,bestWhite:best.scoreWhite,playedWhite:actual.scoreWhite,bestFact,playedFact},{rounds,model:result.evaluator});
 }
 export function gradeMove(before,after,opts={},onProgress=null){
   if(before.turn===after.turn)return null;
@@ -208,7 +211,7 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
    const actual=all.allLines.find(l=>l.san===grade.playedSan),initialBest=all.allLines[0];
    const actualMove=playedMove||actual.move,actualSan=moveToString(actualMove);
    const sign=before.turn==='w'?1:-1;
-   const mode=opts.reviewMode||'quick',critical=['mistake','blunder','miss','great','brilliant','unverified'].includes(grade.type)||Math.abs(grade.bestWhite)>90000||Math.abs(grade.playedWhite)>90000;
+   const mode=opts.reviewMode||'quick',critical=grade.needsVerification||['mistake','blunder','miss','great','brilliant','unverified'].includes(grade.type)||Math.abs(grade.bestWhite)>90000||Math.abs(grade.playedWhite)>90000;
    if(critical&&mode!=='quick'){
      const budget=makeReviewBudget(mode,'proof');
      for(const l of new Set([initialBest,actual])){
@@ -241,12 +244,22 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
    grade.bestTactic=actualSan===best.san?grade.playedTactic:captureCertificate(before,best.move,budget,tacticalContext);
    const combo=isCombination(grade);
    const classified=classifyMove({best:sign*grade.bestWhite,actual:sign*grade.playedWhite,second:all.allLines[1]?sign*all.allLines[1].scoreWhite:null,count:all.allLines.length,exact:all.exact===true,allKnown,combination:!!combo,bestFact:whiteFact(grade.bestFact,sign),actualFact:whiteFact(grade.playedFact,sign),secondFact:all.allLines[1]?whiteFact(factForLine(all.allLines[1]),sign):null});
-   grade={...grade,...classified};
+   let reference=null;
+   if(all.evaluator==='rdg-hce-experimental'&&['mistake','blunder','miss'].includes(classified.type)&&!classified.decisive&&
+      !(grade.bestFact?.verified&&grade.playedFact?.verified)){
+     const target=Math.max(1,Math.min(12,all.depth-2)),budget=Math.min(mode==='quick'?250:mode==='detail'?800:1400,Math.max(100,(opts.timeMs||1000)*.25));
+     const stop=performance.now()+budget,position=toPosition(before),ref=new rd.Searcher(4,defaultEvaluator,{tablebase:verifiedTablebase,profile:'fixed'});
+     const check=m=>{const e=encode(before,m);ref.clear(true);return ref.searchRootMove(position,e.lo,e.hi,target,Math.max(1,stop-performance.now()));};
+     const a=check(best.move),b=performance.now()<stop?check(actualMove):null;
+     if(a.completed&&a.exact&&b?.completed&&b.exact)reference={completed:true,depth:target,loss:Math.max(0,a.score-b.score)};
+     else reference={completed:false,depth:target};
+   }
+   grade=stabilizeGrade({...grade,...classified,rawType:classified.type},{rounds:grade.stability?.rounds,model:all.evaluator,reference});
  }
- const {allLines,...result}=all;
+ const {allLines,completedRounds,...result}=all;
  // Compact facts from every root move permit later reconciliation without
  // persisting every heuristic principal variation.
  result.evidence=allLines.filter(l=>l.fact?.verified).map(l=>({san:l.san,move:l.move,scoreWhite:l.scoreWhite,fact:l.fact,...(l.pvEnd==='terminal'||l.pvEnd==='draw-limit'?{pv:l.pv,pvEnd:l.pvEnd}:{})}));
  onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});
- return {result,grade,reviewRevision:18};
+ return {result,grade,reviewRevision:22};
 }
