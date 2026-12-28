@@ -1,0 +1,23 @@
+{
+  "pairs": 32,
+  "limitMs": 25,
+  "maxPlies": 160,
+  "rules": "R19 app clock",
+  "counts": {
+    "W": 28,
+    "D": 28,
+    "L": 6,
+    "X": 2
+  },
+  "nps": {
+    "candidate": 472989.77995606314,
+    "baseline": 477489.01561282395
+  },
+  "complete_pairs": 30,
+  "paired_score": 0.6666666666666666,
+  "paired_bootstrap_95": [
+    0.5916666666666667,
+    0.7416666666666667
+  ],
+  "opening_selection": "32 different held-out starts (skip prior 24); swap candidate color"
+}

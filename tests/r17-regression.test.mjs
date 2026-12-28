@@ -43,10 +43,10 @@ test('R17 verified wins precede speculative faster wins; explicit preview remain
  assert.equal(rankRecommendations(fake,1)[0].san,'b');
 });
 test('R17 shallower proof survives review reconciliation and live refresh',()=>{
- const s=fenToState('w:W9,16,20,23:BK32'),m=mv(s,'b6-c7'),san=moveToString(m);
- const f=exactFact(1,'proof',5);const pv='b6-c7 g1:b6:d8 g5-f6 d8:g5 h4:f6';f.pv=pv;
+ const s=fenToState('w:W7,9,30-31:BK16'),m=mv(s,'c1-b2'),san=moveToString(m);
+ const f=exactFact(1,'proof',5);const pv='c1-b2 g5:d8:a5 b2-c3 a5:d2 e1:c3';f.pv=pv;
  const line={san,move:m,scoreWhite:98997,fact:scoreFact(98997),pv:san};
- const prior={result:{depth:14,rootCount:6,scoreWhite:98997,lines:[line],fact:line.fact},grade:{type:'best',turn:'w',bestSan:san,playedSan:san,bestMove:m,playedMove:m,bestWhite:98997,playedWhite:98997,bestFact:line.fact,playedFact:line.fact,bestPV:san,playedPV:san},reviewRevision:17};
+ const prior={result:{depth:14,rootCount:getLegalMoves(s).length,scoreWhite:98997,lines:[line],fact:line.fact},grade:{type:'best',turn:'w',bestSan:san,playedSan:san,bestMove:m,playedMove:m,bestWhite:98997,playedWhite:98997,bestFact:line.fact,playedFact:line.fact,bestPV:san,playedPV:san},reviewRevision:17};
  const next={result:{...prior.result,depth:12,lines:[{...line,fact:f,pv,pvEnd:'terminal'}],fact:{...f,shortest:false}},grade:{...prior.grade,bestFact:f,playedFact:f,bestPV:pv,playedPV:pv,bestPVEnd:'terminal',playedPVEnd:'terminal'},reviewRevision:17};
  const r=reconcileReview(prior,next,{lines:3});assert.equal(r.result.depth,14);assert.equal(r.verification.status,'proved');assert.equal(r.grade.bestFact.plies,5);assert.equal(r.grade.playedFact.plies,5);assert.equal(r.result.lines[0].pv,pv);
  const live=mergeAnalysisEvidence(prior.result,next.result,1);assert(live.fact.verified&&live.lines[0].fact.verified);assert.equal(live.lines[0].pv,pv);

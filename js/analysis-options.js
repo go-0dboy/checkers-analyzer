@@ -5,9 +5,9 @@ export const HASH_SIZES=Object.freeze([4,8,16,32]);
 export function normalizeAnalysisOptions(o={}){
   const hash=Number(o.hashMb);
   return {depth:integer(o.maxDepth??o.depth,12,1,64),timeMs:integer(o.timeMs,1200,1,MAX_ANALYSIS_TIME_MS),
-    lines:integer(o.lines,8,1,12),hashMb:HASH_SIZES.includes(hash)?hash:8};
+    lines:integer(o.lines,8,1,12),evalModel:o.evalModel==='rdg'?'rdg':'standard',hashMb:HASH_SIZES.includes(hash)?hash:8};
 }
 export function analysisPrefs(p={}){
-  return {...normalizeAnalysisOptions({depth:p.analysisDepth,timeMs:p.aiTime,lines:p.aiLines,hashMb:p.aiHashMb}),
+  return {...normalizeAnalysisOptions({depth:p.analysisDepth,timeMs:p.aiTime,lines:p.aiLines,hashMb:p.aiHashMb,evalModel:p.aiRdgEval?'rdg':'standard'}),
     enabled:p.analysisOn!==false,grade:p.aiGrade!==false,arrow:p.aiArrow!==false,knowledge:p.aiKnowledge!==false};
 }

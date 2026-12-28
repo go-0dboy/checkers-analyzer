@@ -89,9 +89,10 @@ export function tacticalInfo(g,kind='played'){
  if(combination){
    const detail=(provenWin||provenSave)&&c.phaseGain<0?'Жертва: '+c.phaseLost+' фиг. в первой цепочке → '+(provenWin?'подтверждённый выигрыш':'подтверждённая ничья'):
      'Жертва и ответный удар: '+(c.phaseGain>0?'+'+countText(c.phaseGain)+' по балансу':'равный обмен')+(c.promotion?' · выход в дамки':'');
-   const unrealized=kind==='played'&&c.recordedGain!==null&&c.recordedGain!==undefined&&
+   const incomplete=kind==='played'&&c.recordedComplete===false;
+   const unrealized=incomplete||kind==='played'&&c.recordedGain!==null&&c.recordedGain!==undefined&&
      (material||crown)&&(material&&c.recordedGain<c.phaseGain||crown&&c.recordedKingGain<c.phaseKingGainMin);
-   return {kind:'combination',label:unrealized?'Комбинационная возможность':'Комбинация',detail:unrealized?(c.recordedGain>0?'В партии реализована не полностью. ':'В партии не реализована. ')+detail:detail,highlight:true,pv:c.pv,unrealized};
+   return {kind:'combination',label:unrealized?'Комбинационная возможность':'Комбинация',detail:incomplete?'Запись партии обрывается до конца цепочки. '+detail:unrealized?(c.recordedGain>0?'В партии реализована не полностью. ':'В партии не реализована. ')+detail:detail,highlight:true,pv:c.pv,unrealized};
  }
  // An equal exchange remains an equal exchange even if this suffix restores
  // one previously captured checker. Keep the source and balance explicit.
@@ -208,6 +209,7 @@ export function captureCertificate(before,move,ctx=makeReviewBudget(),episode=nu
    choices,terminalLossPossible:r.terminalLossPossible,continuation:!!(move.isCapture&&episode?.continuation),phaseStartPly:phase.plies||0,
    phasePrefix:prefix,phaseGain:r.gain+phaseOffset,phaseKingGainMin:r.kingGainMin+kingOffset,
    phaseLost:count(phase,side)-count(r.end,side),phaseTaken:count(phase,other(side))-count(r.end,other(side)),
+   recordedComplete:episode?.playedSan===moveToString(move)?episode.recordedComplete:null,
    recordedGain:recorded?balance(recorded,side)-balance(phase,side):null,
    recordedKingGain:recorded?kingBalance(recorded)-kingBalance(phase):null};
 }

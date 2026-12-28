@@ -59,7 +59,7 @@ test('R16 mandatory-reply material certificate checks every defense, not only en
  const incomplete=captureCertificate(s,move(s,'b6-c5'),{nodes:0,cap:1,deadline:performance.now()+1000});assert.equal(incomplete,null);
 });
 test('R16 finite proof finds shortest five-ply win outside four-piece base; absence is not draw',()=>{
- const s=fenToState('w:W9,16,20,23:BK32'),m=move(s,'b6-c7');
+ const s=fenToState('w:W7,9,30-31:BK16'),m=move(s,'c1-b2');
  assert.equal(verifiedTablebase.probeScore(toPosition(s)),null);
  const proof=proveMove(s,m,scoreFact(98997),ample());
  assert.equal(proof.verified,true);assert.equal(proof.plies,5);assert.equal(proof.shortest,true);
@@ -69,6 +69,17 @@ test('R16 finite proof finds shortest five-ply win outside four-piece base; abse
  assert.equal(proveWithin(s,'w',12,{nodes:0,cap:0,deadline:performance.now()+1000}),null);
  const unproved=proveMove(s,m,scoreFact(98997),{nodes:0,cap:0,deadline:performance.now()+1000});
  assert.equal(unproved.verified,false);assert.equal(unproved.plies,null);
+});
+test('R19: an old false win is rejected when every legal king landing is considered',()=>{
+ const s=fenToState('w:W9,16,20,23:BK32'),m=move(s,'b6-c7'),child=makeMove(s,m);
+ assert.deepEqual(new Set(getLegalMoves(child).map(moveToString)),new Set(['g1:a7','g1:b6:d8','g1:c5','g1:d4']));
+ const defence=makeMove(child,move(child,'g1:a7'));
+ assert.equal(verifiedTablebase.probeScore(toPosition(defence)).wdl,0);
+ const proof=proveMove(s,m,scoreFact(98997),ample());
+ assert.equal(proof.verified,false);
+ const r=reviewPosition(s,child,{depth:16,timeMs:800,lines:3,reviewMode:'deep'});
+ assert.notEqual(r.grade.playedFact.verified&&r.grade.playedFact.wdl,1);
+ assert.notEqual(r.grade.playedFact.source,'proof');
 });
 test('R16 review renders distinct labels and two independently folded lines',()=>{
  const s=fenToState('w:W23:B9'),r=reviewPosition(s,makeMove(s,move(s,'e3-f4')),{depth:12,timeMs:100,lines:1,reviewMode:'detail'});
@@ -81,12 +92,12 @@ test('R16 review renders distinct labels and two independently folded lines',()=
  assert(!best.includes(' open>'));
 });
 test('R16 review integrates bounded proof and does not call a winning sacrifice a mistake',()=>{
- const s=fenToState('w:W9,16,20,23:BK32'),m=move(s,'b6-c7');
+ const s=fenToState('w:W7,9,30-31:BK16'),m=move(s,'c1-b2');
  const r=reviewPosition(s,makeMove(s,m),{depth:16,timeMs:800,lines:3,reviewMode:'deep'});
- assert.equal(r.grade.bestSan,'b6-c7');assert.equal(r.grade.bestFact.source,'proof');
+ assert.equal(r.grade.bestSan,'c1-b2');assert.equal(r.grade.bestFact.source,'proof');
  assert.equal(r.grade.bestFact.plies,5);assert.equal(r.grade.playedFact.verified,true);
  assert.equal(r.grade.playedTactic.gain,-2);assert.match(reviewText(r.grade,'w').playedTactic,/Жертва:? 2 фиг.*подтверждённый выигрыш/);
  assert(!reviewText(r.grade,'w').refutation);
- assert.equal(r.grade.bestPV,'b6-c7 g1:b6:d8 g5-f6 d8:g5 h4:f6');
+ assert.equal(r.grade.bestPV,'c1-b2 g5:d8:a5 b2-c3 a5:d2 e1:c3');
  assert.equal(r.result.fact.shortest,false); // other root moves not solved
 });

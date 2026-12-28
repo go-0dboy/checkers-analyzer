@@ -1,4 +1,4 @@
-/** Analyzer adapter for pinned russian_draughts_engine v0.4.1. */
+/** Analyzer adapter for pinned russian_draughts_engine v0.4.2. */
 import rd from './vendor/rd-engine.js';
 import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode } from './rules.js';
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
@@ -6,7 +6,10 @@ import { classifyMove } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
 import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
-const evaluator=rd.createDefaultEvaluator();
+const defaultEvaluator=rd.createDefaultEvaluator();
+import rdgModel from './models/rdg-eval.js';
+const rdgEvaluator=rd.createStrategicEvaluator(rdgModel);
+const chooseEvaluator=opts=>opts.evalModel==='rdg'?rdgEvaluator:defaultEvaluator;
 let searcher=null,searchKey='',lastClock=null;
 const key=(lo,hi)=>lo+':'+hi;
 export function legalMoveMap(state){
@@ -25,10 +28,10 @@ function pvText(state,pv,max=32){
   }
   return out.join(' ');
 }
-export function evaluate(state){const p=toPosition(state);return (state.turn==='w'?1:-1)*evaluator(p);}
+export function evaluate(state,options={}){const p=toPosition(state);return (state.turn==='w'?1:-1)*chooseEvaluator(normalizeAnalysisOptions(options))(p);}
 function getSearcher(opts,clock){
-  const k=opts.hashMb+':'+tablebaseRevision();
-  if(k!==searchKey){searcher=new rd.Searcher(opts.hashMb,evaluator,{tablebase:verifiedTablebase});searchKey=k;}
+  const k=opts.hashMb+':'+tablebaseRevision()+':'+opts.evalModel;
+  if(k!==searchKey){searcher=new rd.Searcher(opts.hashMb,chooseEvaluator(opts),{tablebase:verifiedTablebase});searchKey=k;}
   else if(lastClock!==clock)searcher.clear(true);
   lastClock=clock;
   return searcher;
@@ -67,7 +70,7 @@ function exactContinuation(state,first){
   }
   return {pv:moves.join(' '),pvEnd:end};
 }
-function scoreFallback(p,m){
+function scoreFallback(p,m,evaluator){
   const exact=exactChild(p,m);
   if(exact)return exact.score;
   p.doMove64(m.lo,m.hi);
@@ -84,7 +87,8 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     if(done||now-lastProgress>=80||pct>lastPercent+9){lastProgress=now;lastPercent=pct;onProgress({nodes:n,depth:d,percent:pct});}
   };
   const p=toPosition(state),sign=state.turn==='w'?1:-1;
-  const common={engine:'Russian Draughts JS 0.4.1',evaluator:'strategic',hashMb:opts.hashMb};
+  const evaluator=chooseEvaluator(opts);
+  const common={engine:'Russian Draughts JS 0.4.2',evaluator:opts.evalModel==='rdg'?'rdg-hce-experimental':'strategic',hashMb:opts.hashMb};
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;
   common.rootCount=root.length;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
@@ -121,7 +125,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     }
   }
   const snapshot=(final=false)=>{
-    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m),pv:[m]})).sort((a,b)=>b.score-a.score);
+    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m,evaluator),pv:[m]})).sort((a,b)=>b.score-a.score);
     const allLines=rankRecommendations(ranking.map(r=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,fact:r.fact?whiteFact(r.fact,sign):resolved.has(key(r.lo,r.hi))?whiteFact(resolved.get(key(r.lo,r.hi)).fact,sign):scoreFact(sign*r.score||0),pv:pvText(state,r.pv)})),sign,direct);
     if(final)for(const l of allLines.slice(0,lines)){
       const packed=encode(state,l.move);
