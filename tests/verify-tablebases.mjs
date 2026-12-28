@@ -1,4 +1,4 @@
-/** Optional exhaustive check against official v0.4.1 release assets. */
+/** Optional format check against the official 1–3-piece legacy asset and the rebuilt R19 dense file (uncompressed). */
 import fs from 'node:fs';import zlib from 'node:zlib';import assert from 'node:assert/strict';
 import rd from '../js/vendor/rd-engine.js';
 import {installSmall,installDense4,verifiedTablebase} from '../js/verified-tablebase.js';

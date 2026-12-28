@@ -1,4 +1,4 @@
-// Offline regression over every position of the bundled library, using only JS 0.4.1.
+// Offline regression over every position of the bundled library, using the R19-corrected JS 0.4.1.
 import fs from 'node:fs';import assert from 'node:assert/strict';
 import {fenToState,getLegalMoves,nameToIdx,makeMove,stateToFEN} from '../js/rules.js';
 const games=JSON.parse(fs.readFileSync(new URL('../data/games.json',import.meta.url),'utf8')).games;

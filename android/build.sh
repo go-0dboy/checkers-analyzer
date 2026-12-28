@@ -18,7 +18,7 @@ mkdir -p "$OUT/stage/web" "$OUT/classes" "$OUT/dex"
 bash scripts/build-rust-engine.sh
 python3 android/prepare_assets.py "$OUT/stage/web"
 "$BT/aapt2" compile --dir android/res -o "$OUT/resources.zip"
-"$BT/aapt2" link -o "$OUT/unsigned-res.apk" -I "$JAR" --manifest android/AndroidManifest.xml -A "$OUT/stage" "$OUT/resources.zip"
+"$BT/aapt2" link -o "$OUT/unsigned-res.apk" -I "$JAR" --manifest "${APK_MANIFEST:-android/AndroidManifest.xml}" -A "$OUT/stage" "$OUT/resources.zip"
 javac -encoding UTF-8 --release 8 -classpath "$JAR" -d "$OUT/classes" $(find android/src -name '*.java')
 "$BT/d8" --min-api 26 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 cp "$OUT/unsigned-res.apk" "$OUT/unsigned.apk"

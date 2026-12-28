@@ -1,5 +1,7 @@
 # Интеграция Russian Draughts JS 0.4.1 — полный переход
 
+> Историческое описание PR №1 / R18. Для исправления правил, новых баз 4 фигур и переключаемого Rust в R19 см. [RUST-R19.md](RUST-R19.md). Хеши R18 ниже не относятся к новой четырёхфигурной базе.
+
 Изолированный [PR №1](https://github.com/go-0dboy/checkers-analyzer/pull/1).
 Upstream: [v0.4.1, 9d928d6](https://github.com/go-0dboy/russian_draughts_engine/tree/9d928d6daf8a9f754f1654fd269cff72eab1f042), MIT.
 Стратегическая модель SHA-256

@@ -17,7 +17,7 @@ fn spec(from: u32, to: u32, captures: u32) -> Option<MoveSpec> {
 fn push_move(out: &mut Vec<u32>, mv: Move) {
     out.extend([mv.from() as u32, mv.to() as u32, mv.captures()]);
 }
-#[no_mangle] pub extern "C" fn rd_abi() -> u32 { 1 }
+#[no_mangle] pub extern "C" fn rd_abi() -> u32 { 2 }
 #[no_mangle] pub extern "C" fn rd_configure(hash: u32) -> u32 {
     if !matches!(hash, 4|8|16|32) { return 0; }
     let config = ClassicEngineConfig { tt_megabytes: hash as usize, time_check_interval: 256, ..Default::default() };
@@ -25,12 +25,13 @@ fn push_move(out: &mut Vec<u32>, mv: Move) {
     SESSION.with(|s| *s.borrow_mut() = Some(Session {engine, game: None, result: Vec::new()}));
     1
 }
-#[no_mangle] pub extern "C" fn rd_reset(w: u32, b: u32, k: u32, turn: u32) -> u32 {
+#[no_mangle] pub extern "C" fn rd_reset(w: u32, b: u32, k: u32, turn: u32, reversible: u32) -> u32 {
     let side = match turn { 0=>Side::White, 1=>Side::Black, _=>return 0 };
     let Ok(p)=checked_position(w,b,k,side) else { return 0; };
     SESSION.with(|s| {
         let mut s=s.borrow_mut(); let Some(s)=s.as_mut() else { return 0; };
-        s.game=Some(Game::new(p)); s.result.clear(); 1
+        let mut game=Game::new(p); game.analyzer_seed_reversible_plies(reversible.min(255) as u8);
+        s.game=Some(game); s.result.clear(); 1
     })
 }
 #[no_mangle] pub extern "C" fn rd_play(from:u32,to:u32,captures:u32) -> u32 {
@@ -60,6 +61,9 @@ fn push_move(out: &mut Vec<u32>, mv: Move) {
         let Some(g)=s.game.as_ref() else {return 0;};let p=g.position();
         s.result=vec![p.white,p.black,p.kings,p.side_to_move as u32];1
     })
+}
+#[no_mangle] pub extern "C" fn rd_clock() -> u32 {
+    SESSION.with(|s|s.borrow().as_ref().and_then(|s|s.game.as_ref()).map_or(u32::MAX,|g|g.counters().king_only_plies as u32))
 }
 #[no_mangle] pub extern "C" fn rd_eval(from:u32,to:u32,captures:u32) -> i32 {
     let Some(spec)=spec(from,to,captures) else {return i32::MIN;};

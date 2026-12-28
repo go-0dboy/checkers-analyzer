@@ -31,6 +31,35 @@ search.write_text(s+'\n'+(p/'adapter/root_search.rs').read_text())
 lib=p/'upstream/src/lib.rs'
 lib.write_text(lib.read_text()+"\n#[allow(unsafe_code)]\nmod wasm_clock;\n")
 (p/'upstream/src/wasm_clock.rs').write_bytes((p/'adapter/wasm_clock.rs').read_bytes())
+# Preserve the existing app's adjudication model for both selected backends.
+# This is an adapter-only rule policy, not a change to upstream v1.11.1.
+game=p/'upstream/src/game.rs'
+g=game.read_text()
+def replace_fn(text, signature, replacement):
+    assert text.count(signature)==1, signature
+    start=text.index(signature)
+    opening=text.index('{',start)
+    depth=1
+    end=opening+1
+    while depth:
+        depth+=(text[end]=='{')-(text[end]=='}')
+        end+=1
+    return text[:start]+replacement+text[end:]
+g=replace_fn(g,'pub fn automatic_draw_reason(&self) -> Option<AutomaticDrawReason>',"""pub fn automatic_draw_reason(&self) -> Option<AutomaticDrawReason> {
+        (self.counters.king_only_plies >= 30).then_some(AutomaticDrawReason::KingOnlyLimit)
+    }
+    /// Seed the app's reversible-ply clock for an imported analysis position.
+    pub fn analyzer_seed_reversible_plies(&mut self, plies: u8) {
+        self.counters.king_only_plies = plies;
+    }""")
+g=replace_fn(g,'pub fn threefold_claim_available(&self) -> bool','pub fn threefold_claim_available(&self) -> bool { false }')
+g=replace_fn(g,'pub fn move_creates_third_repetition(&self, mv: Move) -> bool','pub fn move_creates_third_repetition(&self, _mv: Move) -> bool { false }')
+g=replace_fn(g,'fn big_road_adjudication_due(&self) -> bool','fn big_road_adjudication_due(&self) -> bool { false }')
+old='if self.history.occurrences_of_current() >= 3 {'
+assert g.count(old)==1
+g=g.replace(old,'if self.threefold_claim_available() {')
+game.write_text(g)
+
 PY
 rustup toolchain install "$TOOLCHAIN" --profile minimal
 rustup target add wasm32-unknown-unknown --toolchain "$TOOLCHAIN"

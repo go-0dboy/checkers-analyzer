@@ -1,7 +1,7 @@
 import {stateToFEN,moveToString} from './rules.js';
 import {normalizeAnalysisOptions} from './analysis-options.js';
 import {RUST_REV,historyIdentity} from './rust-engine.js';
-export const ANALYSIS_REV='rd041-r6';
+export const ANALYSIS_REV='rd041-r19-rules1';
 export function positionKey(s){return stateToFEN(s)+'|'+(s.reversiblePly||0);}
 export function optionKey(o){const n=normalizeAnalysisOptions(o);return [n.engine==='rust'?RUST_REV:ANALYSIS_REV,n.depth,n.timeMs,n.lines,n.hashMb].join(':');}
 export function analysisKey(s,o){return positionKey(s)+'|'+optionKey(o)+(o.engine==='rust'?'|'+historyIdentity(s):'');}

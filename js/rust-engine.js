@@ -1,7 +1,7 @@
-/** Real Rust v1.11.1 WASM backend, ABI 1. Only the selected worker loads it. */
+/** Real Rust v1.11.1 WASM backend, ABI 2. Only the selected worker loads it. */
 import {getLegalMoves,makeMove,encode,stateToFEN} from './rules.js';
 export const RUST_NAME='Russian Draughts Classic 1.11.1';
-export const RUST_REV='rdclassic1111-wasm1';
+export const RUST_REV='rdclassic1111-wasm2-rules1';
 
 const sq=i=>Math.floor(i/8)*4+Math.floor((i%8)/2);
 export function moveSpec(move){
@@ -41,7 +41,7 @@ export function rustScore(score){
 }
 export function rustBackend(exports){
   const e=exports;
-  if(e.rd_abi()!==1||!(e.memory instanceof WebAssembly.Memory))throw new Error('Несовместимый Rust ABI');
+  if(e.rd_abi()!==2||!(e.memory instanceof WebAssembly.Memory))throw new Error('Несовместимый Rust ABI');
   let hash=0;
   const requireOk=(x,msg)=>{if(x!==1)throw new Error(msg);};
   function result(){
@@ -52,10 +52,11 @@ export function rustBackend(exports){
   function prepare(state,opts){
     if(hash!==opts.hashMb){requireOk(e.rd_configure(opts.hashMb),'Не удалось создать Rust-движок');hash=opts.hashMb;}
     const h=state.rustHistory;
-    requireOk(e.rd_reset(...boardSpec(h?.start||state)),'Rust: неверная начальная позиция');
+    requireOk(e.rd_reset(...boardSpec(h?.start||state),Math.min(255,(h?.start||state).reversiblePly||0)),'Rust: неверная начальная позиция');
     for(const m of h?.moves||[])requireOk(e.rd_play(...moveSpec(m)),'Rust: несовместимая история партии');
     requireOk(e.rd_board(),'Rust: ошибка проверки позиции');
     if(!same(result(),boardSpec(state)))throw new Error('Rust: история не совпала с позицией');
+    if(e.rd_clock()!==Math.min(255,state.reversiblePly||0))throw new Error('Rust: история не совпала со счётчиком обратимых полуходов');
     requireOk(e.rd_legal(),'Rust: ошибка генератора ходов');
     const a=result(),rust=new Set();
     if(a.length%3)throw new Error('Rust: неверный формат ходов');

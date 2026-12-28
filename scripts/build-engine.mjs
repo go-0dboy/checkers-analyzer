@@ -57,4 +57,16 @@ module.exports={...types,...moves,Position,Searcher,parsePosition,formatPosition
 `);
   const license=await readFile(join(work,'LICENSE'),'utf8');
   await build({absWorkingDir:work,entryPoints:['browser-entry.js'],bundle:true,format:'esm',platform:'browser',target:'es2020',outfile:resolve('js/vendor/rd-engine.js'),legalComments:'none',minify:true,banner:{js:'/*! russian_draughts_engine v0.4.1, '+revision+'\n'+license+'\n*/'}});
+  // R19: preserve the pinned v0.4.1 evaluator/search and correct one
+  // move-generation rule in the pinned esbuild output. A king may choose
+  // any free landing beyond a victim; further captures are obligatory only
+  // if available from that chosen square (Russian rules 6.1.5.2/6).
+  // Exact guard intentionally fails if the upstream bundle or compiler changes.
+  const bundled=resolve('js/vendor/rd-engine.js');
+  const before=await readFile(bundled,'utf8');
+  const old='f=0,y=l;for(;y!==0;){let d=q(y);y&=y-1;let _=(t&~p[s]|p[d])>>>0;jr(d,_,u)&&(f|=p[d])}let m=f||l;';
+  if(before.split(old).length!==2)throw new Error('Unexpected pinned capture-generator bundle');
+  await writeFile(bundled,before.replace(old,'m=l;').replace('/*! russian_draughts_engine v0.4.1,','/*! russian_draughts_engine v0.4.1 + R19 capture-rule correction,'));
+
 } finally { await rm(work,{recursive:true,force:true}); }
+

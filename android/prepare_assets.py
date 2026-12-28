@@ -3,7 +3,7 @@
 import gzip, hashlib, json, pathlib, re, shutil, struct, sys
 root = pathlib.Path(__file__).resolve().parent.parent
 out = pathlib.Path(sys.argv[1]).resolve()
-expected = "dcd0f1a5c32bffffe66e1a4d8a1244645e9348b1453addd52a53c5ed898315f5"
+expected = "cab301268a13f1647cc52a4bcd6ef4d79d5d0c1d8611636be5e5baa594aea757"
 out.mkdir(parents=True, exist_ok=True)
 assert (root / "js/vendor/rd-classic.wasm").is_file(), "Run scripts/build-rust-engine.sh first"
 for path in ("js", "data", "icons"):
@@ -14,10 +14,10 @@ shutil.copy2(root / "LICENSE", out / "LICENSE.txt")
 # Avoid requiring DecompressionStream on older Android WebView versions.
 (out / "data/rd-tb-123.gz").write_bytes(gzip.decompress((root / "data/rd-tb-123.gz").read_bytes()))
 # Lossless 1 byte per slot (instead of 3); every original WDL/DTM is
-# representable because this pinned release has maximum DTM 86.
+# representable because the rebuilt R19 shard has maximum DTM 94.
 raw = gzip.decompress((root / "data/rd-tb-4.gz").read_bytes())
 assert hashlib.sha256(raw).hexdigest() == expected
-assert len(raw)==55234624 and raw[:8]==b"JSTBD201"
+assert len(raw)==55234624 and raw[:8]==b"JSTBD201" and struct.unpack_from("<I",raw,44)[0]==3
 def pack4(code,dtm):
     if code==0:
         assert dtm==0
@@ -33,7 +33,7 @@ def pack4(code,dtm):
         return 128+dtm
     raise ValueError((code,dtm))
 compact=bytes(pack4(code,dtm) for code,dtm in struct.iter_unpack("<BH",memoryview(raw)[64:]))
-assert len(compact)==18411520 and hashlib.sha256(compact).hexdigest()=="58555bffd424236383d7dfebbb7f643f3ae06e61bdd47f11594c7d181367e924"
+assert len(compact)==18411520 and hashlib.sha256(compact).hexdigest()=="638a2aa3787322e67563c1b8a019ae0aca18b6139d866c5cc2f93b8afa792663"
 (out / "data/rd-tb-4.pack").write_bytes(compact)
 (out / "data/rd-tb-4.gz").unlink()
 del raw,compact

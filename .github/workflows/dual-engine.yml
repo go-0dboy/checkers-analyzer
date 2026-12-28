@@ -8,7 +8,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,12 +16,20 @@ jobs:
           node-version: '22'
       - run: bash scripts/build-rust-engine.sh
       - run: npm ci
+      - name: Verify every tablebase record with corrected generator
+        run: node tests/verify-canonical-tablebases.mjs
+      - name: Reproduce R19 tablebase from the verified small boundary
+        run: |
+          node scripts/rebuild-canonical-tablebase.mjs /tmp/rd-tb-4-r19.gz
+          cmp <(gzip -dc /tmp/rd-tb-4-r19.gz) <(gzip -dc data/rd-tb-4.gz)
       - run: npm test
         env:
           REQUIRE_RUST_WASM: '1'
       - run: npx playwright-core install chromium --with-deps --only-shell
       - run: npm run test:browser
+      - run: node tests/verify-library.mjs
       - run: python3 android/prepare_assets.py /tmp/checkers-r19-assets
+      - run: node tests/verify-compact.mjs /tmp/checkers-r19-assets/data/rd-tb-4.pack
       - run: node tests/android-assets.mjs /tmp/checkers-r19-assets
         env:
           REQUIRE_RUST_WASM: '1'
@@ -31,3 +39,34 @@ jobs:
           path: |
             js/vendor/rd-classic.wasm
             js/vendor/rd-classic-LICENSE.txt
+
+  test-apk:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK platform and build-tools
+        run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build separate test APK (does not replace R18)
+        env:
+          APK_KEYSTORE: ${{ runner.temp }}/r19-test.jks
+          APK_KEY_ALIAS: r19-test
+          APK_KEY_PASS: r19-test-only
+          APK_MANIFEST: ${{ runner.temp }}/r19-test-manifest.xml
+        run: |
+          sed 's/package="org.checkers.analyzer.js"/package="org.checkers.analyzer.js.r19test"/; s/android:label="Шашечный анализатор"/android:label="Шашечный анализатор R19 (тест)"/' android/AndroidManifest.xml > "$APK_MANIFEST"
+          keytool -genkeypair -keystore "$APK_KEYSTORE" -storepass "$APK_KEY_PASS" -keypass "$APK_KEY_PASS" -alias "$APK_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=R19 temporary test signing key" -storetype JKS
+          bash android/build.sh
+          mv android/build/Checkers-Analyzer-0.4.1-Android-R19.apk android/build/Checkers-Analyzer-0.4.1-Android-R19-test.apk
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$sdk/build-tools/35.0.0/aapt2" dump badging android/build/Checkers-Analyzer-0.4.1-Android-R19-test.apk | grep "package: name='org.checkers.analyzer.js.r19test'"
+          sha256sum android/build/Checkers-Analyzer-0.4.1-Android-R19-test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Checkers-Analyzer-R19-test-APK
+          path: android/build/Checkers-Analyzer-0.4.1-Android-R19-test.apk

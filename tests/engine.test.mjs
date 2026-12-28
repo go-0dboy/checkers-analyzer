@@ -100,7 +100,7 @@ test('permanent tablebases resolve all root children without search at depth 64'
    }
  }
 });
-test('3000 seeded four-king positions: exact zero-node root WDL matches release',()=>{
+test('3000 seeded four-king positions: exact zero-node root WDL matches rebuilt R19 base',()=>{
  let seed=345,random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);
  let checked=0,win=0,draw=0,loss=0;
  for(let i=0;i<3000;i++){
