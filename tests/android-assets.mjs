@@ -280,9 +280,11 @@ try {
  await page.locator('#review-run').click();
  await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
  const exactRow=page.locator('[data-review-group="0"]');await exactRow.locator('[data-review-index]').click();
- assert.match(await exactRow.innerText(),/Упущенный выигрыш → ничья/);
- assert.match(await exactRow.innerText(),/Этот ход: Ничья по базе/);
- assert.match(await exactRow.innerText(),/Выигрыш белых за 5 полух/);
+ assert.match(await exactRow.innerText(),/могли выиграть.*будет ничья/);
+ assert.doesNotMatch(await exactRow.innerText(),/полух\.|гл\.|предел проверки|точно в модели правил/);
+ assert.equal(await page.locator('#review-summary').innerText(),'');
+ assert.match(await exactRow.innerText(),/белые выигрывают за 3 своих хода/i);
+ assert.match(await exactRow.locator('details[data-pv-key$=":best"] summary').innerText(),/Лучше: 1\. e3-d4/);
  const bestDetails=exactRow.locator('details[data-pv-key$=":best"]'),refDetails=exactRow.locator('details[data-pv-key$=":refutation"]');
  assert.equal(await bestDetails.getAttribute('open'),null);assert.equal(await refDetails.getAttribute('open'),null);
  const oldTree=await page.locator('#movelist').innerHTML();await refDetails.locator('summary').click();
@@ -359,7 +361,7 @@ try {
  await page.locator('#review-run').click();
  await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'),{},{timeout:30000});
  const combo=page.locator('[data-review-group="0"]');await combo.locator('[data-review-index]').click();
- assert.match(await combo.innerText(),/Жертва и ответный удар.*\+2 фиг./);
+ assert.match(await combo.innerText(),/жертвуют.*выигрывают 2 фигуры/i);
  assert.equal(await page.locator('[data-review-group="1"] .review-detail').filter({hasText:'Комбинация'}).count(),0);
  assert.equal(await page.locator('[data-review-group="2"] .review-detail').filter({hasText:'Комбинация'}).count(),0);
  console.log('PASS R18 old forced false positive suppressed, complete exchange tracked and actual sacrifice retained');

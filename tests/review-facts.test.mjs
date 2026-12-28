@@ -84,7 +84,7 @@ test('R19: an old false win is rejected when every legal king landing is conside
 test('R16 review renders distinct labels and two independently folded lines',()=>{
  const s=fenToState('w:W23:B9'),r=reviewPosition(s,makeMove(s,move(s,'e3-f4')),{depth:12,timeMs:100,lines:1,reviewMode:'detail'});
  const text=reviewText(r.grade,'w');
- assert.equal(text.reason,'Упущенный выигрыш → ничья');assert.match(text.actual,/Ничья/);assert.match(text.best,/5 полух./);
+ assert.match(text.reason,/могли выиграть.*будет ничья/);assert.match(text.actual,/Ничья/);assert.match(text.best,/3 своих хода/);
  assert(text.refutation.startsWith('e3-f4'));
  const best=continuationHTML(r.grade.bestPV,s,'review',0,'0:best',false,false,'Лучший: ');
  const actual=continuationHTML(text.refutation,s,'review',0,'0:refutation',true,false,'Почему ошибка: ',true);
@@ -96,7 +96,7 @@ test('R16 review integrates bounded proof and does not call a winning sacrifice 
  const r=reviewPosition(s,makeMove(s,m),{depth:16,timeMs:800,lines:3,reviewMode:'deep'});
  assert.equal(r.grade.bestSan,'c1-b2');assert.equal(r.grade.bestFact.source,'proof');
  assert.equal(r.grade.bestFact.plies,5);assert.equal(r.grade.playedFact.verified,true);
- assert.equal(r.grade.playedTactic.gain,-2);assert.match(reviewText(r.grade,'w').playedTactic,/Жертва:? 2 фиг.*подтверждённый выигрыш/);
+ assert.equal(r.grade.playedTactic.gain,-2);assert.match(reviewText(r.grade,'w').playedTactic,/жертвуют 2 фигуры.*Выигрыш подтверждён/);
  assert(!reviewText(r.grade,'w').refutation);
  assert.equal(r.grade.bestPV,'c1-b2 g5:d8:a5 b2-c3 a5:d2 e1:c3');
  assert.equal(r.result.fact.shortest,false); // other root moves not solved

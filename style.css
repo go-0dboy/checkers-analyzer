@@ -1006,3 +1006,8 @@ body.compact .col-tab { padding: .3rem .55rem; }
 .review-entry .review-reason{color:var(--text);font-weight:600}
 
 [data-quality="event"]{--quality-color:var(--text-dim)}
+/* Review: human-readable text, notation only in the continuation. */
+.review-entry .review-outcome,.review-entry .review-reason{font-size:.82rem;line-height:1.4}
+.review-entry .review-outcome{color:var(--text-dim)}
+.review-entry .review-pv-content{font-family:var(--font-mono);font-size:.68rem;line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--text-dim);padding:.15rem 0 .3rem .75rem}
+.review-entry .review-pv-row details[open] summary{white-space:normal}
