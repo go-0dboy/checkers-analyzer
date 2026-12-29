@@ -3,14 +3,14 @@
  * Обновления кода применяются при обычной перезагрузке; bump CACHE чистит старое.
  * Только ресурсы версии нового движка.
  */
-const CACHE = 'checkers-v25-research-r24';
+const CACHE = 'checkers-v26-research-r25';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-maskable.svg',
   './js/bootstrap.js', './js/main.js', './js/rules.js', './js/board.js', './js/history.js', './js/pdn.js',
   './js/storage.js', './js/themes.js', './js/toast.js', './js/export.js', './js/settings.js',
   './js/library.js', './js/openings.js', './js/gamesdb.js', './js/idb.js',
-  './js/ai.js', './js/models/rdg-eval.js', './js/verified-tablebase.js', './js/vendor/rd-engine.js', './data/rd-tb-123.gz', './data/rd-tb-4.gz', './js/ai-worker.js', './js/analysis-options.js', './js/analysis-cache.js', './js/move-quality.js', './js/review-facts.js', './js/game-review.js', './js/research-rules.js', './js/research-proof.js', './js/research-session.js', './js/research-knowledge.js', './js/research-ui.js', './js/research-worker.js', './js/master-index.js', './js/master-ui.js', './js/master-import-worker.js',
+  './js/ai.js', './js/models/rdg-eval.js', './js/verified-tablebase.js', './js/vendor/rd-engine.js', './data/rd-tb-123.gz', './data/rd-tb-4.gz', './js/ai-worker.js', './js/analysis-options.js', './js/analysis-cache.js', './js/move-quality.js', './js/review-facts.js', './js/game-review.js', './js/research-rules.js', './js/research-proof.js', './js/research-session.js', './js/research-knowledge.js', './js/research-ui.js', './js/research-worker.js', './js/research-host.js', './research-service.html', './js/master-index.js', './js/master-ui.js', './js/master-import-worker.js',
   './data/games.json', './data/openings.json', './data/manifest.json',
 ];
 self.addEventListener('install', (event) => {

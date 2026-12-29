@@ -88,3 +88,12 @@ test('raw long DTM data is available without altering legacy guard',()=>{
  assert.equal(tb.probeScore(p),null);
  assert.deepEqual(tablebaseBounds(p,initial(p),tb,gen(p).count).bounds,[0,1]);
 });
+
+test('research depth grows beyond legacy 52-ply horizon, independent of UI analysis preferences',async()=>{
+ const {researchHorizon,ResearchSession}=await import('../js/research-session.js');
+ assert.equal(researchHorizon(6),52);assert(researchHorizon(7)>52);assert.equal(researchHorizon(1000),126);
+ const s=fromPosition(pos('W:Wc3,a1,g1:Bd4,f6'));
+ const a=new ResearchSession([s],null,{depth:1,timeMs:1,lines:1,hashMb:1,evalModel:'rdg'});
+ const b=new ResearchSession([s],null,{depth:64,timeMs:20000,lines:10,hashMb:128,evalModel:'standard'});
+ assert.equal(a.store.max,b.store.max);assert.equal(a.store.maxBytes,b.store.maxBytes);assert.equal(a.lineKey(),b.lineKey());
+});

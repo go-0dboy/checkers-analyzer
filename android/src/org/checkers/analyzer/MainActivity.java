@@ -138,7 +138,7 @@ public final class MainActivity extends Activity {
         web.addJavascriptInterface(files, "CheckersAndroid");
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                return asset(r.getUrl(), r.getMethod());
+                return asset(MainActivity.this, r.getUrl(), r.getMethod());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
@@ -276,15 +276,15 @@ public final class MainActivity extends Activity {
         setContentView(layout);
     }
 
-    private static boolean local(Uri u) {
+    static boolean local(Uri u) {
         return "https".equals(u.getScheme()) && HOST.equals(u.getHost()) &&
             u.getPort() == -1 && u.getUserInfo() == null;
     }
-    private static WebResourceResponse denied(int code, String reason) {
+    static WebResourceResponse denied(int code, String reason) {
         return new WebResourceResponse("text/plain", "UTF-8", code, reason,
             Collections.emptyMap(), new ByteArrayInputStream(reason.getBytes(StandardCharsets.UTF_8)));
     }
-    private WebResourceResponse asset(Uri uri, String method) {
+    static WebResourceResponse asset(Context context, Uri uri, String method) {
         // A WebView may use content URIs for selected file inputs internally.
         if (!local(uri) || !"GET".equals(method)) return denied(403, "Forbidden");
         String path = uri.getPath();
@@ -299,7 +299,7 @@ public final class MainActivity extends Activity {
         else if (path.endsWith(".svg")) mime = "image/svg+xml";
         else if (path.endsWith(".gz")) mime = "application/gzip";
         try {
-            InputStream stream = getAssets().open("web" + path, android.content.res.AssetManager.ACCESS_STREAMING);
+            InputStream stream = context.getAssets().open("web" + path, android.content.res.AssetManager.ACCESS_STREAMING);
             Map<String,String> headers = new HashMap<>();
             headers.put("Cache-Control", "no-store");
             headers.put("X-Content-Type-Options", "nosniff");
@@ -337,6 +337,19 @@ public final class MainActivity extends Activity {
         private String filename, mime;
         private boolean pending;
 
+        @JavascriptInterface public boolean startResearch(String json) {
+            if(isFinishing()||isDestroyed())return false;
+            boolean ok=ResearchService.enqueue(MainActivity.this,json);
+            if(ok&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                runOnUiThread(()->{if(!isFinishing()&&!getPreferences(MODE_PRIVATE).getBoolean("research_notification_requested",false)){
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("research_notification_requested",true).apply();
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},103);
+                }});
+            }
+            return ok;
+        }
+        @JavascriptInterface public String researchStatus(){return ResearchService.status(MainActivity.this);}
+        @JavascriptInterface public void pauseResearch(){ResearchService.pauseJob();}
         @JavascriptInterface public void ready() {
             runOnUiThread(() -> {
                 if (web == null || recoveryShown) return;

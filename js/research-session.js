@@ -68,6 +68,9 @@ export function uniqueResearchMove(row){
  const v=row.bounds[0],choices=row.moves.filter(m=>m.bounds[0]===v&&m.bounds[1]===v);
  return choices.length===1&&row.moves.every(m=>m===choices[0]||m.bounds[1]<v)?choices[0]:null;
 }
+// Grow the proof horizon beyond the former artificial 52-ply cap.
+// 126 is the native position stack safety ceiling, not a user setting.
+export function researchHorizon(round){return [6,10,14,18,26,38,52,68,84,104,126][Math.min(10,Math.max(0,Math.trunc(round)||0))];}
 export class ResearchSession{
  constructor(states,saved=null,{maxRecords=30000,maxBytes=8*1024*1024}={}){
    this.roots=researchRoots(states);
@@ -96,7 +99,7 @@ export class ResearchSession{
  results(verify=false){return researchResults(this.roots,this.solver,verify);}
  step(ms=40){
    if(this.blocked||!this.candidates.length)return;
-   const start=performance.now(),end=start+ms,h=[6,10,14,18,26,38,52][Math.min(6,this.round)];
+   const start=performance.now(),end=start+ms,h=researchHorizon(this.round);
    let remaining=this.candidates.length,unresolved=false;
    while(performance.now()<end-1&&remaining-->0){
      const index=this.cursor%this.candidates.length,{r,m}=this.candidates[index];
