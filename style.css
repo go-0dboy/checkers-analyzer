@@ -1014,3 +1014,10 @@ body.compact .col-tab { padding: .3rem .55rem; }
 
 .review-mode-content {display:flex;flex-direction:column;gap:.35rem}
 .review-mode-content[hidden]{display:none}
+
+/* Game uses the existing compact toolbar and progress styling. */
+#bot-controls {width:100%;max-width:var(--board-size, 100%);gap:.45rem;padding:0 .25rem}
+#bot-controls[hidden]{display:none}
+.bot-status-wrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:.2rem}
+#bot-status{white-space:normal;overflow-wrap:anywhere}
+#bot-progress{width:100%;height:.35rem}

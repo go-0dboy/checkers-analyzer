@@ -1,4 +1,5 @@
 # Android R26 — research variations and lossless PDN round trips
+Historical release: research was removed in R27; PDN fixes remain.
 
 The ordinary review modes, grades and settings are unchanged. The separate
 research worker reports independently verified conclusions at pause/completion.

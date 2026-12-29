@@ -1,5 +1,5 @@
 /** Persistent worker: load verified bases once; only one active search. */
-import {analyzeProgressively,gradeFromAnalysis,reviewPosition} from './ai.js';
+import {analyze,analyzeProgressively,gradeFromAnalysis,reviewPosition} from './ai.js';
 import {initializeTablebase} from './verified-tablebase.js';
 let latest=null,running=false;
 const ready=initializeTablebase().then(()=>{self.postMessage({type:'ready'});return null;}).catch(err=>String(err?.message||err));
@@ -12,7 +12,10 @@ async function pump(){
      if(failure){self.postMessage({id:d.id,error:'Эндшпильные базы: '+failure});if(valid())latest=null;continue;}
      try{
        const progress=phase=>data=>{if(valid())self.postMessage({id:d.id,type:'progress',phase,...data});};
-       if(d.type==='review'){
+       if(d.type==='bot'){
+         const result=analyze(d.state,d.opts,null,progress('bot'));
+         if(valid())self.postMessage({id:d.id,result});
+       }else if(d.type==='review'){
          const review=reviewPosition(d.state,d.after,d.opts,progress('review'),d.playedMove,d.tacticalContext);
          if(valid())self.postMessage({id:d.id,review});
        }else{
@@ -33,6 +36,6 @@ async function pump(){
 self.onmessage=e=>{
  const d=e.data||{};
  if(d.type==='cancel'){latest=null;self.postMessage({type:'cancelAck',cancelId:d.cancelId});return;}
- if(!['analyze','review'].includes(d.type))return;
+ if(!['analyze','review','bot'].includes(d.type))return;
  latest=d;pump();
 };

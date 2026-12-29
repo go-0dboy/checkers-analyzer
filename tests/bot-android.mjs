@@ -1,0 +1,64 @@
+import {chromium} from 'playwright-core';
+import {readFile} from 'node:fs/promises';
+import {resolve,extname} from 'node:path';
+import assert from 'node:assert/strict';
+const root=resolve(process.argv[2]||'android/build/stage/web');
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip'};
+const csp="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+const browser=await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
+try{
+ const c=await browser.newContext({viewport:{width:390,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ await c.route('**/*',async r=>{
+  const u=new URL(r.request().url());if(u.origin!=='https://appassets.androidplatform.net')return r.abort();
+  try{const path=resolve(root,'.'+u.pathname);assert(path.startsWith(root+'/'));await r.fulfill({status:200,body:await readFile(path),headers:{'content-type':mime[extname(path)]||'application/octet-stream','content-security-policy':csp,'x-content-type-options':'nosniff'}});}catch{await r.fulfill({status:404,body:'Not found'});}
+ });
+ const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
+ await p.addInitScript(()=>{
+  localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',board:'ocean',analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:3,panels:{notation:true,analysis:true,review:true}}));
+  window.nativeReady=0;window.botJobs=[];window.liveJobs=0;const orig=Worker.prototype.postMessage;
+  Worker.prototype.postMessage=function(m,...args){if(m?.type==='bot')window.botJobs.push(m);if(m?.type==='analyze')window.liveJobs++;return orig.call(this,m,...args);};
+  window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},copy(s){window.copied=s;return true;},paste(){return window.copied||'';}};
+ });
+ await p.goto('https://appassets.androidplatform.net/index.html');await p.waitForFunction(()=>window.nativeReady===1);assert(!await p.evaluate(()=>window.nativeError));
+ assert.equal(await p.locator('#research-toggle').count(),0);
+ const menu=async(action,sub=null)=>{if(await p.locator('#menu-toggle').getAttribute('aria-expanded')!=='true')await p.locator('#menu-toggle').click();if(sub)await p.locator('[data-toggle="'+sub+'"]').click();await p.locator('[data-action="'+action+'"]').click();};
+ const count=()=>p.locator('#movelist .move').count();
+ const waitCount=n=>p.waitForFunction(n=>document.querySelectorAll('#movelist .move').length>=n,n,{timeout:40000});
+ await menu('play-wb','play-menu');assert(await p.locator('#mode-title').textContent()==='Игра с ботом');assert.equal(await count(),0);assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');
+ // white a3-b4 by two taps.
+ const sq=await p.evaluate(async()=>{const m=await import('/js/rules.js');return m.getLegalMoves(m.initialState())[0];});
+ await p.locator('#board .square[data-sq="'+sq.from+'"]').click();await p.locator('#board .square[data-sq="'+sq.to+'"]').click();await waitCount(2);
+ assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');assert.equal(await p.evaluate(()=>window.botJobs[0].state.turn),'b');
+ await menu('analyze');assert.equal(await p.locator('#mode-title').textContent(),'Анализ партии');assert.equal(await count(),2);
+ // Load a recorded game and start at a selected middle move, not the end.
+ await menu('load-clip','load-menu'); // clipboard currently empty -> manual paste modal
+ await p.locator('#pdn-text').fill('[Event "Test"]\n[Result "*"]\n\n1. a3-b4 b6-a5 2. c3-d4 *');
+ await p.locator('#pdn-apply').click();await waitCount(3);
+ await p.locator('[data-tab="notation-panel"]').first().click();await p.locator('#movelist .move').first().click();
+ const before=await p.evaluate(()=>window.botJobs.length);
+ // Black human, selected state black to move, no bot search until human move.
+ await menu('play-bw','play-menu');assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');
+ assert.equal(await p.evaluate(()=>window.botJobs.length),before);assert.equal(await count(),3);
+ // Switch to both bots from the same node. Confirm the first job is black
+ // and starts from ply 1; original three moves remain in the tree.
+ await menu('play-bb','play-menu');
+ await p.waitForFunction(n=>window.botJobs.length>n,before,{timeout:30000});
+ const job=await p.evaluate(n=>window.botJobs[n],before);assert.equal(job.state.plies,1);assert.equal(job.state.turn,'b');
+ await p.waitForFunction(n=>window.botJobs.length>=n+2,before,{timeout:40000});
+ await p.locator('#bot-pause').click();const paused=await count();await p.waitForTimeout(1200);assert.equal(await count(),paused);
+ assert.equal(await p.locator('#bot-pause').getAttribute('aria-label'),'Продолжить');
+ await menu('analyze');assert.equal(await p.locator('#mode-title').textContent(),'Анализ партии');assert.equal(await p.locator('#bot-controls').isVisible(),false);
+ assert((await p.locator('#movelist').textContent()).includes('c3-d4'));
+ assert.equal(await p.locator('[data-tab="review-panel"]').count(),1);
+ // Start directly from an unapplied setup with black to move.
+ await menu('setup');await p.locator('#btn-setup-initial').click();await p.locator('[data-turn-choice="b"]').click();
+ const setupBefore=await p.evaluate(()=>window.botJobs.length);
+ await menu('play-wb','play-menu');
+ await p.waitForFunction(n=>window.botJobs.length>n,setupBefore,{timeout:40000});
+ const setupJob=await p.evaluate(n=>window.botJobs[n],setupBefore);assert.equal(setupJob.state.turn,'b');assert.equal(setupJob.state.plies,1);
+ await p.waitForFunction(()=>document.querySelector('#bot-status').textContent==='Ваш ход',{},{timeout:40000});
+ assert.equal(await count(),1);
+ await p.screenshot({path:'/tmp/r27-game.png'});
+ assert.deepEqual(errors,[]);
+ console.log('PASS real worker, all three game modes, arbitrary selected position, original line, pause, ordinary review retained');
+}catch(e){throw e;}finally{await browser.close();}

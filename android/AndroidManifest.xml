@@ -1,20 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.checkers.analyzer.js" android:versionCode="26" android:versionName="0.4.2-android.26">
+    package="org.checkers.analyzer.js" android:versionCode="27" android:versionName="0.4.2-android.27">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <!-- Offline local calculation, no INTERNET or broad storage permission. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <application android:label="Шашечный анализатор JS" android:icon="@drawable/icon"
         android:theme="@style/AppTheme" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:supportsRtl="true">
-        <service android:name="org.checkers.analyzer.ResearchService" android:exported="false"
-            android:stopWithTask="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated time-limited offline draughts research with progress and pause"/>
-        </service>
         <activity android:name="org.checkers.analyzer.MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:resizeableActivity="true" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize">

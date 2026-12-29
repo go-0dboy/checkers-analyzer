@@ -337,19 +337,6 @@ public final class MainActivity extends Activity {
         private String filename, mime;
         private boolean pending;
 
-        @JavascriptInterface public boolean startResearch(String json) {
-            if(isFinishing()||isDestroyed())return false;
-            boolean ok=ResearchService.enqueue(MainActivity.this,json);
-            if(ok&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
-                runOnUiThread(()->{if(!isFinishing()&&!getPreferences(MODE_PRIVATE).getBoolean("research_notification_requested",false)){
-                    getPreferences(MODE_PRIVATE).edit().putBoolean("research_notification_requested",true).apply();
-                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},103);
-                }});
-            }
-            return ok;
-        }
-        @JavascriptInterface public String researchStatus(){return ResearchService.status(MainActivity.this);}
-        @JavascriptInterface public void pauseResearch(){ResearchService.pauseJob();}
         @JavascriptInterface public void ready() {
             runOnUiThread(() -> {
                 if (web == null || recoveryShown) return;

@@ -1,4 +1,5 @@
 # R25: background research (test build)
+Historical release: the experimental research feature was removed in R27.
 
 The Android installation now starts user-requested local research in a
 non-exported foreground service, not an Activity-bound Worker. The service

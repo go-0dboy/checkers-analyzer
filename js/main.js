@@ -33,6 +33,7 @@ import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARR
 import { gradeFromAnalysis } from './ai.js';
 import {formatOutcome,mergeAnalysisEvidence} from './review-facts.js';
 import { initGameReview,continuationHTML } from './game-review.js';
+import {BotGame,botTurn,playingStatus,lastMainNode,validMode} from './bot-game.js';
 import { initMasterUI } from './master-ui.js';
 import { lookupMaster, normalizedMove } from './master-index.js';
 
@@ -51,7 +52,8 @@ const boardUI = new BoardUI({
 const history = new GameHistory({ container: $('#movelist') });
 
 /* ── мутабельное состояние UI ── */
-let mode = 'analyze',arrowSource='analysis',previousAnalyzeTabs=null;
+let mode = 'analyze',arrowSource='analysis',previousAnalyzeTabs=null,previousPlayTabs=null;
+let playTip=null,playCommitting=false,playOwnGame=false;
 let reviewUI=null,masterUI=null,libraryUI=null;
 let selected = null;
 let activeHints = null;
@@ -87,14 +89,34 @@ function lostPieces(rootState, state, color) {
 }
 
 /* ── центральный цикл синхронизации ── */
-history.onChange = () => { selected = null; activeHints = null; pending = null; sync(); };
+const botGame=new BotGame({
+ node:()=>history.current,root:()=>history.root,tip:()=>playTip,options:()=>analysisPrefs(loadPrefs()),
+ onMove:move=>commitMove(move,true),
+ onStatus:({text,percent,paused})=>{
+   const label=$('#bot-status');if(label.textContent!==text)label.textContent=text;
+   $('#bot-progress').value=percent;
+   const button=$('#bot-pause'),name=paused?'Продолжить':'Пауза';
+   button.disabled=!!(playTip&&playingStatus(playTip).over);
+   if(button.getAttribute('aria-label')!==name){
+     button.setAttribute('aria-label',name);button.title=name;
+     button.innerHTML=paused?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 5 12 7-12 7z"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5v14M15 5v14"/></svg>';
+     if(mode==='play')renderAnalyze();
+   }
+ }
+});
+const currentStatus=()=>mode==='play'?playingStatus(history.current):getGameStatus(history.currentState);
+history.onChange = () => { if(mode==='play'&&playCommitting)playTip=history.current; selected = null; activeHints = null; pending = null; sync(); };
 
 function sync() {
   stopAutoCapture(); stopAutoStart();
   applyModeVisibility();
   if (mode === 'setup') { syncSetup(); drawAiArrow(); return; }
   const state = history.currentState;
-  const status = getGameStatus(state);
+  const status = currentStatus();
+  if(mode==='play'&&playTip===history.current&&status.over){
+    const result=status.winner==='w'?'1-0':status.winner==='b'?'0-1':'1/2-1/2';
+    if(playOwnGame&&playTip===lastMainNode(history.root))gameHeaders.Result=result;else if(history.current.move){const comment='Игра с ботом: '+result+' ('+status.reason+')';if(!history.current.commentsAfter.includes(comment)){history.current.commentsAfter.push(comment);history.render();}}
+  }
   selected = null; activeHints = null; pending = null;
   renderAnalyze(history.lastMove);
   drawAiArrow();
@@ -103,11 +125,12 @@ function sync() {
   $('#board').classList.toggle('game-over', status.over);
   reviewUI?.navigate();
   scheduleAnalysis();
+  if(mode==='play')botGame.update();
 }
 function renderAnalyze(lastMove = history.lastMove) {
   const state = history.currentState;
-  const status = getGameStatus(state);
-  const legal = status.over ? [] : getLegalMoves(state);
+  const status = currentStatus();
+  const legal = status.over || mode==='play'&&!botGame.canHuman() ? [] : getLegalMoves(state);
   boardUI.render(state, { lastMove, selected, hints: activeHints, movable: new Set(legal.map((m) => m.from)) });
 }
 function syncNav() {
@@ -118,7 +141,7 @@ function syncNav() {
   $('#btn-end').disabled = inSetup || !history.canForward;
   const atRoot = history.current === history.root;
   const cbtn = $('#btn-comment'); if (cbtn) cbtn.disabled = inSetup || atRoot;
-  const dbtn = $('#btn-delete-move'); if (dbtn) dbtn.disabled = inSetup || atRoot;
+  const dbtn = $('#btn-delete-move'); if (dbtn) dbtn.disabled = inSetup || atRoot || mode==='play';
 }
 
 /* ── видимость и раскладка (вкладки, рейки, компакт) ── */
@@ -138,17 +161,17 @@ const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 
 const TAB_ICON = { meta: 'П', notation: 'Н', library: 'Б', openings: 'Д', gamesdb: 'БЗ', analysis: 'А', review: 'Р', setupTags: 'Т' };
 
 function applyModeVisibility() {
-  const setup = mode === 'setup';
+  const setup = mode === 'setup', play=mode==='play';
   const show = getPanelPrefs();
   const vis = {
     'setup-meta-panel': setup && show.setupTags,
-    'meta-panel': !setup && show.meta,
-    'notation-panel': !setup && show.notation,
-    'library-panel': !setup && show.library,
-    'openings-panel': !setup && show.openings,
-    'gamesdb-panel': !setup && show.gamesdb,
-    'analysis-panel': !setup && show.analysis !== false,
-    'review-panel': !setup && show.review !== false,
+    'meta-panel': !setup && !play && show.meta,
+    'notation-panel': play || !setup && show.notation,
+    'library-panel': !setup && !play && show.library,
+    'openings-panel': !setup && !play && show.openings,
+    'gamesdb-panel': !setup && !play && show.gamesdb,
+    'analysis-panel': !setup && !play && show.analysis !== false,
+    'review-panel': !setup && !play && show.review !== false,
   };
   for (const [id, v] of Object.entries(vis)) {
     const el = document.getElementById(id); if (!el) continue;
@@ -162,10 +185,12 @@ function applyModeVisibility() {
   $('#player-top').hidden = setup || !show.players;
   $('#player-bottom').hidden = setup || !show.players;
   $('#controls').hidden = setup;
+  $('#bot-controls').hidden=!play;
   document.body.classList.add('compact');
   document.body.classList.toggle('no-coordinates',loadPrefs().showCoordinates===false);
-  $('#mode-title').textContent=setup?'Расстановка позиции':'Анализ партии';
+  $('#mode-title').textContent=setup?'Расстановка позиции':play?'Игра с ботом':'Анализ партии';
   document.body.classList.toggle('setup-mode',setup);
+  document.body.classList.toggle('play-mode',play);
   document.body.classList.toggle('players-visible',!setup&&show.players);
   applyLayout();
 }
@@ -255,7 +280,7 @@ function syncPlayerBars() {
   const inSetup = mode === 'setup';
   const state = inSetup ? { board: setupBoard, turn: setupTurn, plies: 0 } : history.currentState;
   const rootState = history.root.state;
-  const status = inSetup ? { over: false, winner: null, reason: null } : getGameStatus(state);
+  const status = inSetup ? { over: false, winner: null, reason: null } : currentStatus();
   const mustCapture = !inSetup && !status.over && hasMandatoryCapture(state);
   const topColor = boardUI.flipped ? WHITE : BLACK, botColor = opposite(topColor);
   configureBar($('#player-top'), topColor, state, rootState, { over: status.over, winner: status.winner, reason: status.reason, active: !inSetup && !status.over && state.turn === topColor, mustCapture: mustCapture && state.turn === topColor });
@@ -265,7 +290,7 @@ function syncPlayerBars() {
 function configureBar(barEl, color, state, rootState, ctx) {
   barEl.querySelector('.player-disc').className = 'player-disc ' + (color === WHITE ? 'disc-white' : 'disc-black');
   const nm = color === WHITE ? gameHeaders.White : gameHeaders.Black;
-  barEl.querySelector('.player-name').textContent = isReal(nm) ? nm : (color === WHITE ? 'Белые' : 'Чёрные');
+  barEl.querySelector('.player-name').textContent = mode==='play'?(botTurn(botGame.mode,color)?'Бот':'Человек')+' · '+(color===WHITE?'Белые':'Чёрные'):isReal(nm) ? nm : (color === WHITE ? 'Белые' : 'Чёрные');
   const extra = [gameHeaders.Event, gameHeaders.Site,
     isReal(gameHeaders.Round) ? 'Тур ' + gameHeaders.Round : '', gameHeaders.Date]
     .filter((v) => isReal(v)).join(' · ');
@@ -299,6 +324,7 @@ function configureBar(barEl, color, state, rootState, ctx) {
 boardUI.on('squareclick', ({ sq }) => { if (mode === 'setup') { paintSetup(sq); return; } handleSquareClick(sq); });
 boardUI.on('dragdrop', ({ from, to }) => { if (mode === 'setup') return; handleDragDrop(from, to); });
 function handleSquareClick(sq) {
+  if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
   const state = history.currentState;
   if (getGameStatus(state).over) return;
@@ -324,6 +350,7 @@ function handleSquareClick(sq) {
   selected = null; activeHints = null; renderAnalyze();
 }
 function handleDragDrop(from, to) {
+  if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
   if(getGameStatus(history.currentState).over)return;
   if (pending) {
@@ -419,7 +446,13 @@ function maybeAutoStart() {
     maybeAutoCapture();
   }, autoDelay());
 }
-function commitMove(move) { if(getGameStatus(history.currentState).over)return; selected = null; activeHints = null; history.addMove(move); maybeAutoStart(); }
+function commitMove(move,fromBot=false) {
+ if(currentStatus().over||mode==='play'&&(!fromBot&&!botGame.canHuman()||fromBot&&!botTurn(botGame.mode,history.currentState.turn)))return;
+ selected=null;activeHints=null;
+ playCommitting=mode==='play';
+ try{history.addMove(move);}finally{playCommitting=false;}
+ maybeAutoStart();
+}
 function renderPending() {
   const display = cloneState(pending.midState);
   for (const c of pending.captures) display.board[c] = null;
@@ -430,6 +463,7 @@ function renderPending() {
 /* ── расстановка позиции ── */
 function enterSetup() {
   if(mode==='setup')return;
+  if(mode==='play')leavePlay(false);
   previousAnalyzeTabs=[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab];
   clearTimeout(aiTimer);aiSeq++;stopSearch();lastAi.result=null;lastAi.grade=null;drawAiArrow();
   mode = 'setup';
@@ -511,16 +545,18 @@ async function loadFenFromClipboard() {
 }
 
 $('#btn-setup-cancel').addEventListener('click', () => { gameHeaders = headersSnapshot ? { ...headersSnapshot } : {}; exitSetup(); });
-$('#btn-setup-apply').addEventListener('click', () => {
+function applySetupPosition(){
   const hasWhite = setupBoard.some((p) => p && colorOf(p) === WHITE);
   const hasBlack = setupBoard.some((p) => p && colorOf(p) === BLACK);
-  if (!hasWhite || !hasBlack) { showToast('На доске нужны шашки обоих цветов', 'error'); return; }
-  if(['w','b'].some(c=>setupBoard.filter(p=>p&&colorOf(p)===c).length>12)){showToast('У каждого цвета не более 12 шашек','error');return;}
+  if (!hasWhite || !hasBlack) { showToast('На доске нужны шашки обоих цветов', 'error'); return false; }
+  if(['w','b'].some(c=>setupBoard.filter(p=>p&&colorOf(p)===c).length>12)){showToast('У каждого цвета не более 12 шашек','error');return false;}
   collectSetupMetaFields();
   if(setupTurn!==history.currentState.turn||setupBoard.some((p,i)=>p!==history.currentState.board[i]))history.reset(createState(setupBoard, setupTurn));
   exitSetup();
   showToast(`Позиция применена — ход ${setupTurn === WHITE ? 'белых' : 'чёрных'}`);
-});
+  return true;
+}
+$('#btn-setup-apply').addEventListener('click', applySetupPosition);
 
 /* ── паспорт тегов в расстановке ── */
 const SAVE_FIELDS = [['event', 'Event'], ['site', 'Site'], ['white', 'White'], ['black', 'Black'], ['date', 'Date'], ['round', 'Round']];
@@ -680,6 +716,7 @@ const commentModal = $('#comment-modal'), commentText = $('#comment-text');
 let commentTarget = null;
 history.onEditComment = ({ node, phase, index }) => openCommentModal(node, phase, index);
 function openCommentModal(node, phase, index) {
+  if(mode==='play')pausePlay();
   if (!node || node === history.root) return;
   const arr = phase === 'before' ? node.commentsBefore : node.commentsAfter;
   commentTarget = { node, phase, index };
@@ -736,7 +773,7 @@ function updateAnnButtons() {
   });
 }
 $('#btn-delete-move').addEventListener('click', () => {
-  if (history.current === history.root) return;
+  if (history.current === history.root||mode==='play') return;
   const extra = history.subtreeSize(history.current) - 1;
   if (extra > 0) {
     const msg = `Удалить ход вместе с продолжением ветки (ещё ${extra} ${plural(extra, ['ход', 'хода', 'ходов'])})?`;
@@ -748,7 +785,8 @@ $('#btn-delete-move').addEventListener('click', () => {
 /* ── загрузка/сохранение PDN ── */
 function loadPDNText(text,{restore=false}={}) {
   const parsed = parsePDN(text);
-  if(!restore)try{localStorage.removeItem(RESEARCH_GAME);}catch{}
+  if(mode==='play')leavePlay(false);
+  if(!restore)try{localStorage.removeItem(LEGACY_RESEARCH_GAME);}catch{}
   setCaptureSep(parsed.headers.GameType?sepForGameType(parsed.headers.GameType):':');
   gameHeaders = {...parsed.headers};
   if(parsed.result)gameHeaders.Result=parsed.result;
@@ -784,11 +822,36 @@ async function loadSelectedGame(pdn,ply,source){
  }catch(e){showToast(e.message,'error');return false;}
 }
 function currentPDN() { return generatePDN(history, gameHeaders); }
-const RESEARCH_GAME='ru-checkers-analyzer:research-game';
-function retainResearchGame(){
-  try{localStorage.setItem(RESEARCH_GAME,currentPDN());}
-  catch{showToast('Нельзя сохранить рабочую копию исследования. Сохраните PDN в файл.','error');}
+// Migrate a previously backed-up R26 game once, without the research UI.
+const LEGACY_RESEARCH_GAME='ru-checkers-analyzer:research-game';
+function leavePlay(refresh=true){
+ if(mode!=='play')return;
+ botGame.stop();mode='analyze';playTip=null;playOwnGame=false;
+ if(previousPlayTabs){[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab]=previousPlayTabs;previousPlayTabs=null;}
+ if(refresh)sync();
 }
+function startPlay(kind){
+ if(!validMode(kind))return;
+ if(mode==='setup'&&!applySetupPosition())return;
+ if(mode!=='play')previousPlayTabs=[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab];
+ reviewUI?.stop();stopLiveForReview();
+ // Keep the entire tree: starting at any node, even in a variation,
+ // plays a continuation from this position, never discards the game.
+ playTip=history.current;playOwnGame=mode==='play'?playOwnGame:history.isEmpty;
+ botGame.start(kind);mode='play';
+ if(playOwnGame&&history.isEmpty){gameHeaders={...gameHeaders,White:botTurn(kind,'w')?'Бот':'Человек',Black:botTurn(kind,'b')?'Бот':'Человек',Result:'*'};}
+ if(kind==='bw'&&!boardUI.flipped||kind==='wb'&&boardUI.flipped)flipBoard();
+ $('#side-right').dataset.activeTab='notation-panel';$('#side-left').dataset.activeTab='notation-panel';
+ sync();syncMetaPanel();
+}
+function pausePlay(){if(mode!=='play')return;stopAutoCapture();stopAutoStart();pending=null;botGame.pause();}
+$('#bot-pause').addEventListener('click',()=>{
+ if(mode!=='play')return;
+ if(botGame.paused){if(playTip&&history.current!==playTip)history.goToNode(playTip);botGame.resume();}
+ else pausePlay();
+ sync();
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pausePlay();});
 
 /* ── меню и команды ── */
 function closeAllSubmenus() { document.querySelectorAll('.menu-group.open').forEach((g) => g.classList.remove('open')); }
@@ -820,9 +883,11 @@ document.addEventListener('app:gdb-add', () => { pendingSave = 'gdb'; openSaveMo
 document.addEventListener('app:settings', () => { applyLayout(); sync(); });
 async function runAction(action) {
   switch (action) {
-    case 'analyze': if (mode === 'setup') {gameHeaders=headersSnapshot?{...headersSnapshot}:gameHeaders;exitSetup();} break;
+    case 'analyze': if(mode==='play'){leavePlay();break;} if (mode === 'setup') {gameHeaders=headersSnapshot?{...headersSnapshot}:gameHeaders;exitSetup();} break;
     case 'setup': enterSetup(); break;
+    case 'play-wb': case 'play-bw': case 'play-bb': startPlay(action.slice(5));break;
     case 'load-file': {
+      if(mode==='play')pausePlay();
       let text;
       try { text = await pickAndReadFile($('#file-input')); } catch (err) { showToast(err.message, 'error'); break; }
       if (text === null) break;
@@ -830,16 +895,20 @@ async function runAction(action) {
       break;
     }
     case 'load-clip': {
+      if(mode==='play')pausePlay();
       let text;
       try { text = await readTextFromClipboard(); } catch { showToast('Нет доступа к буферу — вставьте PDN вручную', 'error', 3600); openPasteModal(); break; }
       try { loadPDNText(text); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text); }
       break;
     }
-    case 'save-file': pendingSave = 'file'; openSaveModal(); break;
-    case 'save-clip': pendingSave = 'clip'; openSaveModal(); break;
+    case 'save-file': if(mode==='play')pausePlay(); pendingSave = 'file'; openSaveModal(); break;
+    case 'save-clip': if(mode==='play')pausePlay(); pendingSave = 'clip'; openSaveModal(); break;
     case 'new-game':
       if (mode === 'setup') { mode = 'analyze'; boardUI.setSetupMode(false); }
-      gameHeaders = {}; try{localStorage.removeItem(RESEARCH_GAME);}catch{} setCaptureSep(':'); history.reset(initialState()); syncMetaPanel();
+      const kind=mode==='play'?botGame.mode:null;
+      if(kind){botGame.stop();mode='analyze';playTip=null;playOwnGame=false;}
+      gameHeaders = {}; try{localStorage.removeItem(LEGACY_RESEARCH_GAME);}catch{} setCaptureSep(':'); history.reset(initialState()); syncMetaPanel();
+      if(kind)startPlay(kind);
       showToast('Новая партия — ход белых'); break;
   }
 }
@@ -859,7 +928,7 @@ function flipBoard() {
 }
 
 $('#btn-flip').addEventListener('click', flipBoard);
-$('#btn-new').addEventListener('click', () => { if (!history.isEmpty && !confirm('Начать новую партию? Текущие ходы будут сброшены.')) return; runAction('new-game'); });
+$('#btn-new').addEventListener('click', () => { if(mode==='play')pausePlay(); if (!history.isEmpty && !confirm('Начать новую партию? Текущие ходы будут сброшены.')) return; runAction('new-game'); });
 window.addEventListener('keydown', (e) => {
   if (!modal.hidden || !saveModal.hidden || !commentModal.hidden) { if (e.key === 'Escape') { closeModal(); closeSaveModal(); closeCommentModal(); } return; }
   if (e.target.closest('textarea, input')) return;
@@ -934,7 +1003,7 @@ function ensureAi(){
  }catch{aiWorker=null;}
  return aiWorker;
 }
-document.addEventListener('app:settings-open',()=>{settingsOpen=true;aiSeq++;stopSearch();});
+document.addEventListener('app:settings-open',()=>{if(mode==='play')pausePlay();settingsOpen=true;aiSeq++;stopSearch();});
 document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();});
 function decorateGrade(g,before,move){
  if(!g)return g;
@@ -1002,7 +1071,7 @@ function scheduleAnalysis(force=false){
   if(lastOptionKey!==null&&lastOptionKey!==ok)reviewUI?.deactivate();
   lastOptionKey=ok;
   if(settingsOpen)return;
-  if(mode==='setup'||$('#analysis-panel')?.hidden||!opts.enabled){
+  if(mode!=='analyze'||$('#analysis-panel')?.hidden||!opts.enabled){
     if($('#analysis-body'))$('#analysis-body').textContent='Анализ отключён или панель скрыта';
     return;
   }
@@ -1052,7 +1121,7 @@ function scheduleAnalysis(force=false){
 }
 function doAnalysis(id,job,attempt=0){
   if(id!==aiSeq)return;
-  const body=$('#analysis-body');if(!body||settingsOpen||mode==='setup'||$('#analysis-panel')?.hidden)return;
+  const body=$('#analysis-body');if(!body||settingsOpen||mode!=='analyze'||$('#analysis-panel')?.hidden)return;
   const {state,parent,opts,gradeOpts,pkey,gkey,skip,needGrade}=job;
   pendingFen=positionKey(state);pendingKeys={position:pkey,grade:gkey};
   if(ensureAi()){
@@ -1112,6 +1181,7 @@ $('#analysis-body')?.addEventListener('click',(e)=>{
   }
 });
 function playAiMove(mv) {
+  if(mode!=='analyze')return;
   const state = history.currentState;
   if (getGameStatus(state).over) return;
   const candidates = getLegalMoves(state).filter((m) => m.from === mv.from && m.to === mv.to);
@@ -1132,7 +1202,7 @@ function drawAiArrow() {
   const boardEl = $('#board'),prefs=loadPrefs();
   const live=!reviewUI?.busy&&!$('#analysis-panel')?.hidden&&prefs.analysisOn!==false;
   const reviewing=!$('#review-panel')?.hidden;
-  if(mode==='setup'||prefs.aiArrow===false||(!live&&!reviewing)){svg.replaceChildren();svg.style.display='none';return;}
+  if(mode!=='analyze'||prefs.aiArrow===false||(!live&&!reviewing)){svg.replaceChildren();svg.style.display='none';return;}
   // The blue arrow is the recorded *next* half-move from the position on
   // screen, not the move that produced this position or a variation.
   const node=history.current,line=mainLine(history.root),idx=line.indexOf(node);
@@ -1194,7 +1264,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onNotation:()=>{retainResearchGame();showToast('Результаты исследования добавлены в нотацию');},onResearchStart:retainResearchGame,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
@@ -1211,7 +1281,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   // If the Activity was closed, bring back exactly the researched game,
   // including pre-existing and previously merged variations. Never replace
   // a game already opened in the current Activity.
-  try{const saved=localStorage.getItem(RESEARCH_GAME);if(saved&&history.isEmpty)loadPDNText(saved,{restore:true});}catch{}
+  try{const saved=localStorage.getItem(LEGACY_RESEARCH_GAME);if(saved&&history.isEmpty){loadPDNText(saved,{restore:true});localStorage.removeItem(LEGACY_RESEARCH_GAME);}}catch{}
   const native=globalThis.CheckersAndroid;
   if(native)document.documentElement.classList.add('android-app');
   // Paint only after final layout, no detached panels or delayed fade-in.

@@ -8,7 +8,6 @@ out.mkdir(parents=True, exist_ok=True)
 for path in ("js", "data", "icons"):
     shutil.copytree(root / path, out / path, dirs_exist_ok=True)
 shutil.copy2(root / "style.css", out)
-shutil.copy2(root / "research-service.html", out)
 shutil.copy2(root / "LICENSE", out / "LICENSE.txt")
 # Serve raw data under the same asset paths; APK itself compresses them.
 # Avoid requiring DecompressionStream on older Android WebView versions.
