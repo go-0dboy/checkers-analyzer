@@ -17,7 +17,9 @@ try{
   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',board:'ocean',analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:3,panels:{notation:true,analysis:true,review:true}}));
   window.nativeReady=0;window.botJobs=[];window.liveJobs=0;const orig=Worker.prototype.postMessage;
   Worker.prototype.postMessage=function(m,...args){if(m?.type==='bot')window.botJobs.push(m);if(m?.type==='analyze')window.liveJobs++;return orig.call(this,m,...args);};
-  window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},copy(s){window.copied=s;return true;},paste(){return window.copied||'';}};
+  window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},copy(s){window.copied=s;return true;},paste(){return window.copied||'';},
+  begin(){window.savedChunks=[];return true;},append(s){window.savedChunks.push(s);return true;},
+  finish(){window.savedFile=new TextDecoder().decode(Uint8Array.from(window.savedChunks.flatMap(s=>Array.from(atob(s),c=>c.charCodeAt(0)))));queueMicrotask(()=>window.__checkersSaveFinished('saved'));return true;},abort(){}};
  });
  await p.goto('https://appassets.androidplatform.net/index.html');await p.waitForFunction(()=>window.nativeReady===1);assert(!await p.evaluate(()=>window.nativeError));
  assert.equal(await p.locator('#research-toggle').count(),0);
@@ -59,6 +61,37 @@ try{
  await p.waitForFunction(()=>document.querySelector('#bot-status').textContent==='Ваш ход',{},{timeout:40000});
  assert.equal(await count(),1);
  await p.screenshot({path:'/tmp/r27-game.png'});
+ // Resume a real imported unfinished main line, finish the forced win,
+ // and exercise both actual export buttons and the PDN importer.
+ const load=async text=>{
+  await p.evaluate(t=>window.copied=t,text);await menu('load-clip','load-menu');
+  await p.waitForFunction(()=>document.querySelector('#mode-title').textContent==='Анализ партии');
+ };
+ const save=async expected=>{
+  await menu('save-clip','save-menu');
+  assert.equal(await p.locator('#save-f-result').inputValue(),expected);
+  await p.locator('#save-apply').click();await p.waitForFunction(()=>document.querySelector('#save-modal').hidden);
+  const clip=await p.evaluate(()=>window.copied);
+  await menu('save-file','save-menu');
+  assert.equal(await p.locator('#save-f-result').inputValue(),expected);
+  await p.locator('#save-apply').click();await p.waitForFunction(()=>document.querySelector('#save-modal').hidden);
+  assert.equal(await p.evaluate(()=>window.savedFile),clip);
+  const parsed=await p.evaluate(async text=>{const {parsePDN}=await import('/js/pdn.js');const p=parsePDN(text);return {result:p.result,headers:p.headers,skipped:p.skipped};},clip);
+  assert.equal(parsed.result,expected);assert.equal(parsed.headers.Result,expected);assert.equal(parsed.skipped.length,0);
+  return clip;
+ };
+ const prefix='[SetUp "1"]\n[FEN "b:W22,29,32:B11,14"]\n';
+ const finish=async()=>{await menu('play-bb','play-menu');await p.waitForFunction(()=>document.querySelector('#bot-status').textContent==='Победа белых');};
+ await load(prefix+'[Result "*"]\n\n1... c5-d4 *');await p.locator('#btn-end').click();await finish();
+ const finished=await save('1-0');assert.match(finished,/c3:e5:g7/);assert.match(finished,/1-0\s*$/);
+ // A recorded result is never rewritten, even if the bot plays on.
+ await load(prefix+'[Result "1/2-1/2"]\n\n1... c5-d4 1/2-1/2');await p.locator('#btn-end').click();await finish();
+ assert.match(await save('1/2-1/2'),/Игра с ботом: 1-0/);
+ // A win on a variation must not finish the original unfinished main line.
+ await load(prefix+'[Result "*"]\n\n1... c5-b4 (1... c5-d4) *');
+ await p.locator('#movelist .move').filter({hasText:'c5-d4'}).click();await finish();
+ const branch=await save('*');assert.match(branch,/Игра с ботом: 1-0/);assert.match(branch,/c5-b4/);
+
  assert.deepEqual(errors,[]);
  console.log('PASS real worker, all three game modes, arbitrary selected position, original line, pause, ordinary review retained');
 }catch(e){throw e;}finally{await browser.close();}

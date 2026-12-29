@@ -115,7 +115,15 @@ function sync() {
   const status = currentStatus();
   if(mode==='play'&&playTip===history.current&&status.over){
     const result=status.winner==='w'?'1-0':status.winner==='b'?'0-1':'1/2-1/2';
-    if(playOwnGame&&playTip===lastMainNode(history.root))gameHeaders.Result=result;else if(history.current.move){const comment='Игра с ботом: '+result+' ('+status.reason+')';if(!history.current.commentsAfter.includes(comment)){history.current.commentsAfter.push(comment);history.render();}}
+    // An unfinished imported main line can be completed by the bot, too.
+    // Never replace a recorded result or attribute a side-variation result
+    // to the original game. Use history-aware status (including repetition).
+    if(playTip===lastMainNode(history.root)&&(!gameHeaders.Result||gameHeaders.Result==='*'||gameHeaders.Result===result)){
+      if(gameHeaders.Result!==result){gameHeaders.Result=result;syncMetaPanel();}
+    }else if(history.current.move){
+      const comment='Игра с ботом: '+result+' ('+status.reason+')';
+      if(!history.current.commentsAfter.includes(comment)){history.current.commentsAfter.push(comment);history.render();}
+    }
   }
   selected = null; activeHints = null; pending = null;
   renderAnalyze(history.lastMove);
