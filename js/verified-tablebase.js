@@ -3,6 +3,7 @@ import rd from './vendor/rd-engine.js';
 const SMALL_HASH='b4c04e8ad1035283b5725ab9a3a4fbea0d3bfbedf875f65b41d7f9768c679c40';
 const COMPACT4_HASH='638a2aa3787322e67563c1b8a019ae0aca18b6139d866c5cc2f93b8afa792663';
 const DENSE4_HASH='cab301268a13f1647cc52a4bcd6ef4d79d5d0c1d8611636be5e5baa594aea757';
+export const TB_ID='ru64-r3:'+SMALL_HASH+':'+DENSE4_HASH;
 const offsets=[0,0,256,16128];
 const C=Array.from({length:33},()=>new Uint32Array(5));
 for(let n=0;n<=32;n++){C[n][0]=1;for(let k=1;k<=Math.min(n,4);k++)C[n][k]=(n?C[n-1][k-1]+C[n-1][k]:0);}
@@ -64,12 +65,16 @@ export function decodeCompact4(code){
 }
 export const verifiedTablebase={
   maxPieces:4,
-  probeScore(position,ply=0){
+  probeRaw(position){
     const n=rd.popcount(position.allPieces());if(!n||n>4)return null;
     const ix=slot(position,n);let wdl,dtm;
     if(n<=3){if(!small)return null;const v=small[offsets[n]+ix];if(v===255||v===undefined)return null;wdl=(v>>>6)-1;dtm=v&63;}
     else if(compact4){const record=decodeCompact4(compact4[ix]);if(!record)return null;({wdl,dtm}=record);}
     else {if(!dense4)return null;const off=64+ix*3,code=dense4.getUint8(off);if(code<2||code>4)return null;wdl=code-3;dtm=dense4.getUint16(off+1,true);}
+    return {wdl,dtm};
+  },
+  probeScore(position,ply=0){
+    const raw=verifiedTablebase.probeRaw(position);if(!raw)return null;const {wdl,dtm}=raw;
     if(wdl===0)return {score:0,wdl,dtm};
     if(wdl===-1&&dtm===0)return {score:-100000+ply,wdl,dtm};
     if(dtm>30-position.reversiblePly)return null;

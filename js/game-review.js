@@ -1,3 +1,4 @@
+import {initResearchUI} from './research-ui.js';
 import {mainLine,reviewKey,positionKey} from './analysis-cache.js';
 import {idbGet,idbPut,idbBulkPut} from './idb.js';
 import {isError,visibleGrade,classifyMove,stabilizeGrade} from './move-quality.js';
@@ -196,7 +197,7 @@ export function reviewText(g,turn){
 export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect,onExamples,onAlternative,beforeRun,onBoardUpdate}){
  const panel=$('#review-panel'),list=$('#review-list'),progress=$('#review-progress'),summary=$('#review-summary');
  let report=null,nodes=[],running=false,worker=null,request=0,generation=0,persistKey=null,active=false;
- let pendingReject=null,stage=null,loading=false,starting=false,lastSelected=null;
+ let pendingReject=null,stage=null,loading=false,starting=false,lastSelected=null,research=null;
  const optsFor=mode=>reviewOptions(getOptions(),mode);
  const setProgress=(done,total,n=0)=>{
    progress.max=Math.max(1,total);progress.value=done;
@@ -255,15 +256,15 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  function controls(){
    const errors=(report?.rows||[]).some(x=>isError(x?.grade));
-   $('#review-pause').disabled=!running;$('#review-run').disabled=running||loading||history.isEmpty;
-   $('#review-detail').disabled=running||loading||history.isEmpty;$('#review-deep').disabled=running||loading||history.isEmpty;
+   $('#review-pause').disabled=!running;$('#review-run').disabled=running||loading||!!research?.busy||history.isEmpty;
+   $('#review-detail').disabled=running||loading||!!research?.busy||history.isEmpty;$('#review-deep').disabled=running||loading||!!research?.busy||history.isEmpty;
    $('#review-next-error').disabled=!errors;$('#review-next-error').hidden=!errors;
  }
  function draw(){
    const rows=report?.rows||[];
    const expanded=new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.pvKey));
    list.innerHTML=rows.map((r,i)=>rowHTML(r,i,expanded)).join('');
-   drawSummary();syncSelection();onBoardUpdate?.();controls();
+   drawSummary();syncSelection();onBoardUpdate?.();controls();research?.sync(false);
    if(report?.complete&&!list.children.length)list.innerHTML='<div class="lib-empty">Нет ходов отмечаемых категорий</div>';
  }
  function drawRow(i){
@@ -276,7 +277,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
      else {list.querySelector('.lib-empty')?.remove();const after=[...list.children].find(el=>Number(el.dataset.reviewGroup)>i);list.insertBefore(newRow,after||null);}
    }else existing?.remove();
    if(nodes[i+1])history.updateReviewGrade(nodes[i+1],report.rows[i]?.grade||null);
-   drawSummary();syncSelection();onBoardUpdate?.();controls();
+   drawSummary();syncSelection();onBoardUpdate?.();controls();research?.sync(false);
  }
  async function load(mode,write=false,allowSeeds=true){
    const token=++generation;
@@ -347,7 +348,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    onUpdate();
  }
  async function run(mode){
-   if(running||loading||history.isEmpty)return;
+   if(running||loading||research?.busy||history.isEmpty)return;
    loading=true;starting=true;stopLive();$('#review-progress-label').textContent='Подготовка разбора';draw();let loaded=false;const root=history.root;
    try{await beforeRun?.();if(history.root===root)loaded=await load(mode,true);}catch(e){$('#review-progress-label').textContent='Ошибка: '+e.message;}finally{loading=false;starting=false;draw();}
    if(!loaded||!belongs()||report.complete){onUpdate();return;}
@@ -413,6 +414,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    }
    mark();draw();
  }
+ research=initResearchUI({history,stopLive,onUpdate,onSelect,ordinaryBusy:()=>running||loading,onBusy:()=>{controls();onBoardUpdate?.();}});
  $('#review-run').addEventListener('click',()=>run('quick'));
  $('#review-detail').addEventListener('click',()=>run('detail'));
  $('#review-deep').addEventListener('click',()=>run('deep'));
@@ -420,10 +422,10 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  $('#review-next-error').addEventListener('click',nextError);
  list.addEventListener('click',e=>{const chain=e.target.closest('[data-review-best-tactic]');if(chain){const i=Number(chain.dataset.reviewBestTactic),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g?.bestTactic?.pv)onAlternative?.(nodes[i],g.bestTactic.pv);return;}const refutation=e.target.closest('[data-review-refutation]');if(refutation){const i=Number(refutation.dataset.reviewRefutation),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g){const pv=reviewText(g,nodes[i].state.turn).refutation;if(pv)onAlternative?.(nodes[i],pv);}return;}const alt=e.target.closest('[data-review-alternative]');if(alt){const i=Number(alt.dataset.reviewAlternative),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g)onAlternative?.(nodes[i],g.bestPV||g.bestSan);return;}const ref=e.target.closest('[data-review-examples]');if(ref){const i=Number(ref.dataset.reviewExamples);if(belongs()&&nodes[i])onExamples?.(nodes[i],report.rows[i].grade.bestSan);return;}const el=e.target.closest('[data-review-index]');if(el)select(Number(el.dataset.reviewIndex));});
  return {
-   open, nextError, get running(){return running;},get busy(){return starting||running;},
-   navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
+   open, nextError, get running(){return running;},get busy(){return starting||running||!!research?.busy;},
+   navigate(){research?.navigate();if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
    lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===22&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
-   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===22&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
+   boardMoves(node){if(research?.visible)return research.boardMoves(node);if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===22&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
    deactivate(){active=false;},
    resetForEvaluator(){running=false;stage=null;generation++;releaseWorker();pendingReject?.(new Error('evaluator changed'));pendingReject=null;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);},
  };

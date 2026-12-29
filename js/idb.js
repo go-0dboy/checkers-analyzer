@@ -125,3 +125,12 @@ export function idbSeedOpenings(){
  })().catch(e=>{openingSeed=null;throw e;});
  return openingSeed;
 }
+
+// Batched point lookup, avoids one transaction per proof dependency.
+export function idbGetMany(store,keys){
+ return idb().then(db=>new Promise((resolve,reject)=>{
+   const t=db.transaction(store,'readonly'),s=t.objectStore(store),out=new Array(keys.length);
+   keys.forEach((key,i)=>{const r=s.get(key);r.onsuccess=()=>{out[i]=r.result;};});
+   t.oncomplete=()=>resolve(out);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);
+ }));
+}
