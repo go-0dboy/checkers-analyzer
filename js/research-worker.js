@@ -1,3 +1,4 @@
+import {researchDiscoveries} from './research-notation.js';
 import {initializeTablebase} from './verified-tablebase.js';
 import {ResearchSession} from './research-session.js';
 import {researchSaveKey,restoreCheckpoint,saveKnowledge,restoreMatching} from './research-knowledge.js';
@@ -15,7 +16,7 @@ self.onmessage=async e=>{
    // Recheck old certificate; do not silently discard it on corruption.
    const session=new ResearchSession(d.states,saved);
    if(!saved)await restoreMatching(session);
-   if(d.inspect||d.resumeOnly&&saved&&saved.elapsed>=saved.target){send('done',{rows:session.results(true),elapsed:session.elapsed,originElapsed:saved?.originElapsed||0,target:saved?.target||1,calls:0,inspect:!!d.inspect});return;}
+   if(d.inspect||d.resumeOnly&&saved&&saved.elapsed>=saved.target){const rows=session.results(true);send('done',{rows,discoveries:researchDiscoveries(session.roots,rows,session.solver),elapsed:session.elapsed,originElapsed:saved?.originElapsed||0,target:saved?.target||1,calls:0,inspect:!!d.inspect});return;}
    const seen=new Set(),budget=Math.max(1,Math.min(1800000,Number(d.budgetMs)||300000)),continuing=saved?.target>session.elapsed,target=continuing?saved.target:session.elapsed+budget,originElapsed=continuing?saved.originElapsed||0:session.elapsed;
    const base=session.elapsed,started=performance.now(),time=()=>Math.min(target,base+performance.now()-started);
    let last=0,lastSave=0;
@@ -25,7 +26,7 @@ self.onmessage=async e=>{
        await saveKnowledge(key,{...session.checkpoint(),target,originElapsed},seen);lastSave=performance.now();
      }
      const rows=session.results(final);
-     send(final?'done':'progress',{rows,elapsed:session.elapsed,target,originElapsed,calls:session.solver.calls,paused:stop,blocked:session.blocked});
+     send(final?'done':'progress',{rows,discoveries:final?researchDiscoveries(session.roots,rows,session.solver):undefined,elapsed:session.elapsed,target,originElapsed,calls:session.solver.calls,paused:stop,blocked:session.blocked});
    }
    await report();
    while(!stop&&!session.blocked&&!session.complete&&time()<target&&session.candidates.length){

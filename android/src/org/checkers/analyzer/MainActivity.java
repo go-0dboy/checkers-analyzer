@@ -381,9 +381,9 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(!pageReady)showRecovery("Ошибка запуска интерфейса",brief);});
         }
         @JavascriptInterface public boolean copy(String value) {
-            if (value == null || value.length() > 1024 * 1024) return false;
+            if (value == null || value.length() > 200000) return false;
             ClipboardManager clips = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            clips.setPrimaryClip(ClipData.newPlainText("Шашки", value)); return true;
+            try { clips.setPrimaryClip(ClipData.newPlainText("Шашки", value)); return true; } catch (RuntimeException e) { return false; }
         }
         @JavascriptInterface public String paste() {
             ClipboardManager clips = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);

@@ -119,7 +119,10 @@ export function suggestFilename(headers = {}) {
 }
 
 export async function copyTextToClipboard(text) {
-  if (globalThis.CheckersAndroid?.copy(text)) return;
+  if (globalThis.CheckersAndroid) {
+    if (!globalThis.CheckersAndroid.copy(text)) throw new Error('Не удалось скопировать PDN. Для большой партии используйте сохранение в файл.');
+    return;
+  }
   if (navigator.clipboard?.writeText) {
     try { await navigator.clipboard.writeText(text); return; } catch { /* фолбэк ниже */ }
   }

@@ -32,8 +32,8 @@ try {
    window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},
      begin(name,mime){window.saved={name,mime};chunks=[];return true;},
      append(data){chunks.push(atob(data));return true;},
-     finish(){window.saved.text=chunks.join('');queueMicrotask(()=>window.__checkersSaveFinished(window.saveResult||'saved'));return true;},
-     abort(){},copy(){return true;},paste(){return '';}
+     finish(){window.saved.text=new TextDecoder().decode(Uint8Array.from(chunks.join(''),c=>c.charCodeAt(0)));queueMicrotask(()=>window.__checkersSaveFinished(window.saveResult||'saved'));return true;},
+     abort(){},copy(s){window.clip=s;return true;},paste(){return window.clip||'';}
    };
 
    const get=(k,d)=>JSON.parse(localStorage.getItem(k)||d);
@@ -91,6 +91,27 @@ try {
  const reopened=await context.newPage();reopened.on('pageerror',e=>errors.push(e.message));await reopened.goto('https://appassets.androidplatform.net/index.html');
  await reopened.waitForFunction(()=>window.nativeReady===1,{},{timeout:30000});
  assert.equal(await reopened.evaluate(()=>Number(localStorage.getItem('test-starts'))),1);
+ // Test transport and merge separately from the proof engine: synthetic
+ // certificate payload is used only to exercise Android/Activity plumbing.
+ await reopened.waitForFunction(()=>document.querySelectorAll('#movelist .move').length===3);
+ await reopened.evaluate(()=>{const d=JSON.parse(localStorage.getItem('test-snapshot'));d.discoveries=[{i:0,pv:['c3-d4','b6-a5'],comment:'Исследование: тестовый вариант; 100% $42'}];localStorage.setItem('test-snapshot',JSON.stringify(d));});
+ await reopened.waitForFunction(()=>document.querySelector('#movelist').textContent.includes('тестовый вариант'));
+ assert.equal(await reopened.locator('#movelist .move').count(),5);
+ await reopened.locator('[data-tab="notation-panel"]').first().click();
+ const save=async action=>{
+   if((await reopened.locator('#menu-toggle').getAttribute('aria-expanded'))!=='true')await reopened.locator('#menu-toggle').click();
+   await reopened.locator('[data-toggle="save-menu"]').click();
+   await reopened.locator('[data-action="'+action+'"]').click();
+   await reopened.locator('#save-apply').click();
+   await reopened.waitForFunction(()=>document.querySelector('#save-modal').hidden);
+ };
+ await save('save-file');await reopened.waitForFunction(()=>window.saved.text?.includes('тестовый вариант'));
+ await save('save-clip');await reopened.waitForFunction(()=>window.clip?.includes('тестовый вариант'));
+ const savedText=await reopened.evaluate(()=>({file:window.saved.text,clip:window.clip}));
+ assert.equal(savedText.file,savedText.clip);
+ const result=await reopened.evaluate(async text=>{const {parsePDN}=await import('/js/pdn.js');const p=parsePDN(text);return {skipped:p.skipped.length,branches:p.tree.length,comment:p.tree[1].commentsAfter[0]};},savedText.file);
+ assert.deepEqual(result,{skipped:0,branches:2,comment:'Исследование: тестовый вариант; 100% $42'});
+ console.log('PASS closed Activity restores researched game, merges verified-style response and preserves Cyrillic PDN in file and clipboard');
  assert.deepEqual(errors,[]);
  console.log('PASS separate host continues after Activity page closes; native-style pause saves same time budget; no duplicate launch on reopening');
 }finally{await browser.close();}

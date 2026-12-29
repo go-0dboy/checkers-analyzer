@@ -172,8 +172,8 @@ public final class ResearchService extends Service {
             long origin=d.optLong("originElapsed",0);
             long elapsed=Math.max(0,d.optLong("elapsed",0)-origin),target=Math.max(1,d.optLong("target",1)-origin);
             int percent=(int)Math.max(0,Math.min(100,100*elapsed/target));
-            String text=percent+"% · подтверждено "+known+" из "+total+" · "+(elapsed/60000)+":"+String.format(java.util.Locale.ROOT,"%02d",(elapsed/1000)%60);
-            if(type.equals("done")){finish(d.optBoolean("paused")?"Пауза. "+text:d.optBoolean("blocked")?"Лимит памяти. "+text:"Завершено · подтверждено "+known+" из "+total,true);return;}
+            String text=percent+"% · исследование · "+(elapsed/60000)+":"+String.format(java.util.Locale.ROOT,"%02d",(elapsed/1000)%60);
+            if(type.equals("done")){finish(d.optBoolean("paused")?"Пауза. "+text:d.optBoolean("blocked")?"Лимит памяти. "+text:"Завершено · новых вариантов: "+(d.optJSONArray("discoveries")==null?0:d.optJSONArray("discoveries").length()),true);return;}
             if(SystemClock.elapsedRealtime()-lastNotification>=4000){getSystemService(NotificationManager.class).notify(NOTIFY,notification(text,percent,true));lastNotification=SystemClock.elapsedRealtime();}
         }catch(JSONException e){fail("Неверный ответ исследовательского модуля");}
     }

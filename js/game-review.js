@@ -194,7 +194,7 @@ export function reviewText(g,turn){
    bestLabel:same?'Продолжение: ':'Лучше: ',bestCertificate:separateBest?bestCertificate:''};
 }
 
-export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect,onExamples,onAlternative,beforeRun,onBoardUpdate}){
+export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect,onExamples,onAlternative,beforeRun,onBoardUpdate,onNotation,onResearchStart}){
  const panel=$('#review-panel'),list=$('#review-list'),progress=$('#review-progress'),summary=$('#review-summary');
  let report=null,nodes=[],running=false,worker=null,request=0,generation=0,persistKey=null,active=false;
  let pendingReject=null,stage=null,loading=false,starting=false,lastSelected=null,research=null;
@@ -414,7 +414,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    }
    mark();draw();
  }
- research=initResearchUI({history,stopLive,onUpdate,onSelect,ordinaryBusy:()=>running||loading,onBusy:()=>{controls();onBoardUpdate?.();}});
+ research=initResearchUI({history,stopLive,onUpdate,onSelect,ordinaryBusy:()=>running||loading,onNotation,onResearchStart,onBusy:()=>{controls();onBoardUpdate?.();}});
  $('#review-run').addEventListener('click',()=>run('quick'));
  $('#review-detail').addEventListener('click',()=>run('detail'));
  $('#review-deep').addEventListener('click',()=>run('deep'));

@@ -120,17 +120,17 @@ function chooseVariationBase(tokens, start, cur, lastNode, lastHome, container, 
 }
 
 function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes) {
-  let cur = state, lastNode = null, lastHome = container, result = null, pendingBefore = [];
+  let cur = state, lastNode = null, lastHome = container, result = null, pendingBefore = [], numbered = false;
   while (pos.i < tokens.length) {
     const t = tokens[pos.i];
     switch (t.type) {
-      case 'number': pos.i++; break;
+      case 'number': numbered=true; pos.i++; break;
       case 'result': result = t.value; pos.i++; break;
       case 'close':
         if (depth === 0) throw new Error('Лишняя закрывающая скобка «)» в тексте партии');
         return { state: cur, result };
       case 'comment':
-        if (lastNode) lastNode.commentsAfter.push(t.value);
+        if (lastNode && !numbered) lastNode.commentsAfter.push(t.value);
         else pendingBefore.push(t.value);
         pos.i++;
         break;
@@ -154,7 +154,7 @@ function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes)
         catch { skipped.push({ raw: t.raw, depth }); pos.i++; continue; }
         const next = makeMove(cur, move);
         const node = { move, state: next, before: cur, children: [], commentsBefore: pendingBefore, commentsAfter: [] };
-        pendingBefore = [];
+        pendingBefore = []; numbered=false;
         const home = lastNode ? lastNode.children : container;
         home.push(node);
         lineNodes.push(node);
@@ -171,14 +171,12 @@ export function parsePDN(text) {
   const headers = {};
   // Tags are header records, not arbitrary bracketed text inside annotations.
   // The sticky matcher preserves comments (including tag-looking text).
-  const tagRe = /\s*\[\s*([A-Za-z]\w*)\s+"([^"]*)"\s*\]/y;
+  const tagRe = /\s*\[\s*([A-Za-z]\w*)\s+"((?:\\.|[^"\\])*)"\s*\]/y;
   let m,offset=0;
-  text=text.replace(/^%[^\n]*$/gm,'');
-  while((m=tagRe.exec(text))){headers[m[1]]=m[2];offset=tagRe.lastIndex;}
+  text=text.replace(/^\uFEFF/,'').replace(/^(?:%[^\n]*\n|\s*\n)*/,'');
+  while((m=tagRe.exec(text))){headers[m[1]]=m[2].replace(/\\([\\"])/g,'$1');offset=tagRe.lastIndex;}
   const moveText=text.slice(offset)
-    .replace(/;[^\n]*/g, ' ')
-    .replace(/\$\d+/g, ' ')
-    .replace(/%[^\n]*/g, ' ');
+    .replace(/\{[^}]*\}|;[^\n]*|\$\d+|%[^\n]*/g, m=>m[0]==='{'?m:' ');
   const tokens = tokenize(moveText);
 
   let rootState;
@@ -274,27 +272,31 @@ export function generatePDN(history, headers = {}) {
   const root = history.root;
   const result = headers.Result ?? detectResult(history);
   const merged = { Event: '?', Site: '?', Date: formatDate(), Round: '?', White: '?', Black: '?', ...headers, Result: result };
-  const tagLines = Object.entries(merged).map(([k, v]) => `[${k} "${v}"]`);
+  delete merged.SetUp; delete merged.FEN;
+  const escapeTag=v=>String(v).replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/[\r\n]/g,' ');
+  const tagLines = Object.entries(merged).filter(([k])=>/^[A-Za-z]\w*$/.test(k)).map(([k, v]) => `[${k} "${escapeTag(v)}"]`);
   if (stateToFEN(root.state) !== stateToFEN(initialState())) {
     tagLines.push(`[SetUp "1"]`, `[FEN "${stateToFEN(root.state)}"]`);
   }
   const tokens = [];
+  const san=move=>moveToString(move).replace(/[x:]/g,headers.GameType?sepForGameType(headers.GameType):':');
   const numText = (ply) => `${Math.floor(ply / 2) + 1}.${ply % 2 === 0 ? '' : '..'}`;
   const pushComments = (node, phase) => {
     for (const c of (node[phase] || [])) { const t = safeComment(c); if (t) tokens.push('{' + t + '}'); }
   };
   const fromNode = (node, ply) => {
+    tokens.push(numText(ply));
     pushComments(node, 'commentsBefore');
-    tokens.push(numText(ply), moveToString(node.move) + (node.annotation || ''));
+    tokens.push(san(node.move) + (node.annotation || ''));
     pushComments(node, 'commentsAfter');
     continuation(node, ply + 1, false);
   };
   const continuation = (parent, ply, isFirst) => {
     if (parent.children.length === 0) return;
     const main = parent.children[0];
+    if (ply % 2 === 0 || isFirst || main.commentsBefore?.length) tokens.push(numText(ply));
     pushComments(main, 'commentsBefore');
-    if (ply % 2 === 0 || isFirst) tokens.push(numText(ply));
-    tokens.push(moveToString(main.move) + (main.annotation || ''));
+    tokens.push(san(main.move) + (main.annotation || ''));
     pushComments(main, 'commentsAfter');
     for (let i = 1; i < parent.children.length; i++) { tokens.push('('); fromNode(parent.children[i], ply); tokens.push(')'); }
     continuation(main, ply + 1, false);

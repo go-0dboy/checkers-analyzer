@@ -746,11 +746,12 @@ $('#btn-delete-move').addEventListener('click', () => {
 });
 
 /* ── загрузка/сохранение PDN ── */
-function loadPDNText(text) {
+function loadPDNText(text,{restore=false}={}) {
   const parsed = parsePDN(text);
+  if(!restore)try{localStorage.removeItem(RESEARCH_GAME);}catch{}
   setCaptureSep(parsed.headers.GameType?sepForGameType(parsed.headers.GameType):':');
-  gameHeaders = {};
-  for (const key of ['Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result', 'GameType']) if (parsed.headers[key]) gameHeaders[key] = parsed.headers[key];
+  gameHeaders = {...parsed.headers};
+  if(parsed.result)gameHeaders.Result=parsed.result;
   history.loadFromTree(parsed.rootState, parsed.tree);
   syncMetaPanel();
   const skipped = parsed.skipped || [];
@@ -783,6 +784,11 @@ async function loadSelectedGame(pdn,ply,source){
  }catch(e){showToast(e.message,'error');return false;}
 }
 function currentPDN() { return generatePDN(history, gameHeaders); }
+const RESEARCH_GAME='ru-checkers-analyzer:research-game';
+function retainResearchGame(){
+  try{localStorage.setItem(RESEARCH_GAME,currentPDN());}
+  catch{showToast('Нельзя сохранить рабочую копию исследования. Сохраните PDN в файл.','error');}
+}
 
 /* ── меню и команды ── */
 function closeAllSubmenus() { document.querySelectorAll('.menu-group.open').forEach((g) => g.classList.remove('open')); }
@@ -833,7 +839,7 @@ async function runAction(action) {
     case 'save-clip': pendingSave = 'clip'; openSaveModal(); break;
     case 'new-game':
       if (mode === 'setup') { mode = 'analyze'; boardUI.setSetupMode(false); }
-      gameHeaders = {}; setCaptureSep(':'); history.reset(initialState()); syncMetaPanel();
+      gameHeaders = {}; try{localStorage.removeItem(RESEARCH_GAME);}catch{} setCaptureSep(':'); history.reset(initialState()); syncMetaPanel();
       showToast('Новая партия — ход белых'); break;
   }
 }
@@ -1188,7 +1194,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onNotation:()=>{retainResearchGame();showToast('Результаты исследования добавлены в нотацию');},onResearchStart:retainResearchGame,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
@@ -1202,6 +1208,10 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   updateBoardMenu();
   libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>loadSelectedGame(pdn,ply,'библиотеки')});
   initGamesDBUI({history,loadPdn:text=>loadSelectedGame(text,0,'базы')});
+  // If the Activity was closed, bring back exactly the researched game,
+  // including pre-existing and previously merged variations. Never replace
+  // a game already opened in the current Activity.
+  try{const saved=localStorage.getItem(RESEARCH_GAME);if(saved&&history.isEmpty)loadPDNText(saved,{restore:true});}catch{}
   const native=globalThis.CheckersAndroid;
   if(native)document.documentElement.classList.add('android-app');
   // Paint only after final layout, no detached panels or delayed fade-in.
