@@ -5,7 +5,7 @@ import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove, stabilizeGrade } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
-import {bookEligible,trustedBookChoice,checkedBookChoice} from './engine-book.js';
+import {bookEligible,bookOrderHint} from './engine-book.js';
 import {detectCombinations} from './combination.js';
 import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
@@ -139,10 +139,14 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
       return {...common,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:[line],depth:r.depth,nodes:r.nodes||0,tbHits:r.tbHits||0,timeMs:performance.now()-start};
     };
     let r;
+    // Use upstream's existing root-only policy ordering, not its opening-book
+    // auto-play path. Scope it to this search, and always restore it.
+    const previousPolicy=s.policy,hint=options.botBookHint;
+    if(hint)s.policy={probe:()=>hint};
     try{r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>{
       report(r.nodes,r.depth);finalDepth=r.depth;
       const snapshot=resultFor(r);if(snapshot)singlePartial?.(snapshot);
-    }});}finally{s.progressHook=null;}
+    }});}finally{s.progressHook=null;s.policy=previousPolicy;}
     nodes=Math.max(r.nodes||0,s.nodes||0);tbHits=Math.max(r.tbHits||0,s.tbHits||0);
     const result=resultFor({...r,nodes,tbHits});if(result)return result;
   }
@@ -223,26 +227,15 @@ export function analyzeBot(state,options={},onProgress=null,book=null,random=Mat
    onProgress?.({nodes:0,depth:0,percent:100});return result;
   }
  }
- if(book&&options.openingBook!==false&&bookEligible(state)&&root.length>1&&!getGameStatus(state).over){
-   const rows=book.lookup(state);
-   if(rows.length){
-     const value=(picked,guard=null)=>{
-       const line=guard?.allLines.find(l=>l.san===picked.san)||{move:picked.move,san:picked.san,pv:picked.san,scoreWhite:null,fact:{wdl:null,source:'book',verified:false,plies:null}};
-       const result={...guard,turn:state.turn,engine:'Russian Draughts JS 0.4.2',source:'book',botBook:true,bookGuarded:!!guard,bookStats:{games:picked.games,wins:picked.wins,draws:picked.draws,losses:picked.losses},exact:false,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:guard?.allLines||[line],rootCount:root.length,depth:guard?.depth||0,nodes:guard?.nodes||0,tbHits:guard?.tbHits||0,timeMs:performance.now()-start};
-       onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
-     };
-     const trusted=trustedBookChoice(state,rows,random);if(trusted)return value(trusted);
-     if(opts.depth>=5&&opts.timeMs>=80){
-       const guard=fullAnalysis(state,{...opts,depth:Math.min(8,opts.depth),timeMs:Math.min(180,opts.timeMs)},false,null);
-       const picked=checkedBookChoice(state,rows,guard,random);if(picked)return value(picked,guard);
-       const remaining=Math.floor(opts.timeMs-(performance.now()-start));
-       if((guard.depth||guard.exact)&&remaining<25){onProgress?.({nodes:guard.nodes,depth:guard.depth,percent:100});return guard;}
-       if(remaining>0){const searched=analyze(state,{...opts,timeMs:remaining},null,onProgress);return {...searched,nodes:searched.nodes+guard.nodes,timeMs:performance.now()-start};}
-       onProgress?.({nodes:guard.nodes,depth:guard.depth,percent:100});return guard;
-     }
-   }
- }
- return analyze(state,opts,null,onProgress);
+ // Strength first: native single-PV iterative PVS receives the entire configured
+ // budget, regardless of how many book moves are known. No separate pre-search,
+ // no cutoff at depth 8, no auto-playing or statistical reranking.
+ const rows=book&&options.openingBook!==false&&bookEligible(state)&&root.length>1&&!getGameStatus(state).over?book.lookup(state):[];
+ const candidate=bookOrderHint(state,rows,random),hint=candidate?{lo:candidate.lo|0,hi:candidate.hi|0}:null;
+ const result=analyze(state,{...opts,lines:1,botBookHint:hint},null,onProgress);
+ const played=rows.find(x=>x.san===result.lines?.[0]?.san);
+ return {...result,bookHint:candidate?.san||null,botBook:!!played&&result.depth>0&&result.nodes>0,
+   ...(played&&result.depth>0&&result.nodes>0?{bookStats:{games:played.games,wins:played.wins,draws:played.draws,losses:played.losses}}:{})};
 }
 export function gradeFromAnalysis(before,after,result){
   if(before.turn===after.turn||(!result.depth&&!result.exact)||!result.allLines?.length||result.allLines.length!==result.rootCount)return null;

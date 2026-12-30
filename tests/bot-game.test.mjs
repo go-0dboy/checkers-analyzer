@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BotGame,botTurn,openingEligible,chooseBotLine,playingStatus,lastMainNode,childTowardTip} from '../js/bot-game.js';
+import {BotGame,botTurn,chooseBotLine,playingStatus,lastMainNode,childTowardTip} from '../js/bot-game.js';
 import {GameHistory} from '../js/history.js';
 import {getLegalMoves,initialState,makeMove,fenToState,moveToString} from '../js/rules.js';
 const wait=()=>new Promise(r=>setTimeout(r,10));
@@ -13,7 +13,7 @@ const harness=()=>{
 test('three color assignments, white and black human turns and legal opening move',async()=>{
  assert.equal(botTurn('wb','w'),false);assert.equal(botTurn('wb','b'),true);assert.equal(botTurn('bw','w'),true);assert.equal(botTurn('bw','b'),false);assert(botTurn('bb','w')&&botTurn('bb','b'));
  const a=harness();a.bot.start('wb');a.bot.update();assert(a.bot.canHuman());assert.equal(a.workers.length,0);
- a.setTip(a.h.addMove(getLegalMoves(a.h.currentState)[0]));a.bot.update();await wait();const w=a.workers[0],j=w.posts[0];assert.equal(j.state.turn,'b');assert.equal(j.opts.lines,5);
+ a.setTip(a.h.addMove(getLegalMoves(a.h.currentState)[0]));a.bot.update();await wait();const w=a.workers[0],j=w.posts[0];assert.equal(j.state.turn,'b');assert.equal(j.opts.lines,1);
  a.send(w,j,getLegalMoves(j.state)[0]);assert.equal(a.h.currentState.plies,2);assert(a.bot.canHuman());a.bot.stop();
  const b=harness();b.bot.start('bw');b.bot.update();await wait();const bw=b.workers[0],bj=bw.posts[0];assert.equal(bj.state.turn,'w');b.send(bw,bj,getLegalMoves(bj.state)[0]);assert(b.bot.canHuman());b.bot.stop();
 });
@@ -28,12 +28,10 @@ test('play starts at selected middle node without destroying recorded continuati
  a.send(w,j,other);assert.equal(first.children[0],original);assert.equal(first.children.length,2);assert.equal(a.h.current.parent,first);
  a.h.goToNode(first);a.bot.update();assert(a.bot.paused);assert(!a.bot.canHuman());a.bot.stop();
 });
-test('opening randomizes only close legal moves, not large errors or later game',()=>{
+test('R45 always plays the strongest worker recommendation, not a nearby weaker opening',()=>{
  const state=initialState(),legal=getLegalMoves(state),r={depth:3,lines:[{move:legal[0],scoreWhite:26},{move:legal[1],scoreWhite:13},{move:legal[2],scoreWhite:-100}]};
- assert(openingEligible(state));assert.equal(chooseBotLine(state,r,()=>0).move,legal[0]);assert.equal(chooseBotLine(state,r,()=>.99).move,legal[1]);
- assert.equal(chooseBotLine({...state,plies:16},r,()=>.99).move,legal[0]);
- assert.equal(chooseBotLine(state,{...r,depth:0},()=>.99).move,legal[0]);
- const black=makeMove(state,legal[0]),bl=getLegalMoves(black),br={depth:2,lines:[{move:bl[0],scoreWhite:-12},{move:bl[1],scoreWhite:8},{move:bl[2],scoreWhite:150}]};assert.equal(chooseBotLine(black,br,()=>.999).move,bl[1]);
+ for(const random of [()=>0,()=>.99])assert.equal(chooseBotLine(state,r,random).move,legal[0]);
+ const black=makeMove(state,legal[0]),bl=getLegalMoves(black),br={depth:2,lines:[{move:bl[0],scoreWhite:-12},{move:bl[1],scoreWhite:8},{move:bl[2],scoreWhite:150}]};assert.equal(chooseBotLine(black,br,()=>.999).move,bl[0]);
 });
 test('forced multi-capture completes atomically and terminal stops game',async()=>{
  const a=harness();a.h.reset(fenToState('W:W22,29,32:B11,18'));a.setTip(a.h.current);

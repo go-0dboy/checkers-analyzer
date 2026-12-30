@@ -3,7 +3,7 @@
  * from the original book, not estimates of game-theoretic values.
  */
 import {posKey} from './rdg/codec.js';
-import {getLegalMoves,encode,moveToString,getGameStatus} from './rules.js';
+import {getLegalMoves,encode,moveToString} from './rules.js';
 const HEADER=32,ENTRY=17,MOVE=20,LIMIT=32;
 const keyCompare=(a,b,at=0)=>{for(let i=0;i<13;i++){const x=a[i]-b[at+i];if(x)return x;}return 0;};
 const moveKey=m=>(m.lo>>>0)+':'+(m.hi>>>0);
@@ -59,24 +59,13 @@ function chooseWeighted(rows,random=Math.random){
  let n=Math.max(0,Math.min(.999999999,random()))*total;
  for(let i=0;i<rows.length;i++){n-=weights[i];if(n<0)return rows[i];}return rows.at(-1);
 }
-// Reliable frequent early positions can be played instantly. Other positions
-// must pass a bounded comparison by the engine, not just a win percentage.
-export function trustedBookChoice(s,rows,random=Math.random){
- if(!bookEligible(s)||s.plies>=12||s.board.some(x=>x==='W'||x==='B')||getGameStatus(s).over)return null;
- const max=Math.max(0,...rows.map(x=>x.games));
- const trusted=rows.filter(x=>x.games>=200&&x.games>=max*.1&&bookProbability(x)>=.38);
- const best=Math.max(0,...trusted.map(bookProbability));
- return chooseWeighted(trusted.filter(x=>best-bookProbability(x)<=.045),random);
-}
-export function checkedBookChoice(s,rows,result,random=Math.random){
- if(!bookEligible(s)||result?.over||result?.exact||result?.depth<5||!result?.allLines?.length)return null;
- const sign=s.turn==='w'?1:-1,best=result.allLines[0],rounds=(result.completedRounds||[]).slice(-2);
- if(Math.abs(best.scoreWhite)>90000||rounds.length<2||rounds[0].depth<4)return null;
- const close=rows.filter(x=>{
-   const l=result.allLines.find(l=>l.san===x.san);
-   if(!l||l.fact?.verified&&l.fact.wdl*sign<0||Math.abs(l.scoreWhite)>90000||sign*(best.scoreWhite-l.scoreWhite)>35)return false;
-   return rounds.every(r=>{const line=r.scores.find(y=>y.san===x.san);return line&&Math.abs(line.score)<=90000&&r.scores[0].score-line.score<=35;});
- });
- if(!close.length)return null;
- const high=Math.max(...close.map(bookProbability));return chooseWeighted(close.filter(x=>high-bookProbability(x)<=.06),random);
+// Book statistics are a root-order hint, NEVER a recommendation by itself.
+// The existing native PVS engine's TT move takes precedence. Every legal root
+// remains searchable; no score, bound, depth, timing or pruning rule changes.
+export function bookOrderHint(s,rows,random=Math.random){
+ if(!bookEligible(s)||!rows.length)return null;
+ const max=Math.max(...rows.map(x=>x.games));
+ const reliable=rows.filter(x=>x.games>=Math.max(8,max*.10)&&bookProbability(x)>=.38);
+ const best=Math.max(0,...reliable.map(bookProbability));
+ return chooseWeighted(reliable.filter(x=>best-bookProbability(x)<=.045),random);
 }
