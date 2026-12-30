@@ -56,7 +56,7 @@ test('all root moves full-window and analysis knowledge cannot alter ordering',(
 test('new search parameters, fixed strategic evaluation, SinglePV and MultiPV',()=>{
  const s=E.initialState(),normal=evaluate(s);
  const opts=normalizeAnalysisOptions({depth:999,timeMs:-100,lines:999,hashMb:999,useTablebase:false});
- assert.deepEqual(opts,{depth:64,timeMs:1,lines:12,hashMb:8});
+ assert.deepEqual(opts,{depth:64,timeMs:1,lines:12,evalModel:"standard",hashMb:8});
  assert.equal(analysisPrefs({aiWeights:{adv:999},aiLines:3,aiHashMb:16}).lines,3);
  const a=analyze(s,{depth:4,timeMs:2000,lines:1,hashMb:4,useTablebase:false});
  const b=analyze(s,{depth:4,timeMs:2000,lines:3,hashMb:16,useTablebase:false});

@@ -1,0 +1,15 @@
+{
+  "input": 18000,
+  "accepted": 11775,
+  "roles": [
+    7877,
+    2003,
+    1895
+  ],
+  "initialPool": [
+    12000,
+    3000,
+    3000
+  ],
+  "method": "depth 4 PV then depth 8 teacher at capture-resolved leaf; fixed profile, fresh TT per target; exclude tablebase and mate scores, exact rotated leaf duplicates and game fixture boards"
+}

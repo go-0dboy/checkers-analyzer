@@ -1,0 +1,103 @@
+{
+  "games": 116623,
+  "plies": 5519016,
+  "excludedConflictRecords": 203,
+  "excludedNoSample": 409,
+  "skippedCapture": 1348202,
+  "skippedSmall": 18057,
+  "skippedEarly": 930549,
+  "skippedClock": 407,
+  "rawSamples": [
+    858690,
+    113830,
+    170742
+  ],
+  "gamesByRole": [
+    87426,
+    11588,
+    17406
+  ],
+  "overlapRemoved": [
+    307613,
+    36044,
+    0
+  ],
+  "sampleCounts": [
+    551077,
+    77786,
+    170742
+  ],
+  "includedGames": [
+    82363,
+    11084,
+    17333
+  ],
+  "resultCounts": [
+    [
+      14209,
+      53046,
+      15108
+    ],
+    [
+      1922,
+      7085,
+      2077
+    ],
+    [
+      2931,
+      11254,
+      3148
+    ]
+  ],
+  "seed": "RDG-HCE-20261228",
+  "rules": "ru64-r19-full-route-ascii-v1",
+  "elapsedSeconds": 115.68816814299998,
+  "featureNames": [
+    "man_0",
+    "man_1",
+    "man_2",
+    "man_3",
+    "man_4",
+    "man_5",
+    "man_6",
+    "man_7",
+    "man_8",
+    "man_9",
+    "man_10",
+    "man_11",
+    "man_12",
+    "man_13",
+    "man_14",
+    "man_15",
+    "king_0",
+    "king_1",
+    "king_2",
+    "king_3",
+    "king_4",
+    "king_5",
+    "king_6",
+    "king_7",
+    "king_8",
+    "king_9",
+    "king_10",
+    "king_11",
+    "king_12",
+    "king_13",
+    "king_14",
+    "king_15",
+    "tempo",
+    "manMobility",
+    "kingMobility",
+    "connected",
+    "isolated",
+    "centerMen",
+    "centerControl",
+    "passedProgress",
+    "promotionThreat",
+    "blocked",
+    "blockade",
+    "flankBalance",
+    "largestGroup",
+    "backRank"
+  ]
+}

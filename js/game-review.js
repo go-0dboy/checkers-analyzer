@@ -1,9 +1,9 @@
 import {mainLine,reviewKey,positionKey} from './analysis-cache.js';
 import {idbGet,idbPut,idbBulkPut} from './idb.js';
-import {isError,visibleGrade,REVIEW_QUALITY,classifyMove} from './move-quality.js';
+import {isError,visibleGrade,classifyMove,stabilizeGrade} from './move-quality.js';
 import {moveToString} from './rules.js';
 import {MAX_ANALYSIS_TIME_MS} from './analysis-options.js';
-import {formatOutcome,outcomeReason,tacticalInfo,isCombination,tacticalContextFor,betterFact,rankRecommendations,rootOutcome} from './review-facts.js';
+import {tacticalInfo,isCombination,tacticalContextFor,betterFact,rankRecommendations,rootOutcome} from './review-facts.js';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function reviewOptions(opts,mode){
@@ -14,7 +14,7 @@ export function criticalReview(row,previous,mode){
  const g=row?.grade,r=row?.result;if(!r||r.exact||r.over)return false;
  if(!r.depth)return true;
  if(!g)return false;
- if(isError(g)||['great','brilliant','unverified'].includes(g.type))return true;
+ if(g.needsVerification||isError(g)||['great','brilliant','unverified'].includes(g.type))return true;
  if(mode!=='deep')return false;
  const prev=previous?.result?.scoreWhite;
  return g.loss>=25||Math.abs(g.bestWhite)>90000||Math.abs(g.playedWhite)>90000||
@@ -65,7 +65,7 @@ export function retainProofs(preferred,other,opts={}){
    const revised=classifyMove({best:sign*g.bestWhite,actual:sign*g.playedWhite,
       second:ranked[1]?sign*ranked[1].scoreWhite:null,secondFact:ranked[1]?.fact?f(ranked[1].fact):null,
       count:result.rootCount,exact:g.exact,allKnown:complete,book:g.type==='book',combination:combo,bestFact:f(g.bestFact),actualFact:f(g.playedFact)});
-   Object.assign(g,revised);
+   Object.assign(g,stabilizeGrade({...g,...revised,rawType:revised.type},{rounds:g.stability?.rounds,model:g.stability?.model,reference:g.stability?.reference}));
    if(complete){const wins=evidence.filter(l=>l.fact.wdl*sign===1).length,draws=evidence.filter(l=>l.fact.wdl===0).length;
      g.onlyOutcome=wins===1?'win':!wins&&draws===1?'draw':null;}
  }
@@ -78,7 +78,12 @@ export function reconcileReview(prior,next,opts={}){
  const proved=(!prior.grade?.bestFact?.verified&&use.grade?.bestFact?.verified)||(!prior.grade?.playedFact?.verified&&use.grade?.playedFact?.verified)||
    (!prior.result.fact?.verified&&use.result.fact?.verified);
  const status=proved?'proved':b.exact?'exact':!comparable||b.depth<=a.depth?'limited':prior.grade?.type===use.grade?.type?'confirmed':'revised';
- return {...use,verification:{status,depth:b.depth,initialDepth:a.depth}};
+ const disagreed=prior.grade&&use.grade&&prior.grade.rawType!==use.grade.rawType&&
+   !(use.grade.bestFact?.verified&&use.grade.playedFact?.verified);
+ if(disagreed&&['mistake','blunder','miss'].includes(use.grade.rawType)){
+   use.grade=stabilizeGrade(use.grade,{...use.grade.stability,disagreement:true});
+ }
+ return {...use,verification:{status:use.grade?.needsVerification?'uncertain':status,depth:b.depth,initialDepth:a.depth}};
 }
 export function formatReviewPV(pv, state){
  const start=Number(state.plies)||0;
@@ -92,24 +97,102 @@ export function continuationHTML(pv,state,kind,index,key='',opened=false,showPla
  const text=String(pv||'').trim();if(!text)return '';
  const attr=kind==='review'?(refutation==='best-tactic'?'data-review-best-tactic':refutation?'data-review-refutation':'data-review-alternative'):'data-ai-alternative';
  const play=kind==='analysis'&&showPlay?'<button class="nt-btn" data-ai-play="'+Number(index)+'" title="Сыграть ход" aria-label="Сыграть ход"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l12 7-12 7z"/></svg></button>':'';
- return '<div class="review-pv-row"><details data-pv-key="'+esc(key)+'"'+(opened?' open':'')+'><summary class="open-line review-pv">'+esc(label||(kind==='review'?'Лучший: ':''))+esc(formatReviewPV(text,state))+'</summary></details>'+play+'<button class="nt-btn" '+attr+'="'+Number(index)+'" title="Добавить вариант в нотацию" aria-label="Добавить вариант в нотацию"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></div>';
+ const formatted=formatReviewPV(text,state),moves=text.split(/\s+/);
+ const reply=kind==='review'&&refutation===true&&moves.length>1;
+ const first=reply?formatReviewPV(moves[1],{plies:(Number(state.plies)||0)+1}):formatReviewPV(moves[0],state);
+ const headline=kind==='review'?(label||'Лучше: ')+first:(label||'')+formatted;
+ const expandedLine=kind==='review'?'<div class="open-line review-pv-content">'+esc(formatted)+'</div>':'';
+ return '<div class="review-pv-row"><details data-pv-key="'+esc(key)+'"'+(opened?' open':'')+'><summary class="open-line review-pv">'+esc(headline)+'</summary>'+expandedLine+'</details>'+play+'<button class="nt-btn" '+attr+'="'+Number(index)+'" title="Добавить вариант в нотацию" aria-label="Добавить вариант в нотацию"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></div>';
+}
+// Presentation only. Verified WDL is not inferred from a centi-man number,
+// and a zero heuristic evaluation is not a proved draw.
+const sideName=wdl=>wdl>0?'Белые':'Чёрные';
+const sideGen=wdl=>wdl>0?'белых':'чёрных';
+const plural=(n,one,few,many)=>n%100>=11&&n%100<=14?many:n%10===1?one:n%10>=2&&n%10<=4?few:many;
+const figureObject=n=>n+' '+plural(n,'фигуру','фигуры','фигур');
+export function humanReviewOutcome(fact,score,turn){
+ if(fact?.verified){
+   if(fact.wdl===0)return 'Ничья при точной игре';
+   if(fact.wdl===1||fact.wdl===-1){
+     const winner=sideName(fact.wdl);
+     if(Number.isInteger(fact.plies)&&fact.plies>0){
+       // DTM counts alternating player turns, including the root move.
+       const n=Math.floor((fact.plies+((turn==='w'&&fact.wdl===1||turn==='b'&&fact.wdl===-1)?1:0))/2);
+       if(n>0)return winner+' '+(fact.shortest?'выигрывают за ':'могут выиграть не более чем за ')+n+' '+plural(n,'свой ход','своих хода','своих ходов')+' при точной игре';
+     }
+     return winner+' выигрывают при точной игре';
+   }
+ }
+ if(fact?.wdl===1||fact?.wdl===-1||Math.abs(score)>90000){const w=fact?.wdl===1||fact?.wdl===-1?fact.wdl:Math.sign(score);return 'Движок видит выигрыш '+sideGen(w)+', но он ещё не доказан';}
+ if(!Number.isFinite(score))return 'Оценки пока нет';
+ if(Math.abs(score)<=35)return 'По расчёту, позиция примерно равная';
+ const a=Math.abs(score),side=sideGen(score);
+ return 'По расчёту, '+(a<100?'небольшой перевес ':a<200?'преимущество ':'большое преимущество ')+side;
+}
+function humanTactic(g,info,kind='played'){
+ const c=kind==='best'?g.bestTactic:g.playedTactic;
+ if(!c||!info.kind||info.kind==='none')return '';
+ const side=g.turn==='b'?'Чёрные':'Белые';
+ if(info.kind==='exchange'){
+   const n=c.phaseLost===c.phaseTaken&&c.phaseLost>0?c.phaseLost:0;
+   return n?'Размен '+n+' на '+n+': соотношение материала не изменилось.':'Размен: соотношение материала не изменилось.';
+ }
+ if(info.kind==='combination'){
+   if(info.unrealized&&c.recordedComplete===false)return 'Была возможность провести комбинацию, но запись партии обрывается до её конца.';
+   const f=kind==='best'?g.bestFact:g.playedFact;
+   let explanation='';
+   if(c.phaseLost>0&&c.phaseTaken>0)explanation=side+' жертвуют '+figureObject(c.phaseLost)+' и в ответ берут '+figureObject(c.phaseTaken)+'.';
+   else if(c.phaseLost>0)explanation=side+' жертвуют '+figureObject(c.phaseLost)+'.';
+   if(c.phaseGain>0)explanation+=' В итоге выигрывают '+figureObject(c.phaseGain)+'.';
+   if(c.promotion)explanation+=' Шашка проходит в дамки.';
+   if(f?.verified&&f.wdl===0)explanation+=' Ничья сохраняется.';
+   else if(f?.verified&&f.wdl*(g.turn==='w'?1:-1)===1)explanation+=' Выигрыш подтверждён.';
+   if(info.unrealized)explanation='Комбинация была возможна, но в партии её не довели до конца. '+explanation;
+   return explanation.trim()||'Комбинация с жертвой и ответным взятием.';
+ }
+ if(info.kind==='route')return 'Было несколько способов взятия. Важно выбрать правильную последовательность.';
+ if(info.kind==='promotion')return 'Шашка выходит в дамки.';
+ if(info.kind==='material-loss'&&c.phaseGain<0)return side+' теряют '+figureObject(-c.phaseGain)+' в цепочке взятий.';
+ if(info.kind==='capture'&&c.phaseGain>0)return side+' выигрывают '+figureObject(c.phaseGain)+' в цепочке взятий.';
+ if(info.kind==='king-loss')return 'В размене ухудшается соотношение дамок.';
+ if(info.kind==='failed')return 'Жертва не приводит к намеченному результату.';
+ return '';
+}
+function humanReason(g,turn,same){
+ const sign=turn==='b'?-1:1,b=g.bestFact,a=g.playedFact,side=turn==='w'?'Белые':'Чёрные';
+ if(b?.verified&&a?.verified){
+   const x=b.wdl*sign,y=a.wdl*sign;
+   if(x===1&&y===0)return side+' могли выиграть, но после сыгранного хода при точной игре будет ничья.';
+   if(x===1&&y===-1)return side+' могли выиграть, но сыгранный ход приводит к проигрышу.';
+   if(x===0&&y===-1)return side+' могли спасти партию, но после этого хода проигрывают.';
+   if(x===1&&y===1&&b.shortest&&a.shortest&&Number.isInteger(b.plies)&&Number.isInteger(a.plies)&&a.plies>b.plies)return 'Выигрыш сохраняется, но другим ходом можно выиграть быстрее.';
+   if(g.onlyOutcome==='win'&&y===1)return 'Единственный ход, сохраняющий выигрыш.';
+   if(g.onlyOutcome==='draw'&&y===0)return 'Единственный ход, сохраняющий ничью.';
+   if(x===0&&y===0)return 'Ход сохраняет ничью при точной игре.';
+ }
+ if(b?.verified&&!a?.verified)return 'Исход после рекомендуемого хода известен, а после сыгранного ещё не доказан.';
+ if(a?.verified&&a.wdl*sign===-1&&!b?.verified)return 'После этого хода проигрыш подтверждён, но пока неизвестно, можно ли было его избежать.';
+ if(g.type==='book')return 'Ход есть в дебютной базе.';
+ if(g.type==='unverified'||g.type==='provisional'||g.needsVerification&&isError(g))return 'Движок ещё не подтвердил, что этот ход был ошибкой.';
+ if(!same&&isError(g))return 'Было более сильное продолжение. Сыгранный ход ухудшает позицию '+sideGen(sign)+' по оценке движка.';
+ if(['great','brilliant'].includes(g.type))return 'Сильный ход: остальные варианты заметно хуже по расчёту.';
+ return '';
 }
 export function reviewText(g,turn){
- const reason=outcomeReason(g,turn);
  const same=g.playedSan===g.bestSan;
- const actual=formatOutcome(g.playedFact,g.playedWhite),best=formatOutcome(g.bestFact,g.bestWhite);
- const h={...g,turn};
- const played=tacticalInfo(h,'played'),recommended=tacticalInfo(h,'best');
- const playedTactic=played.detail,bestTactic=!same?recommended.detail:'';
+ const reason=humanReason(g,turn,same);
+ const actual=humanReviewOutcome(g.playedFact,g.playedWhite,turn),best=humanReviewOutcome(g.bestFact,g.bestWhite,turn);
+ const h={...g,turn},played=tacticalInfo(h,'played'),recommended=tacticalInfo(h,'best');
+ const playedTactic=humanTactic(h,played,'played'),bestTactic=!same?humanTactic(h,recommended,'best'):'';
  const error=!same&&isError(g);
  const actualLine=error?(g.playedPVEnd==='terminal'?g.playedPV:g.playedTactic?.gain<0?g.playedTactic.pv:g.playedPV):(!same&&played.kind==='combination'?played.pv:'');
- const actualLabel=error?'Почему ошибка: ':played.label+': ';
  const bestCertificate=recommended.pv||'';
  const separateBest=!!(same?playedTactic:bestTactic)&&bestCertificate.includes(' ')&&!(g.bestPV||'').startsWith(bestCertificate);
- const bestLabel=recommended.kind==='combination'&&!separateBest?(same?played.label:recommended.label)+': ':'Лучший: ';
- return {reason,same,actual,best,playedTactic,bestTactic,refutation:actualLine,refutationLabel:actualLabel,bestLabel,bestCertificate:separateBest?bestCertificate:''};
-
+ return {reason,same,actual,best,playedTactic,bestTactic,refutation:actualLine,
+   refutationLabel:error?'Ответ соперника: ':'Как проходило взятие: ',
+   bestLabel:same?'Продолжение: ':'Лучше: ',bestCertificate:separateBest?bestCertificate:''};
 }
+
 export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpdate,onSelect,onExamples,onAlternative,beforeRun,onBoardUpdate}){
  const panel=$('#review-panel'),list=$('#review-list'),progress=$('#review-progress'),summary=$('#review-summary');
  let report=null,nodes=[],running=false,worker=null,request=0,generation=0,persistKey=null,active=false;
@@ -117,7 +200,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  const optsFor=mode=>reviewOptions(getOptions(),mode);
  const setProgress=(done,total,n=0)=>{
    progress.max=Math.max(1,total);progress.value=done;
-   $('#review-progress-label').textContent=Math.floor(done)+' / '+total+' · '+n.toLocaleString()+' узл.';
+   $('#review-progress-label').textContent=Math.floor(done)+' из '+total+' позиций'+(n?' · просмотрено '+n.toLocaleString():'');
  };
  function belongs(){
    const line=mainLine(history.root);
@@ -125,7 +208,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  }
  function mark(){
    if(!belongs())return;
-   let changed=false;for(let i=1;i<nodes.length;i++){const row=report?.rows[i-1],g=row?.reviewRevision===18&&row.baseDone?row.grade||null:null;if(nodes[i].reviewGrade!==g){nodes[i].reviewGrade=g;changed=true;}}
+   let changed=false;for(let i=1;i<nodes.length;i++){const row=report?.rows[i-1],g=row?.reviewRevision===22&&row.baseDone?row.grade||null:null;if(nodes[i].reviewGrade!==g){nodes[i].reviewGrade=g;changed=true;}}
    if(changed)history.render();
  }
  function syncSelection(scroll=false){
@@ -146,16 +229,9 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    lastSelected=history.current;
  }
  function drawSummary(){
-   const rows=report?.rows||[];
-   if(!report){summary.textContent='';return;}
-   if(!summary.querySelector('.review-counts')){
-     summary.innerHTML='<div class="review-counts">'+Object.keys(REVIEW_QUALITY).map(type=>'<span class="review-category" data-quality="'+type+'">'+REVIEW_QUALITY[type].label+' <em></em></span>').join('')+'</div>';
-   }
-   const counts=Object.fromEntries(Object.keys(REVIEW_QUALITY).map(k=>[k,[0,0]]));
-   rows.forEach((r,i)=>{const g=visibleGrade(r?.grade);if(g&&counts[g.category])counts[g.category][nodes[i].state.turn==='w'?0:1]++;});
-   for(const [type,c] of Object.entries(counts)){
-     const el=summary.querySelector('[data-quality="'+type+'"] em'),txt=c[0]+' / '+c[1];if(el&&el.textContent!==txt)el.textContent=txt;
-   }
+   // The compact mobile review shows actual moves, not unlabeled category
+   // totals such as 1/0. The progress row and next-error control are enough.
+   summary.textContent='';
  }
  function rowHTML(r,i,expanded){
    const rows=report?.rows||[];
@@ -163,16 +239,19 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
      const move=moveToString(nodes[i+1].move),title=Math.floor((nodes[i].state.plies||0)/2+1)+(nodes[i].state.turn==='w'?'.':'…')+' '+move;
      const pv=g.bestPV||g.bestSan;
      const detail=reviewText(g,nodes[i].state.turn);
+     const sameOutcome=detail.actual===detail.best;
+     const outcomeAlreadyExplained=!!detail.reason&&g.playedFact?.verified&&g.bestFact?.verified&&((!detail.same&&g.playedFact.wdl!==g.bestFact.wdl)||(g.playedFact.wdl===0&&g.bestFact.wdl===0));
      const details=(detail.reason?'<div class="lib-stat review-reason">'+esc(detail.reason)+'</div>':'')+
-      '<div class="lib-stat review-outcome">'+esc(detail.same?detail.actual:'Этот ход: '+detail.actual)+'</div>'+
-      (!detail.same?'<div class="lib-stat review-outcome">'+esc('Лучше: '+detail.best)+'</div>':'')+
+      (!outcomeAlreadyExplained?'<div class="lib-stat review-outcome">'+esc(detail.actual)+'</div>':'')+
+      (!detail.same&&!sameOutcome?'<div class="lib-stat review-outcome">'+esc('При ходе '+g.bestSan+': '+detail.best.charAt(0).toLowerCase()+detail.best.slice(1))+'</div>':'')+
       (detail.playedTactic?'<div class="lib-stat review-reason">'+esc(detail.playedTactic)+'</div>':'')+
-      (detail.bestTactic?'<div class="lib-stat">'+esc('Лучший вариант: '+detail.bestTactic)+'</div>':'');
+      (detail.bestTactic&&detail.bestTactic!==detail.playedTactic?'<div class="lib-stat review-outcome">'+esc('Вариант: '+detail.bestTactic)+'</div>':'');
      const actualPV=detail.refutation&&detail.refutation.trim().includes(' ')?detail.refutation:'';
      const explanation=actualPV?continuationHTML(actualPV,nodes[i].state,'review',i,i+':refutation',expanded.has(i+':refutation'),false,detail.refutationLabel,true):'';
-     const chain=detail.bestCertificate?continuationHTML(detail.bestCertificate,nodes[i].state,'review',i,i+':chain',expanded.has(i+':chain'),false,'Проверенная цепочка: ','best-tactic'):'';
-     const note=r.verification?.status==='proved'?' · исход подтверждён':r.verification?.status==='confirmed'?' · перепроверено':r.verification?.status==='revised'?' · уточнено':r.verification?.status==='limited'?' · предел проверки':r.verification?.status==='at-limit'?' · предел глубины':criticalReview(r,rows[i-1],report.mode)?' · предварительно':'';
-     return '<div class="lib-group review-entry" data-review-group="'+i+'" data-quality="'+g.category+'"><div class="lib-head"><button class="review-detail" data-review-index="'+i+'"><span class="ai-mv">'+esc(title)+'</span><span>'+esc(g.label)+'</span></button><button class="nt-btn" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div>'+details+'<div class="lib-stat">'+(g.exact?'точно в модели правил':'гл. '+g.depth)+esc(note)+(g.bestPVEnd==='unknown'?' · до границы базы':'')+ '</div>'+explanation+chain+continuationHTML(pv,nodes[i].state,'review',i,i+':best',expanded.has(i+':best'),false,detail.bestLabel)+'</div>';
+     const chain=detail.bestCertificate?continuationHTML(detail.bestCertificate,nodes[i].state,'review',i,i+':chain',expanded.has(i+':chain'),false,'Как проходит взятие: ','best-tactic'):'';
+     const label=g.type==='unverified'?'Нужна проверка':g.label==='Комбинационная возможность'?'Возможная комбинация':g.label;
+     const bestLine=(!detail.same||String(pv||'').includes(' '))?continuationHTML(pv,nodes[i].state,'review',i,i+':best',expanded.has(i+':best'),false,detail.bestLabel):'';
+     return '<div class="lib-group review-entry" data-review-group="'+i+'" data-quality="'+g.category+'"><div class="lib-head"><button class="review-detail" data-review-index="'+i+'"><span class="ai-mv">'+esc(title)+'</span><span>'+esc(label)+'</span></button><button class="nt-btn" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div>'+details+explanation+chain+bestLine+'</div>';
  }
  function controls(){
    const errors=(report?.rows||[]).some(x=>isError(x?.grade));
@@ -203,19 +282,19 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    const token=++generation;
    nodes=mainLine(history.root);report=null;
    const opts=optsFor(mode);
-   const key=await reviewKey(nodes,opts,mode+':r18');
+   const key=await reviewKey(nodes,opts,mode+':r22');
    const meta=(await idbGet('kv',key).catch(()=>null))?.value;
    let rows=Array(nodes.length).fill(null),complete=false;
    if(meta?.length===nodes.length){
      const records=await Promise.all(rows.map((_,i)=>idbGet('kv',key+':'+i)));
-     rows=records.map(x=>x?.value||null);complete=!!meta.complete&&rows.every(r=>r?.reviewRevision===18&&r.baseDone);
+     rows=records.map(x=>x?.value||null);complete=!!meta.complete&&rows.every(r=>r?.reviewRevision===22&&r.baseDone);
    }
    if(!rows.some(Boolean)&&allowSeeds){
      // Preserve older reports as displayable seeds. Their data cannot
      // certify DTM or explanations; the new run refreshes them once.
      const previous=mode==='deep'?['deep','detail','quick']:mode==='detail'?['detail','quick']:['quick'];
      for(const m of previous){
-       for(const suffix of (m===mode?[':r17',':r16',':r9','']:[':r18',':r17',':r16',':r9',''])){
+       for(const suffix of (m===mode?[':r17',':r16',':r9','']:[':r22',':r18',':r17',':r16',':r9',''])){
          const oldKey=await reviewKey(nodes,optsFor(m),m+suffix);
          const old=(await idbGet('kv',oldKey).catch(()=>null))?.value;
          if(!old)continue;
@@ -234,8 +313,8 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    }
    if(token!==generation||!belongs())return false;
    persistKey=key;report={mode,opts,rows,complete};active=true;mark();draw();setProgress(rows.filter(r=>r?.baseDone).length,nodes.length);
-   if(report.complete)$('#review-progress-label').textContent='Разбор завершён · '+nodes.length+' позиций';
-   else if(rows.some(r=>r&&r.reviewRevision!==18))$('#review-progress-label').textContent='Предыдущий разбор · обновите результаты';
+   if(report.complete)$('#review-progress-label').textContent='Разбор завершён';
+   else if(rows.some(r=>r&&r.reviewRevision!==22))$('#review-progress-label').textContent='Предыдущий разбор · обновите результаты';
    return true;
  }
  async function saveRow(i){
@@ -274,23 +353,23 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
    if(!loaded||!belongs()||report.complete){onUpdate();return;}
    running=true;draw();const token=++generation;
    try{
-     const todo=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>!row||!row.baseDone||row.reviewRevision!==18||(criticalReview(row,report.rows[i-1],mode)&&!row.verification));
+     const todo=report.rows.map((row,i)=>({row,i})).filter(({row,i})=>!row||!row.baseDone||row.reviewRevision!==22||(criticalReview(row,report.rows[i-1],mode)&&!row.verification));
      stage={done:nodes.length-todo.length,total:nodes.length};
      setProgress(stage.done,stage.total);
      for(const {i} of todo){
        if(token!==generation)break;
        let prior=report.rows[i];stage.phase=0;
-       if(!prior||!prior.baseDone||prior.reviewRevision!==18){
+       if(!prior||!prior.baseDone||prior.reviewRevision!==22){
          const result=await requestPosition(i,report.opts,token);
          if(token!==generation)break;
-         const useNew=!prior||prior.reviewRevision!==18||result.result.exact||!prior.result.exact&&result.result.depth>=prior.result.depth;
-         prior=prior?.reviewRevision===18?(useNew?retainProofs(result,prior,report.opts):retainProofs(prior,result,report.opts)):result;
+         const useNew=!prior||prior.reviewRevision!==22||result.result.exact||!prior.result.exact&&result.result.depth>=prior.result.depth;
+         prior=prior?.reviewRevision===22?(useNew?retainProofs(result,prior,report.opts):retainProofs(prior,result,report.opts)):result;
          report.rows[i]=prior={...prior,baseDone:true,verification:null};
          await saveRow(i);if(token!==generation)break;
        }
        if(criticalReview(prior,report.rows[i-1],mode)&&!prior.verification){
          if(prior.result.depth>=report.opts.depth){
-           report.rows[i]={...prior,verification:{status:'at-limit',depth:prior.result.depth}};
+           report.rows[i]={...prior,verification:{status:prior.grade?.needsVerification?'uncertain':'at-limit',depth:prior.result.depth}};
          }else{
            stage.phase=.5;const next=await requestPosition(i,verificationOptions(report.opts,mode),token);
            if(token!==generation)break;
@@ -300,7 +379,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
        }
        stage.done++;drawRow(i);setProgress(stage.done,stage.total);
      }
-     if(token===generation){stage=null;report.complete=true;await saveMeta();if(token!==generation)return;setProgress(nodes.length,nodes.length);$('#review-progress-label').textContent='Разбор завершён · '+nodes.length+' позиций';}
+     if(token===generation){stage=null;report.complete=true;await saveMeta();if(token!==generation)return;setProgress(nodes.length,nodes.length);$('#review-progress-label').textContent='Разбор завершён';}
    }catch(e){if(token===generation)$('#review-progress-label').textContent='Разбор прерван: '+e.message;}
    finally{if(token===generation){running=false;releaseWorker();drawSummary();controls();syncSelection();onBoardUpdate?.();if(report?.complete&&!list.children.length)list.innerHTML='<div class="lib-empty">Нет ходов отмечаемых категорий</div>';onUpdate();}}
  }
@@ -321,7 +400,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
      try{
        const root=history.root,line=mainLine(root),token=++generation;
        const candidates=await Promise.all(['deep','detail','quick'].map(async mode=>{
-         const key=await reviewKey(line,optsFor(mode),mode+':r18');
+         const key=await reviewKey(line,optsFor(mode),mode+':r22');
          const meta=(await idbGet('kv',key).catch(()=>null))?.value;
          return {mode,meta};
        }));
@@ -343,8 +422,9 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  return {
    open, nextError, get running(){return running;},get busy(){return starting||running;},
    navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
-   lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===18&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
-   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===18&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
+   lookup(node){if(!active||!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0)return null;const fresh=r=>r?.reviewRevision===22&&r.baseDone?r:null;return {result:fresh(report.rows[i])?.result,grade:i>0?fresh(report.rows[i-1])?.grade:null};},
+   boardMoves(node){if(!report||!belongs())return null;const i=nodes.indexOf(node);if(i<0||!nodes[i+1])return null;const row=report.rows[i]?.reviewRevision===22&&report.rows[i]?.baseDone?report.rows[i]:null;return {played:nodes[i+1].move,best:row?.grade?.bestMove||((row?.result?.depth||row?.result?.exact)?row.result.lines?.[0]?.move:null)};},
    deactivate(){active=false;},
+   resetForEvaluator(){running=false;stage=null;generation++;releaseWorker();pendingReject?.(new Error('evaluator changed'));pendingReject=null;active=false;report=null;nodes=[];persistKey=null;draw();setProgress(0,0);},
  };
 }

@@ -1,8 +1,8 @@
 import {stateToFEN,moveToString} from './rules.js';
 import {normalizeAnalysisOptions} from './analysis-options.js';
-export const ANALYSIS_REV='rd041-r6';
+export const ANALYSIS_REV='rd042-rules3-r22-stable';
 export function positionKey(s){return stateToFEN(s)+'|'+(s.reversiblePly||0);}
-export function optionKey(o){const n=normalizeAnalysisOptions(o);return [ANALYSIS_REV,n.depth,n.timeMs,n.lines,n.hashMb].join(':');}
+export function optionKey(o){const n=normalizeAnalysisOptions(o);return [ANALYSIS_REV,n.depth,n.timeMs,n.lines,n.hashMb,n.evalModel].join(':');}
 export function analysisKey(s,o){return positionKey(s)+'|'+optionKey(o);}
 export function gradeKey(before,after,o){return positionKey(before)+'>'+positionKey(after)+'|'+optionKey(o);}
 export class LruCache{

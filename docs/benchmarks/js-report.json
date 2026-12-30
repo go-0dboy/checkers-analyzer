@@ -1,0 +1,141 @@
+{
+  "model": "JS strategic HCE, same runtime features",
+  "scale": 231.70088646797558,
+  "baseline": {
+    "train": {
+      "loss": 0.683928164557074,
+      "brier": 0.08444730411750952,
+      "mae": 0.1936342530369216,
+      "decisive_accuracy": 0.6012961627170851,
+      "samples": 551077
+    },
+    "dev": {
+      "loss": 0.6850897868336955,
+      "brier": 0.08619236246559052,
+      "mae": 0.19662908043801977,
+      "decisive_accuracy": 0.5905137991047704,
+      "samples": 77786
+    },
+    "final": {
+      "loss": 0.6858038150083988,
+      "brier": 0.08409817054380632,
+      "mae": 0.1903679781673126,
+      "decisive_accuracy": 0.5757423422165243,
+      "samples": 170742
+    }
+  },
+  "candidates": [
+    {
+      "lambda": 0.002,
+      "strategic_only": true,
+      "iterations": 18,
+      "converged": true,
+      "train": {
+        "loss": 0.6809729796827045,
+        "brier": 0.08293610245977266,
+        "mae": 0.19729925753691416,
+        "decisive_accuracy": 0.6434418028291954,
+        "samples": 551077
+      },
+      "dev": {
+        "loss": 0.6822704821066704,
+        "brier": 0.08472583222801477,
+        "mae": 0.20032022434785074,
+        "decisive_accuracy": 0.6328441237047837,
+        "samples": 77786
+      },
+      "seconds": 0.7585485049999932
+    },
+    {
+      "lambda": 0.02,
+      "strategic_only": true,
+      "iterations": 12,
+      "converged": true,
+      "train": {
+        "loss": 0.6811783116319983,
+        "brier": 0.08305484550513353,
+        "mae": 0.19592041313085048,
+        "decisive_accuracy": 0.6392003041683585,
+        "samples": 551077
+      },
+      "dev": {
+        "loss": 0.6824300324683155,
+        "brier": 0.08482848775605568,
+        "mae": 0.19896487141961727,
+        "decisive_accuracy": 0.6273847231709248,
+        "samples": 77786
+      },
+      "seconds": 0.4176652849999982
+    },
+    {
+      "lambda": 0.002,
+      "strategic_only": false,
+      "iterations": 40,
+      "converged": true,
+      "train": {
+        "loss": 0.6801165446423554,
+        "brier": 0.08250580963809913,
+        "mae": 0.1954534856450679,
+        "decisive_accuracy": 0.6539483294530346,
+        "samples": 551077
+      },
+      "dev": {
+        "loss": 0.6814158731411568,
+        "brier": 0.08430000520188999,
+        "mae": 0.19846383496034228,
+        "decisive_accuracy": 0.6440098119861861,
+        "samples": 77786
+      },
+      "seconds": 1.8829085229999976
+    },
+    {
+      "lambda": 0.02,
+      "strategic_only": false,
+      "iterations": 16,
+      "converged": true,
+      "train": {
+        "loss": 0.680519876549087,
+        "brier": 0.08271755580501142,
+        "mae": 0.194653722848239,
+        "decisive_accuracy": 0.648356186969375,
+        "samples": 551077
+      },
+      "dev": {
+        "loss": 0.6817560416691292,
+        "brier": 0.08448505557276272,
+        "mae": 0.1976448097820806,
+        "decisive_accuracy": 0.6384492948941864,
+        "samples": 77786
+      },
+      "seconds": 0.852922239999998
+    }
+  ],
+  "selected": {
+    "lambda": 0.002,
+    "strategic_only": false,
+    "iterations": 40,
+    "converged": true,
+    "train": {
+      "loss": 0.6801165446423554,
+      "brier": 0.08250580963809913,
+      "mae": 0.1954534856450679,
+      "decisive_accuracy": 0.6539483294530346,
+      "samples": 551077
+    },
+    "dev": {
+      "loss": 0.6814158731411568,
+      "brier": 0.08430000520188999,
+      "mae": 0.19846383496034228,
+      "decisive_accuracy": 0.6440098119861861,
+      "samples": 77786
+    },
+    "seconds": 1.8829085229999976
+  },
+  "final": {
+    "loss": 0.6832483946417499,
+    "brier": 0.08281292565553658,
+    "mae": 0.1931768033082575,
+    "decisive_accuracy": 0.619759280568778,
+    "samples": 170742
+  }
+}

@@ -26,7 +26,7 @@ test('R18 actual screenshot: exchange of two men, forced e3:c5 never a combinati
  for(let i=2;i<7;i++){const x=cert(nodes,i);if(x)assert(!isCombination(grade(x,nodes[i].state.turn)));}
  const r=reviewPosition(nodes[4].state,nodes[5].state,{depth:8,timeMs:250,lines:3,reviewMode:'deep'},null,nodes[5].move,tacticalContextFor(nodes,4));
  assert.equal(r.grade.type,'forced');assert.equal(tacticalInfo(r.grade).kind,'exchange');assert.equal(visibleGrade(r.grade),null);
- assert.equal(reviewText(r.grade,'w').bestLabel,'Лучший: ');
+ assert.equal(reviewText(r.grade,'w').bestLabel,'Продолжение: ');
 });
 test('R18 simple exchange is not a combination either at start or on recapture',()=>{
  const nodes=line(initialState(),'c3-d4 f6-e5 d4:f6 g7:e5');
@@ -62,7 +62,7 @@ test('R18 all three consumers share strict classifier; reconciliation cannot rev
  const nodes=line(initialState(),'c3-d4 f6-g5 d4-c5 b6:d4 e3:c5');
  const r=reviewPosition(nodes[4].state,nodes[5].state,{depth:8,timeMs:200,lines:3},null,nodes[5].move,tacticalContextFor(nodes,4));
  const merged=reconcileReview(r,{...r,result:{...r.result,depth:r.result.depth+1}});
- assert.equal(visibleGrade(merged.grade),null);assert(!isCombination(merged.grade));assert.equal(reviewText(merged.grade,'w').bestLabel,'Лучший: ');
+ assert.equal(visibleGrade(merged.grade),null);assert(!isCombination(merged.grade));assert.equal(reviewText(merged.grade,'w').bestLabel,'Продолжение: ');
 });
 test('R18 proven saving sacrifice and unrealized combination are distinguished',()=>{
  const c={schema:18,sacrifice:true,choices:3,continuation:false,phaseLost:2,phaseTaken:1,phaseGain:-1,phaseKingGainMin:0,gain:-1,pv:'e3-d4 e5:c3'};

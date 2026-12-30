@@ -872,7 +872,7 @@ let cancelTimer=null,cancelSeq=0,jobTimer=null,activeJob=null,settingsOpen=false
 let workerReady=false;
 const lastAi={result:null,grade:null,book:[],stats:[],masters:[]};
 const positionCache=new LruCache(1200),previewCache=new LruCache(1200),gradeCache=new LruCache(1200);
-let pendingKeys=null,lastOptionKey=null;
+let pendingKeys=null,lastOptionKey=null,lastEvalModel=null;
 function showProgress(percent=0,nodes=0,phase='analysis'){
  const box=$('#analysis-body');if(!box)return;
  let bar=box.querySelector('.analysis-progress');
@@ -986,6 +986,13 @@ function scheduleAnalysis(force=false){
   lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];lastAi.refining=false;lastAi.percent=0;drawAiArrow();
   const opts=analysisPrefs(loadPrefs());
   const ok=optionKey(opts);
+  const evalChanged=lastEvalModel!==null&&lastEvalModel!==opts.evalModel;
+  lastEvalModel=opts.evalModel;
+  if(evalChanged){
+    reviewUI?.resetForEvaluator();
+    const stack=[history.root];while(stack.length){const n=stack.pop();n.reviewGrade=null;stack.push(...n.children);}
+    history.render();
+  }
   if(lastOptionKey!==null&&lastOptionKey!==ok)reviewUI?.deactivate();
   lastOptionKey=ok;
   if(settingsOpen)return;

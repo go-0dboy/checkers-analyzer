@@ -1,0 +1,69 @@
+{
+  "training": "same RDG split as earlier experiment; final reused for comparison only",
+  "dev": {
+    "baseline": {
+      "loss": 0.685089786833697,
+      "brier": 0.08619236246559075,
+      "mae": 0.19662908043802027,
+      "decisive_accuracy": 0.5905137991047704,
+      "samples": 77786
+    },
+    "static": {
+      "loss": 0.6814158731411571,
+      "brier": 0.08430000520188984,
+      "mae": 0.19846383496034228,
+      "decisive_accuracy": 0.6440098119861861,
+      "samples": 77786
+    },
+    "phase": [
+      {
+        "lam": 0.002,
+        "nit": 18,
+        "success": true,
+        "dev": {
+          "loss": 0.6806922299385018,
+          "brier": 0.08395600200397145,
+          "mae": 0.19825266684669648,
+          "decisive_accuracy": 0.6501433890561605,
+          "samples": 77786
+        }
+      },
+      {
+        "lam": 0.02,
+        "nit": 10,
+        "success": true,
+        "dev": {
+          "loss": 0.6808805034579731,
+          "brier": 0.0840433878149858,
+          "mae": 0.1982257816357348,
+          "decisive_accuracy": 0.6491990061185013,
+          "samples": 77786
+        }
+      }
+    ]
+  },
+  "selection": "phase",
+  "final": {
+    "baseline": {
+      "loss": 0.6858038150083915,
+      "brier": 0.08409817054380683,
+      "mae": 0.19036797816731274,
+      "decisive_accuracy": 0.5757423422165243,
+      "samples": 170742
+    },
+    "static": {
+      "loss": 0.6832483946417491,
+      "brier": 0.0828129256555367,
+      "mae": 0.19317680330825718,
+      "decisive_accuracy": 0.619759280568778,
+      "samples": 170742
+    },
+    "phase": {
+      "loss": 0.68229527723435,
+      "brier": 0.08236796620776106,
+      "mae": 0.192426653992304,
+      "decisive_accuracy": 0.6269512268337114,
+      "samples": 170742
+    }
+  }
+}

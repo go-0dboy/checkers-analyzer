@@ -1,8 +1,8 @@
-/** Verified release tablebases for Russian Draughts JS 0.4.1. */
+/** R19: revalidated 1–3-piece and rebuilt 4-piece tablebases, capture rules revision 3. */
 import rd from './vendor/rd-engine.js';
 const SMALL_HASH='b4c04e8ad1035283b5725ab9a3a4fbea0d3bfbedf875f65b41d7f9768c679c40';
-const COMPACT4_HASH='58555bffd424236383d7dfebbb7f643f3ae06e61bdd47f11594c7d181367e924';
-const DENSE4_HASH='dcd0f1a5c32bffffe66e1a4d8a1244645e9348b1453addd52a53c5ed898315f5';
+const COMPACT4_HASH='638a2aa3787322e67563c1b8a019ae0aca18b6139d866c5cc2f93b8afa792663';
+const DENSE4_HASH='cab301268a13f1647cc52a4bcd6ef4d79d5d0c1d8611636be5e5baa594aea757';
 const offsets=[0,0,256,16128];
 const C=Array.from({length:33},()=>new Uint32Array(5));
 for(let n=0;n<=32;n++){C[n][0]=1;for(let k=1;k<=Math.min(n,4);k++)C[n][k]=(n?C[n-1][k-1]+C[n-1][k]:0);}
@@ -44,11 +44,11 @@ export function initializeTablebase(){
   return loading;
 }
 export async function verifyDense4(blob){
-  if((blob.byteLength??blob.size)!==55234624)throw new Error('Нужен проверенный файл 01-endgames-4.jstb2 из релиза v0.4.1');
+  if((blob.byteLength??blob.size)!==55234624)throw new Error('Нужна проверенная четырёхфигурная база R19');
   const bytes=blob instanceof ArrayBuffer?blob:await blob.arrayBuffer();
   if(await sha(bytes)!==DENSE4_HASH)throw new Error('Контрольная сумма четырёхфигурной базы не совпадает');
   const h=new DataView(bytes);
-  if(new TextDecoder().decode(new Uint8Array(bytes,0,8))!=='JSTBD201'||h.getUint32(12,true)!==4||h.getUint32(40,true)!==1||h.getUint32(44,true)!==2)throw new Error('Неподдерживаемая база');
+  if(new TextDecoder().decode(new Uint8Array(bytes,0,8))!=='JSTBD201'||h.getUint32(12,true)!==4||h.getUint32(40,true)!==1||h.getUint32(44,true)!==3)throw new Error('Неподдерживаемая база');
   return h;
 }
 export async function installDense4(blob){const next=await verifyDense4(blob);dense4=next;compact4=null;revision++;}

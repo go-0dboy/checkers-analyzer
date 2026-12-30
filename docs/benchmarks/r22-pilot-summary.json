@@ -1,0 +1,23 @@
+{
+  "pairs": 32,
+  "limitMs": 25,
+  "maxPlies": 160,
+  "rules": "R19 app clock",
+  "counts": {
+    "W": 29,
+    "D": 26,
+    "L": 7,
+    "X": 2
+  },
+  "nps": {
+    "candidate": 525252.586562248,
+    "baseline": 528411.1547479708
+  },
+  "complete_pairs": 30,
+  "paired_score": 0.6666666666666666,
+  "paired_bootstrap_95": [
+    0.5666666666666667,
+    0.7583333333333333
+  ],
+  "opening_selection": "same 32 R20/R21 starts (not independent); 2 colors"
+}

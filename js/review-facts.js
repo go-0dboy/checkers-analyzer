@@ -84,14 +84,16 @@ export function tacticalInfo(g,kind='played'){
  const promising=initiated&&(material||crown||(provenWin||provenSave)&&c.phaseGain<0);
  const outcomeWorse=kind==='played'&&f?.verified&&g.bestFact?.verified&&f.wdl*sign<g.bestFact.wdl*sign;
  if(promising&&(c.terminalLossPossible||outcomeWorse))return {kind:'failed',label:'Неудачная тактическая попытка',detail:c.terminalLossPossible?'В цепочке возможен проигрыш из-за отсутствия ходов':'Жертва не сохраняет подтверждённый исход',highlight:false,pv:c.pv};
- const combination=promising;
+ const actualExchange=kind==='played'&&c.recordedExchange&&c.recordedGain===0&&c.recordedKingGain===0&&(c.continuation||c.phaseGain<=0)&&!provenWin&&!provenSave;
+ const combination=promising&&!actualExchange;
  const countText=(n)=>n+' фиг.';
  if(combination){
    const detail=(provenWin||provenSave)&&c.phaseGain<0?'Жертва: '+c.phaseLost+' фиг. в первой цепочке → '+(provenWin?'подтверждённый выигрыш':'подтверждённая ничья'):
      'Жертва и ответный удар: '+(c.phaseGain>0?'+'+countText(c.phaseGain)+' по балансу':'равный обмен')+(c.promotion?' · выход в дамки':'');
-   const unrealized=kind==='played'&&c.recordedGain!==null&&c.recordedGain!==undefined&&
+   const incomplete=kind==='played'&&c.recordedComplete===false;
+   const unrealized=incomplete||kind==='played'&&c.recordedGain!==null&&c.recordedGain!==undefined&&
      (material||crown)&&(material&&c.recordedGain<c.phaseGain||crown&&c.recordedKingGain<c.phaseKingGainMin);
-   return {kind:'combination',label:unrealized?'Комбинационная возможность':'Комбинация',detail:unrealized?(c.recordedGain>0?'В партии реализована не полностью. ':'В партии не реализована. ')+detail:detail,highlight:true,pv:c.pv,unrealized};
+   return {kind:'combination',label:unrealized?'Комбинационная возможность':'Комбинация',detail:incomplete?'Запись партии обрывается до конца цепочки. '+detail:unrealized?(c.recordedGain>0?'В партии реализована не полностью. ':'В партии не реализована. ')+detail:detail,highlight:true,pv:c.pv,unrealized};
  }
  // An equal exchange remains an equal exchange even if this suffix restores
  // one previously captured checker. Keep the source and balance explicit.
@@ -100,6 +102,7 @@ export function tacticalInfo(g,kind='played'){
  const route=c.firstCapture&&c.choices>1&&(['great','brilliant','mistake','blunder','miss'].includes(g.type)||!!g.onlyOutcome);
  if(route)return {kind:'route',label:'Тактический выбор взятия',detail:'Выбор взятия из '+c.choices+' допустимых вариантов'+(c.phaseGain<0?' · −'+countText(-c.phaseGain)+' по балансу':c.phaseGain>0&&c.phaseKingGainMin>=0?' · +'+countText(c.phaseGain)+' по балансу':''),highlight:true,pv:c.pv};
  const exchange=c.phaseLost===c.phaseTaken&&c.phaseLost>0&&c.phaseKingGainMin===0&&!c.promotion;
+ if(actualExchange)return {kind:'exchange',label:'Размен',detail:'В записи партии материал восстановлен в едином эпизоде размена',highlight:false,pv:c.pv};
  if(exchange)return {kind:'exchange',label:'Размен',detail:'Размен: '+c.phaseLost+' на '+c.phaseTaken+' фиг.',highlight:false,pv:c.pv};
  if(c.promotion)return {kind:'promotion',label:'Выход в дамки',detail:'Выход в дамки'+(c.phaseGain<0?' · −'+countText(-c.phaseGain)+' по балансу':''),highlight:!c.continuation&&!c.firstCapture,pv:c.pv};
  if(c.phaseGain<0)return {kind:'material-loss',label:'Потеря материала',detail:'В цепочке взятий: −'+countText(-c.phaseGain)+' по балансу',highlight:false,pv:c.pv};
@@ -115,17 +118,40 @@ export function isCombination(g,kind='played'){return tacticalInfo(g,kind).kind=
 // currently selected position.
 export function tacticalContextFor(nodes,i){
  const move=nodes[i+1]?.move;if(!move||!nodes[i])return null;
- let start=i;
- if(move.isCapture){
-   while(start>0&&nodes[start].move?.isCapture)start--;
-   if(start>0&&nodes[start].move&&!nodes[start].move.isCapture)start--;
+ // A quiet offer immediately after a capture may complete the same
+ // exchange: the same side previously offered material, the opponent
+ // captured, and now a second offer forces a capture. Never merge quiet
+ // moves separated by an unrelated calm turn.
+ const isOffer=j=>!!nodes[j+1]?.move&&!nodes[j+1].move.isCapture&&!!nodes[j+2]?.move?.isCapture;
+ const segmentStart=j=>{let a=j;while(a>0&&nodes[a].move?.isCapture)a--;return a>0&&nodes[a].move&&!nodes[a].move.isCapture?a-1:a;};
+ let start=move.isCapture?segmentStart(i):i;
+ const offer=nodes[start+1]?.move;
+ if((move.isCapture||isOffer(i))&&offer&&!offer.isCapture){
+   const side=nodes[start].state.turn;
+   while(start>0&&nodes[start].move?.isCapture){
+     const prev=segmentStart(start);
+     if(prev===start||nodes[prev].state.turn!==side||!isOffer(prev)||balance(nodes[start].state,side)>=balance(nodes[prev].state,side))break;
+     start=prev;
+   }
  }
  let end=i+1;
  while(end+1<nodes.length&&nodes[end+1].move?.isCapture)end++;
+ // Extend an actual still-unbalanced sacrifice through a consecutive
+ // voluntary offer by the same initiator, followed by compulsory replies.
+ const initiator=nodes[start].state.turn;
+ while(end+2<nodes.length&&nodes[end].state.turn===initiator&&
+   balance(nodes[end].state,initiator)<balance(nodes[start].state,initiator)&&isOffer(end)){
+   end++;
+   while(end+1<nodes.length&&nodes[end+1].move?.isCapture)end++;
+ }
  const recordedEnd=nodes[end].state,recordedComplete=!getLegalMoves(recordedEnd).some(m=>m.isCapture);
+ const recordedExchange=recordedComplete&&start<i+1&&end>i+1&&
+   count(nodes[start].state,initiator)>count(recordedEnd,initiator)&&
+   balance(recordedEnd,initiator)===balance(nodes[start].state,initiator)&&
+   kings(recordedEnd,'w')===kings(nodes[start].state,'w')&&kings(recordedEnd,'b')===kings(nodes[start].state,'b');
  return {startState:nodes[start].state,startPly:nodes[start].state.plies||0,
    prefix:nodes.slice(start+1,i+1).map(n=>moveToString(n.move)),continuation:start<i,
-   playedSan:moveToString(move),recordedEnd,recordedComplete};
+   bridge:start<i&&!move.isCapture,recordedExchange,playedSan:moveToString(move),recordedEnd,recordedComplete};
 }
 
 export function formatOutcome(fact,score,compact=false){
@@ -181,9 +207,10 @@ export function captureCertificate(before,move,ctx=makeReviewBudget(),episode=nu
  const kingBalance=s=>kings(s,side)-kings(s,other(side)),baseKingBalance=kingBalance(before);
  // A context belongs to the actual capture phase. Quiet alternatives
  // start a new episode; do not attach an unrelated earlier exchange.
- const phase=move.isCapture&&episode?.startState?episode.startState:before;
+ const attached=!!episode?.startState&&(move.isCapture||episode.bridge&&next[0]?.isCapture);
+ const phase=attached?episode.startState:before;
  const phaseOffset=base-balance(phase,side),kingOffset=baseKingBalance-kingBalance(phase);
- const prefix=move.isCapture&&episode?.prefix?episode.prefix:[];
+ const prefix=attached&&episode?.prefix?episode.prefix:[];
  const recorded=episode?.playedSan===moveToString(move)&&episode.recordedComplete?episode.recordedEnd:null;
 
  function solve(s,depth){
@@ -208,6 +235,8 @@ export function captureCertificate(before,move,ctx=makeReviewBudget(),episode=nu
    choices,terminalLossPossible:r.terminalLossPossible,continuation:!!(move.isCapture&&episode?.continuation),phaseStartPly:phase.plies||0,
    phasePrefix:prefix,phaseGain:r.gain+phaseOffset,phaseKingGainMin:r.kingGainMin+kingOffset,
    phaseLost:count(phase,side)-count(r.end,side),phaseTaken:count(phase,other(side))-count(r.end,other(side)),
+   recordedExchange:!!recorded&&!!episode.recordedExchange,
+   recordedComplete:episode?.playedSan===moveToString(move)?episode.recordedComplete:null,
    recordedGain:recorded?balance(recorded,side)-balance(phase,side):null,
    recordedKingGain:recorded?kingBalance(recorded)-kingBalance(phase):null};
 }
