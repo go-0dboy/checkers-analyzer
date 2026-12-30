@@ -1158,3 +1158,7 @@ body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame
     html.android-app #controls {--history-button-width:32px;gap:2px}
   }
 }
+
+#gdb-dialog{z-index:112}
+#gdb-dialog-input{width:100%;box-sizing:border-box;font-family:var(--font-body)}
+#gdb-dialog .modal-foot{flex-wrap:wrap} #gdb-dialog .modal-foot button{min-width:0;flex:1 1 auto}

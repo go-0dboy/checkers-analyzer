@@ -694,14 +694,14 @@ $('#pdn-apply').addEventListener('click', async () => {
 
 $('#pdn-recover').addEventListener('click',async()=>{try{if(await loadDirect(pdnText.value,'восстановленной записи',true))closeModal();}catch(e){pdnError(e.message);showToast(e.message,'error');}});
 const saveModal = $('#save-modal');
-const saveVal = (name) => $(`#save-f-${name}`).value.trim();
+const saveVal = (name) => $(`#save-f-${name}`).value;
 const setSaveVal = (name, v) => { $(`#save-f-${name}`).value = v ?? ''; };
 function fillSaveFields() {
-  for (const [name, key] of SAVE_FIELDS) { let v = gameHeaders[key]; if (!v || v === '?') v = key === 'Date' ? formatDate() : ''; setSaveVal(name, v === '?' ? '' : v); }
-  const r = !gameHeaders.Result||gameHeaders.Result==='*'?detectResult(history):gameHeaders.Result;
+  for (const [name, key] of SAVE_FIELDS) { const v = gameHeaders[key]; setSaveVal(name, v ?? (key === 'Date' ? formatDate() : '?')); }
+  const r = gameHeaders.Result ?? detectResult(history);
   const sel = $('#save-f-result'); sel.value = [...sel.options].some((o) => o.value === r) ? r : '*';
 }
-function collectSaveFields() { for (const [name, key] of SAVE_FIELDS) gameHeaders[key] = saveVal(name) || '?'; gameHeaders.Result = $('#save-f-result').value || '*'; }
+function collectSaveFields() { const tags={...gameHeaders};for (const [name, key] of SAVE_FIELDS) tags[key] = saveVal(name);tags.Result = $('#save-f-result').value || '*';return tags; }
 function openSaveModal() {
   fillSaveFields();
   $('#save-title-text').textContent =
@@ -718,17 +718,18 @@ function closeSaveModal() {
 }
 
 async function applySave() {
-  collectSaveFields(); syncMetaPanel();checkpoint();
-  const pdn = currentPDN(), channel = pendingSave;
+  if(saveModal.hidden||saveModal.classList.contains('closing'))return;
+  const tags=collectSaveFields(), channel=pendingSave,root=history.root;
   closeSaveModal();
+  if(channel==='gdb'){if(await addCurrentToDb(tags,history)&&history.root===root){gameHeaders=tags;syncMetaPanel();checkpoint();}return;}
+  gameHeaders=tags;syncMetaPanel();checkpoint();const pdn=currentPDN();
   if (channel === 'file') {
     try {
       const res = await saveFileWithPicker(suggestFilename(gameHeaders), pdn, 'application/x-draughts-pdn', { description: 'Партия PDN', extensions: ['.pdn'] });
       if (res === 'fs') showToast('Файл PDN сохранён');
       else if (res === 'download') showToast('PDN сохранён (скачивание)');
     } catch (err) { showToast(err.message, 'error'); }
-  } else if (channel === 'gdb') { await addCurrentToDb(gameHeaders, currentPDN()); }
-  else { try { await copyTextToClipboard(pdn); showToast('PDN скопирован в буфер обмена'); } catch (err) { showToast(err.message, 'error'); } }
+  } else { try { await copyTextToClipboard(pdn); showToast('PDN скопирован в буфер обмена'); } catch (err) { showToast(err.message, 'error'); } }
 }
 saveModal.addEventListener('click', (e) => { if (e.target === saveModal || e.target.closest('[data-close]')) closeSaveModal(); });
 $('#save-apply').addEventListener('click', applySave);
@@ -836,9 +837,9 @@ function confirmReplacement(source,title=null){
    replacementPending=finish;modal.addEventListener('click',click);document.addEventListener('keydown',key);modal.querySelector('[data-cancel]').focus();
  });
 }
-async function loadSelectedGame(pdn,ply,source){
+async function loadSelectedGame(pdn,ply,source,parsedGame=null){
  const root=history.root;
- try{const parsed=parsePDN(pdn,{strict:true});
+ try{const parsed=parsedGame||parsePDN(pdn,{strict:true});
    if(!await confirmReplacement(source)||history.root!==root)return false;
    loadPDNText(pdn,{parsed});
    let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];
@@ -1150,7 +1151,7 @@ function scheduleAnalysis(force=false){
     const statsId=aiSeq;
     Promise.all([getLibraryStats(fen).catch(()=>[]),getGamesDbStats(fen).catch(()=>[])]).then(async ([base,personal])=>{
       const personalIds=[...new Set(personal.flatMap(g=>(g.records||[]).map(x=>x.id)))];
-      const ids=new Set(personalIds.length?await rdgRequest('has',{ids:personalIds}):[]),unique=[];
+      const ids=new Set(personalIds.length?await rdgRequest('has',{ids:personalIds,passive:true}):[]),unique=[];
       for(const g of personal){
         const row={...g,w:0,d:0,l:0,unknown:0,total:0};
         for(const x of g.records||[]){if(ids.has(x.id))continue;row[x.outcome]++;row.total++;}if(row.total)unique.push(row);
@@ -1341,7 +1342,7 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
   updateThemeMenu();
   updateBoardMenu();
   libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>loadSelectedGame(pdn,ply,'библиотеки')});
-  initGamesDBUI({history,loadPdn:text=>loadSelectedGame(text,0,'базы')});
+  initGamesDBUI({loadGame:game=>loadSelectedGame(null,0,'базы',game)});
   // Restore before enabling the writer. A restored bot session never starts
   // an unsolicited move, even if it was thinking when Android closed it.
   try{

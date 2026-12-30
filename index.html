@@ -282,7 +282,7 @@
           </button>
         </div>
         <div class="gdb-list" id="gdb-list"></div>
-        <input type="file" id="gdb-db-file" accept=".json" hidden>
+        <input type="file" id="gdb-db-file" accept=".rdp" hidden>
       </section>
       
       <section class="panel analysis-panel" id="analysis-panel">
@@ -362,6 +362,13 @@
       <header class="modal-head"><h3 id="replace-title">Загрузить партию?</h3><button class="modal-close" data-cancel aria-label="Закрыть">✕</button></header>
       <div class="settings-body">Сохраните текущую партию перед заменой.</div>
       <footer class="modal-foot"><button class="btn-secondary" data-cancel>Отмена</button><button class="btn-primary" id="replace-accept">Загрузить</button></footer>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="gdb-dialog" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="gdb-dialog-title">
+      <header class="modal-head"><h3 id="gdb-dialog-title"></h3><button class="modal-close" data-gdb-choice="cancel" aria-label="Закрыть">✕</button></header>
+      <div class="settings-body"><div id="gdb-dialog-message"></div><input class="gdb-search" id="gdb-dialog-input" type="text" aria-label="Название базы" autocomplete="off" hidden></div>
+      <footer class="modal-foot" id="gdb-dialog-actions"></footer>
     </div>
   </div>
   <!-- Модалка загрузки PDN -->

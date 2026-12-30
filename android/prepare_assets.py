@@ -36,19 +36,14 @@ assert len(compact)==18411520 and hashlib.sha256(compact).hexdigest()=="58555bff
 (out / "data/rd-tb-4.pack").write_bytes(compact)
 (out / "data/rd-tb-4.gz").unlink()
 del raw,compact
-# The old JSON library is never packaged. A private prevalidated RDG
-# library is supplied separately; repository builds use an empty manifest.
+# R39: only the source RDG2 is packaged; the worker builds the index on demand.
 old=out/"data"/"games.json"
 if old.exists(): old.unlink()
-base=os.environ.get("RDG_LIBRARY_ASSETS")
-if base:
-    source=pathlib.Path(base).resolve()
-    m=json.loads((source/"manifest.json").read_text())
-    assert m["version"]==2 and (source/m["base"]).is_file()
-    assert (source/m["identities"]).is_file()
-    destination=out/"data"/"rdg-library"
-    shutil.rmtree(destination,ignore_errors=True)
-    shutil.copytree(source,destination)
+m=json.loads((out/"data"/"rdg-library"/"manifest.json").read_text())
+assert m["version"]==3 and m["base"]=="library.rdg"
+source=out/"data"/"rdg-source"/m["base"]
+assert source.stat().st_size==m["bytes"] and hashlib.sha256(source.read_bytes()).hexdigest()==m["sha256"]
+assert not list((out/"data"/"rdg-library").glob("*.bin"))
 html = (root / "index.html").read_text()
 html = re.sub(r'(?m)^.*<link[^>]*https://fonts\.[^>]*>\s*$', '', html)
 html, n = re.subn(r'<script>\s*if \(\'serviceWorker\' in navigator\).*?</script>', '', html, flags=re.S)

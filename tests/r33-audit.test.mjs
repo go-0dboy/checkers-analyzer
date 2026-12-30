@@ -7,7 +7,7 @@ import {playingStatus} from '../js/bot-game.js';
 import {analyze,analyzeProgressively} from '../js/ai.js';
 import {positionKey} from '../js/analysis-cache.js';
 import {exactFact,scoreFact,mergeAnalysisEvidence,rankRecommendations} from '../js/review-facts.js';
-import {normalizeDb} from '../js/gamesdb.js';
+import {encodePersonal,decodePersonal,emptyPersonal} from '../js/rdg/personal.js';
 import {encodeSession,decodeSession,resolvePath} from '../js/working-session.js';
 import {streamPDNGames,makeMasterRecord} from '../js/master-index.js';
 const mv=(s,san)=>{const m=getLegalMoves(s).find(m=>moveToString(m)===san);assert(m,san);return m;};
@@ -47,10 +47,10 @@ test('R33 snapshot restores two branches, comments, exact selected path and paus
  const saved=decodeSession(encodeSession(h,{Result:'*'},{mode:'play',botMode:'wb',tip:[1]}));const copy=new GameHistory();copy.loadFromTree(saved.rootState,saved.tree);
  assert.equal(copy.root.children.length,2);assert.equal(copy.root.children[0].children.length,1);assert.deepEqual(resolvePath(copy.root,saved.cursor).commentsAfter,current.commentsAfter);assert.equal(saved.botMode,'wb');assert.equal(resolvePath(copy.root,saved.tip),copy.root.children[1]);
 });
-test('R33 DB validation refuses unrelated JSON, damaged IDs and invalid PDN without replacing working copy',()=>{
- assert.throws(()=>normalizeDb({},{strict:true}));assert.throws(()=>normalizeDb({bases:[{id:1,games:[]},{id:1,games:[]}]},{strict:true}));
- assert.throws(()=>normalizeDb({bases:[{games:[{pdn:'1. a3-a4 *'}]}]},{strict:true}));
- const db=normalizeDb({name:'Test',bases:[{id:1,name:'Keep',games:[{id:1,pdn:'1. a3-b4 1-0'}]}]},{strict:true});assert.equal(db.bases[0].games.length,1);
+test('R39 binary personal DB refuses unrelated JSON and damaged IDs',()=>{
+ assert.throws(()=>decodePersonal(new TextEncoder().encode('{}')));
+ const db=emptyPersonal();db.bases.push({...db.bases[0]});assert.throws(()=>encodePersonal(db));
+ const bytes=encodePersonal(emptyPersonal('Test'));assert.equal(decodePersonal(bytes).name,'Test');bytes[bytes.length-1]^=1;assert.throws(()=>decodePersonal(bytes));
 });
 test('R33 streamed headerless games split by result; late CP1251 detected before reading',async()=>{
  const f=new Blob(['1. a3-b4 b6-a5 1-0\n1. c3-d4 d6-c5 0-1\n']),records=[];

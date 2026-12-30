@@ -2,6 +2,9 @@ import {chromium} from 'playwright-core';
 import {readFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 import assert from 'node:assert/strict';
+import {encodePersonal,decodePersonal,snapshotGame} from '../js/rdg/personal.js';
+import {GameHistory} from '../js/history.js';
+import {parsePDN} from '../js/pdn.js';
 const root=resolve(process.argv[2]||'android/build/stage/web'),host='https://appassets.androidplatform.net';
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip'};
 const browser=await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
@@ -10,7 +13,7 @@ async function create(native=true,stub=false){
  await c.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==host)return r.abort();try{const p=resolve(root,'.'+u.pathname);assert(p.startsWith(root+'/'));await r.fulfill({status:200,body:await readFile(p),contentType:mime[extname(p)]||'application/octet-stream'});}catch{await r.fulfill({status:404,body:'Not found'});}});
  await c.addInitScript(({native,stub})=>{
   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:false,aiKnowledge:false,orientFix:3,gdbAutosave:true,autoMove:false,autoCapture:false,panels:{players:true,notation:true,library:true,openings:true,gamesdb:true,analysis:true,review:true}}));
-  window.confirm=()=>true;window.writes=[];window.showSaveFilePicker=async()=>({queryPermission:async()=>'granted',createWritable:async()=>({write:async s=>window.writes.push(JSON.parse(s)),close:async()=>{}})});
+  window.confirm=()=>true;window.writes=[];window.showSaveFilePicker=async()=>({queryPermission:async()=>'granted',createWritable:async()=>({write:async s=>window.writes.push(Array.from(s)),close:async()=>{}})});
   window.copied='';window.nativeReady=0;if(native)window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},copy(s){window.copied=s;return true},paste(){return window.copied;}};
   if(stub){window.reviewJobs=[];window.Worker=class{postMessage(m){if(m.type==='review')window.reviewJobs.push(m);if(m.type==='cancel')queueMicrotask(()=>this.onmessage?.({data:{type:'cancelAck',cancelId:m.cancelId}}));}terminate(){}};const t=window.setTimeout;window.setTimeout=(fn,ms,...args)=>t(fn,ms>15000&&ms<=40000?250:ms,...args);}
  },{native,stub});
@@ -26,20 +29,20 @@ try{
   const {c,p,tab,errors}=await create(false);
   await tab('gamesdb-panel');await p.waitForFunction(()=>document.querySelector('#gdb-base option'));
   await p.locator('#gdb-save-db').click();await p.waitForFunction(()=>window.writes.length===1);
-  await p.locator('#gdb-new-db').click();await p.waitForFunction(()=>document.querySelector('#gdb-db-name').textContent==='Новая база данных');
-  await p.waitForTimeout(800);assert.deepEqual(await p.evaluate(()=>window.writes.map(x=>x.name)),['Моя база данных']);assert.deepEqual(errors,[]);
+  await p.locator('#gdb-new-db').click();await p.locator('#gdb-dialog [data-gdb-choice=yes]').click();await p.waitForFunction(()=>document.querySelector('#gdb-db-name').textContent==='Новая база данных');
+  await p.waitForTimeout(800);assert.deepEqual((await p.evaluate(()=>window.writes)).map(x=>decodePersonal(Uint8Array.from(x)).name),['Моя база данных']);assert.deepEqual(errors,[]);
   console.log('PASS old external file not overwritten on New Database');await c.close();
  }
  {
   const {c,p,tab,errors}=await create(true);
   await tab('gamesdb-panel');await p.waitForFunction(()=>document.querySelector('#gdb-base option'));
   assert.equal(await p.locator('#gdb-autosave-setting').isVisible(),false);
-  const original={name:'Keep',bases:[{id:1,name:'Saved',games:[{id:1,white:'A',black:'B',date:'2026.12.30',result:'1-0',pdn:'1. a3-b4 1-0'}]}]};
-  const file=async(name,data)=>{const [fc]=await Promise.all([p.waitForEvent('filechooser'),p.locator('#gdb-open-db').click()]);await fc.setFiles({name,mimeType:'application/json',buffer:Buffer.from(data)});};
-  await file('test.json',JSON.stringify(original));await p.waitForFunction(()=>document.querySelectorAll('#gdb-list .gdb-card').length===1);
-  await file('not-db.json','{}');await p.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('корректной базой'));
+  const parsed=parsePDN('[Result "1-0"]\n1. a3-b4 1-0',{strict:true}),history=new GameHistory();history.loadFromTree(parsed.rootState,parsed.tree);const original={name:'Keep',bases:[{id:1,name:'Saved',games:[{id:1,...snapshotGame(parsed.headers,history)}]}]};
+  const file=async(name,data)=>{const [fc]=await Promise.all([p.waitForEvent('filechooser'),p.locator('#gdb-open-db').click()]);await fc.setFiles({name,mimeType:'application/octet-stream',buffer:Buffer.from(data)});};
+  await file('test.rdp',encodePersonal(original));await p.waitForFunction(()=>document.querySelectorAll('#gdb-list .gdb-card').length===1);
+  await file('not-db.rdp','{}');await p.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('Требуется файл'));
   assert.equal(await p.locator('#gdb-db-name').textContent(),'Keep');assert.equal(await p.locator('#gdb-list .gdb-card').count(),1);
-  assert.equal(await p.evaluate(async()=>{const {idbGet}=await import('/js/idb.js');return (await idbGet('kv','gamesdb')).value.name;}),'Keep');
+  assert.equal(await p.evaluate(async()=>{const {idbGet}=await import('/js/idb.js');return (await import('/js/rdg/personal.js')).decodePersonal((await idbGet('kv','gamesdb-rdp-v1')).value).name;}),'Keep');
   console.log('PASS malformed database preserves old working data');assert.deepEqual(errors,[]);await c.close();
  }
  {
@@ -71,7 +74,7 @@ try{
     const fen=R.stateToFEN(R.initialState()),before=await L.getLibraryStats(fen),n=await S.rdgRequest('count');
     await I.idbPut('libraryGames',{id:1,white:'Legacy',black:'B',result:'1-0',plies:[{fen,m:'a3-b4'}]});
     await I.idbPut('masterGames',{id:'old-master',pdn:'1. a3-b4 1-0'});
-    const after=await S.rdgRequest('query',{fen});return {before,after,n,afterCount:await S.rdgRequest('count')};
+    const after=await S.rdgRequest('query',{fen,passive:true});return {before,after,n,afterCount:await S.rdgRequest('count')};
   });
   assert.deepEqual(r.before,r.after);assert.equal(r.n,r.afterCount);assert.deepEqual(errors,[]);console.log('PASS legacy library excluded from RDG index and count');await c.close();
  }

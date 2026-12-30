@@ -4,15 +4,15 @@ import {parseGame,RESULT} from './rdg/codec.js';
 import {pdnRecords} from './rdg/pdn-stream.js';
 import {recordIdentity} from './rdg/identity.js';
 import {Database} from './rdg/database.js';
-const base=new PackagedLibrary(),pause=()=>new Promise(r=>setTimeout(r,0));
+const base=new PackagedLibrary(indexProgress=>self.postMessage({indexProgress})),pause=()=>new Promise(r=>setTimeout(r,0));
 let task=null,cancelled=false;
 const send=(id,value,error)=>self.postMessage({id,value,error});
 const progress=(id,value)=>self.postMessage({id,progress:value});
 const outcome=(side,r)=>r===1?'d':(r===0)===(side==='w')?'w':'l';
 async function count(){return await base.count()+await overlayCount();}
 async function get(id,ply=0,full=false){return id.startsWith('b:')?base.game(Number(id.slice(2)),ply,full):overlayGame(id.slice(2),ply,full);}
-async function lookup(fen,preview=false){
- const [{rows,legal},extra]=await Promise.all([base.position(fen),overlayPosition(fen)]),groups=new Map();
+async function lookup(fen,preview=false,passive=false){
+ const [{rows,legal},extra]=await Promise.all([base.position(fen,!passive),overlayPosition(fen)]),groups=new Map();
  function add(move,r,example){if(!move)return;const x=groups.get(move)||{mv:move,move,w:0,d:0,l:0,unknown:0,total:0,best:null};const res=outcome(fen[0],r);x[res]++;x.total++;if(preview&&(!x.best||res==='w'&&x.best.outcome!=='w'||res==='d'&&x.best.outcome==='l'))x.best={...example,outcome:res};groups.set(move,x);}
  for(const [ordinal,tag] of rows){const rank=(tag>>>2)-1;if(rank<0)continue;if(!legal[rank])throw Error('Ранг хода RDG не соответствует правилам');add(legal[rank],tag&3,{ordinal});}
  for(const row of extra)add(row.move,row.result,{id:'i:'+row.id,ply:row.ply});
@@ -28,7 +28,7 @@ async function examples(fen,move,offset=0,limit=20){
  const games=await Promise.all(list.map(async x=>{if(x.ordinal!==undefined){const p=await base.locate(x.ordinal);return get('b:'+p.game,p.ply);}return get(x.id,x.ply);}));
  return {games,total};
 }
-async function hasIds(ids){const out=[];for(const id of ids){if(await base.contains(id)||await overlayRecord(id))out.push(id);}return out;}
+async function hasIds(ids,passive=false){const out=[],includeBase=!passive||!!await base.getIndex(false);for(const id of ids){if(includeBase&&await base.contains(id)||await overlayRecord(id))out.push(id);}return out;}
 async function importPDN(msg){
  const {id,file,encoding}=msg,stats={added:0,duplicates:0,invalid:0,errors:[]};let batch=[],n=0,bytes=0;
  async function flush(){const r=await commitOverlay(batch);stats.added+=r.added;stats.duplicates+=r.duplicates;batch=[];progress(id,{stage:'import',bytes,total:file.size,...stats,errors:undefined});await pause();}
@@ -52,10 +52,10 @@ self.onmessage=async e=>{const m=e.data;if(m.type==='cancel'){cancelled=true;ret
  try{
   let value;
   if(m.type==='count')value=await count();
-  else if(m.type==='query')value=await lookup(m.fen,m.preview);
+  else if(m.type==='query')value=await lookup(m.fen,m.preview,m.passive);
   else if(m.type==='examples')value=await examples(m.fen,m.move,m.offset,m.limit);
   else if(m.type==='game')value=await get(m.gameId,m.ply,true);
-  else if(m.type==='has')value=await hasIds(m.ids);
+  else if(m.type==='has')value=await hasIds(m.ids,m.passive);
   else if(['import','export'].includes(m.type)){
    if(task)throw Error('Выполняется другая операция');task=m.type;cancelled=false;
    try{value=m.type==='import'?await importPDN(m):await exportRDG(id);}finally{task=null;}

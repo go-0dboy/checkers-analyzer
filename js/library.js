@@ -5,17 +5,17 @@ import { rdgRequest } from './rdg-library-service.js';
 import { showToast } from './toast.js';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let historyRef,openGameRef,rootRequested=false,libraryFilter=null,token=0;
+let historyRef,openGameRef,rootRequested=false,libraryFilter=null,token=0,indexProgress=null;
 const cache=new Map();
 function lookup(fen,preview=false){const k=fen+'|'+preview;if(cache.has(k))return cache.get(k);const p=rdgRequest('query',{fen,preview}).catch(e=>{cache.delete(k);throw e;});cache.set(k,p);while(cache.size>20)cache.delete(cache.keys().next().value);return p;}
-export function getLibraryStats(fen){return lookup(fen);}
+export function getLibraryStats(fen){return rdgRequest('query',{fen,passive:true});}
 function gameButton(g){return '<button class="set-opt lib-game" data-rdg-game="'+esc(g.id)+'" data-rdg-ply="'+g.ply+'"><span>'+esc(g.white||'?')+' — '+esc(g.black||'?')+'</span><span>'+esc(g.result)+'</span><small>'+esc([g.event,g.site,g.date,g.round&&'Тур '+g.round].filter(v=>v&&v!=='?').join(' · '))+'</small></button>';}
 function lineText(g,state){return g.continuation.map((m,i)=>{const p=state.plies+1+i;return (p%2===0?(Math.floor(p/2)+1)+'. ':i===0?(Math.floor(p/2)+1)+'… ':'')+m;}).join(' ')||'—';}
 async function renderLibrary(){
  const body=$('#library-body'),cnt=$('#library-count');if(!body||$('#library-panel')?.hidden||!historyRef)return;
  const id=++token,state=historyRef.currentState,fen=stateToFEN(state);if(libraryFilter?.fen!==fen)libraryFilter=null;
  if(!rootRequested&&!libraryFilter&&historyRef.isEmpty&&fen===stateToFEN(initialState())){if(cnt)cnt.textContent='0';body.innerHTML='<div class="lib-empty">Выберите вкладку или сделайте ход — покажу партии из библиотеки</div>';return;}
- body.innerHTML='<div class="lib-empty">Читаем библиотеку RDG…</div>';let arr;
+ const display=indexProgress?.stage==='index'?indexProgress.text+' · '+Math.floor(indexProgress.done/Math.max(1,indexProgress.total)*100)+'%':'Читаем библиотеку RDG…';body.innerHTML='<div class="lib-empty"></div>';body.firstChild.textContent=display;let arr;
  try{arr=await lookup(fen,true);}catch(e){if(id===token)body.textContent='Ошибка библиотеки: '+e.message;return;}
  if(id!==token||stateToFEN(historyRef.currentState)!==fen)return;
  if(libraryFilter)arr=arr.filter(g=>g.mv===libraryFilter.move);
@@ -35,6 +35,7 @@ async function examples(btn){
 }
 export function initLibraryUI({history,openGame}){
  historyRef=history;openGameRef=openGame;
+ document.addEventListener('rdg:index-progress',e=>{indexProgress=e.detail;const body=$('#library-body');if(body&&!$('#library-panel')?.hidden&&indexProgress.stage==='index'){body.innerHTML='<div class="lib-empty"></div>';body.firstChild.textContent=indexProgress.text+' · '+Math.floor(indexProgress.done/Math.max(1,indexProgress.total)*100)+'%';}if(indexProgress.stage==='warning')showToast(indexProgress.text,'error');});
  $('#library-body')?.addEventListener('click',async e=>{
   if(e.target.closest('[data-library-reset]')){libraryFilter=null;renderLibrary();return;}
   const more=e.target.closest('[data-library-examples]');if(more){await examples(more);return;}

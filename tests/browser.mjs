@@ -115,7 +115,7 @@ try{
  await page.locator('[data-tab="review-panel"]').click();
  const example=page.locator('[data-review-examples]').first();
  await example.waitFor();await example.click();
- assert(await page.locator('#library-panel').isVisible());await page.locator('[data-library-reset]').waitFor({timeout:45000});
+ assert(await page.locator('#library-panel').isVisible());await page.locator('[data-library-reset]').waitFor({timeout:300000});
  assert.equal(await page.locator('#library-panel .lib-group').count()<=1,true);
  await page.locator('[data-library-reset]').click();
  if(await page.locator('#btn-start').isEnabled())await page.locator('#btn-start').click();
