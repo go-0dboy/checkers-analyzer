@@ -66,6 +66,7 @@ export function visibleGrade(g){
  const type=['mistake','blunder','miss'].includes(g.type)?'bad':['brilliant','great'].includes(g.type)?'excellent':['best','book'].includes(g.type)?g.type:null;
  if(type)return {...g,...REVIEW_QUALITY[type],category:type};
  if(g.type==='unverified')return {...g,label:'Исход не подтверждён',cls:'event',category:'event'};
+ if(g.combo43?.missed)return {...g,label:'Упущенная комбинация',cls:'event',category:'event'};
  const event=tacticalInfo(g);
  if(event.highlight)return {...g,label:event.label,cls:'event',category:'event'};
  return null;

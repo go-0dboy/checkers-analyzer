@@ -4,6 +4,7 @@
  * Proofs use the existing clock/repetition model and the R35 five-move
  * adjudication rules. Other tournament rules remain outside this model.
  */
+import {episodeBefore} from './combination.js';
 import {getLegalMoves,makeMove,moveToString,stateToFEN,toPosition,colorOf,isKingPiece} from './rules.js';
 import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js';
 import {verifiedTablebase} from './verified-tablebase.js';
@@ -85,6 +86,13 @@ export function mergeAnalysisEvidence(preferred,other,sign){
 export function tacticalInfo(g,kind='played'){
  const c=kind==='best'?g?.bestTactic:g?.playedTactic;
  const f=kind==='best'?g?.bestFact:g?.playedFact;
+ const newer=g?.combo43?.[kind];
+ if(newer?.ok&&(!newer.san||newer.san===(kind==='best'?g.bestSan:g.playedSan))){
+   const sign=g.turn==='b'?-1:1;
+   if(f?.verified&&f.wdl*sign===-1)return {kind:'failed',label:'Неудачная тактическая попытка',detail:'Исход проигран',highlight:false,pv:newer.pv};
+   const unrealized=kind==='played'&&(c?.recordedComplete===false||Number.isFinite(c?.recordedGain)&&c.recordedGain<newer.minGain||Number.isFinite(c?.recordedKingGain)&&c.recordedKingGain<newer.minKingGain);
+   return {kind:'combination',label:unrealized?'Комбинационная возможность':'Комбинация',detail:'Жертва и ответный удар; проверены все допустимые ответы',highlight:true,pv:newer.pv,unrealized};
+ }
  if(c?.schema!==18)return {kind:'none',label:'',detail:'',highlight:false};
  const sign=g.turn==='b'?-1:1;
  const provenWin=f?.verified&&f.wdl*sign===1&&f.plies!==null&&
@@ -93,7 +101,7 @@ export function tacticalInfo(g,kind='played'){
  const initiated=c.sacrifice&&!c.continuation&&c.choices>1&&c.phaseLost>0;
  const material=c.phaseGain>0&&c.phaseKingGainMin>=0;
  const crown=c.phaseGain>=0&&c.phaseKingGainMin>0&&c.promotion;
- const promising=initiated&&(material||crown||(provenWin||provenSave)&&c.phaseGain<0);
+ const promising=!g.combo43&&initiated&&(material||crown||(provenWin||provenSave)&&c.phaseGain<0);
  const outcomeWorse=kind==='played'&&f?.verified&&g.bestFact?.verified&&f.wdl*sign<g.bestFact.wdl*sign;
  if(promising&&(c.terminalLossPossible||outcomeWorse))return {kind:'failed',label:'Неудачная тактическая попытка',detail:c.terminalLossPossible?'В цепочке возможен проигрыш из-за отсутствия ходов':'Жертва не сохраняет подтверждённый исход',highlight:false,pv:c.pv};
  const actualExchange=kind==='played'&&c.recordedExchange&&c.recordedGain===0&&c.recordedKingGain===0&&(c.continuation||c.phaseGain<=0)&&!provenWin&&!provenSave;
@@ -161,7 +169,7 @@ export function tacticalContextFor(nodes,i){
    count(nodes[start].state,initiator)>count(recordedEnd,initiator)&&
    balance(recordedEnd,initiator)===balance(nodes[start].state,initiator)&&
    kings(recordedEnd,'w')===kings(nodes[start].state,'w')&&kings(recordedEnd,'b')===kings(nodes[start].state,'b');
- return {startState:nodes[start].state,startPly:nodes[start].state.plies||0,
+ return {comboBefore:episodeBefore(nodes,i),startState:nodes[start].state,startPly:nodes[start].state.plies||0,
    prefix:nodes.slice(start+1,i+1).map(n=>moveToString(n.move)),continuation:start<i,
    bridge:start<i&&!move.isCapture,recordedExchange,playedSan:moveToString(move),recordedEnd,recordedComplete};
 }

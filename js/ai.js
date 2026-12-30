@@ -5,6 +5,7 @@ import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove, stabilizeGrade } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
+import {detectCombinations} from './combination.js';
 import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
 const defaultEvaluator=rd.createDefaultEvaluator();
@@ -285,6 +286,7 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
    const budget=makeReviewBudget(mode);
    grade.playedTactic=captureCertificate(before,actualMove,budget,tacticalContext);
    grade.bestTactic=actualSan===best.san?grade.playedTactic:captureCertificate(before,best.move,budget,tacticalContext);
+   grade.combo43=detectCombinations(before,all,actualSan,tacticalContext?.comboBefore||{},mode);
    const combo=isCombination(grade);
    const classified=classifyMove({best:sign*grade.bestWhite,actual:sign*grade.playedWhite,second:all.allLines[1]?sign*all.allLines[1].scoreWhite:null,count:all.allLines.length,exact:all.exact===true,allKnown,combination:!!combo,bestFact:whiteFact(grade.bestFact,sign),actualFact:whiteFact(grade.playedFact,sign),secondFact:all.allLines[1]?whiteFact(factForLine(all.allLines[1]),sign):null});
    let reference=null;

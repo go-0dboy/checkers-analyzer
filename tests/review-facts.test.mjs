@@ -96,7 +96,7 @@ test('R16 review integrates bounded proof and does not call a winning sacrifice 
  const r=reviewPosition(s,makeMove(s,m),{depth:16,timeMs:800,lines:3,reviewMode:'deep'});
  assert.equal(r.grade.bestSan,'c1-b2');assert.equal(r.grade.bestFact.source,'proof');
  assert.equal(r.grade.bestFact.plies,5);assert.equal(r.grade.playedFact.verified,true);
- assert.equal(r.grade.playedTactic.gain,-2);assert.match(reviewText(r.grade,'w').playedTactic,/жертвуют 2 фигуры.*Выигрыш подтверждён/);
+ assert.equal(r.grade.playedTactic.gain,-2);assert.equal(r.grade.combo43.played.lost,3);assert.equal(r.grade.combo43.played.bridges,1);assert(r.grade.combo43.played.terminal);assert.match(reviewText(r.grade,'w').playedTactic,/жертвуют 3 фигуры.*Выигрыш доказан/);
  assert(!reviewText(r.grade,'w').refutation);
  assert.equal(r.grade.bestPV,'c1-b2 g5:d8:a5 b2-c3 a5:d2 e1:c3');
  assert.equal(r.result.fact.shortest,false); // other root moves not solved

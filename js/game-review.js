@@ -14,7 +14,7 @@ export function criticalReview(row,previous,mode){
  const g=row?.grade,r=row?.result;if(!r||r.exact||r.over)return false;
  if(!r.depth)return true;
  if(!g)return false;
- if(g.needsVerification||isError(g)||['great','brilliant','unverified'].includes(g.type))return true;
+ if(g.combo43?.played?.reason==='budget'||g.combo43?.best?.reason==='budget'||g.needsVerification||isError(g)||['great','brilliant','unverified'].includes(g.type))return true;
  if(mode!=='deep')return false;
  const prev=previous?.result?.scoreWhite;
  return g.loss>=25||Math.abs(g.bestWhite)>90000||Math.abs(g.playedWhite)>90000||
@@ -49,10 +49,15 @@ export function retainProofs(preferred,other,opts={}){
    const previousBest=g.bestSan;
    g.bestSan=best.san;g.bestMove=best.move;g.bestFact=best.fact;g.bestWhite=best.scoreWhite;
    g.bestPV=best.fact?.pv||best.pv||best.san;g.bestPVEnd=best.fact?.pv?'terminal':best.pvEnd;
+   if(previousBest!==g.bestSan&&g.combo43){const q=g.combo43;g.combo43={...q,best:g.bestSan===g.playedSan?q.played:old.combo43?.best?.san===g.bestSan?old.combo43.best:{ok:false,reason:'recommendation-changed'},missed:null};}
    if(previousBest!==g.bestSan)g.bestTactic=g.bestSan===g.playedSan?g.playedTactic:g.bestSan===old.bestSan?old.bestTactic:g.bestSan===old.playedSan?old.playedTactic:null;
  }
  if(old.playedSan===g.playedSan&&!g.playedTactic)g.playedTactic=old.playedTactic;
  if(old.bestSan===g.bestSan&&!g.bestTactic)g.bestTactic=old.bestTactic;
+ if(g.combo43&&old.combo43){
+   g.combo43={...g.combo43};
+   for(const key of ['played','best'])if(g.combo43[key]?.reason==='budget'&&old.combo43[key]?.ok&&old.combo43[key].san===(key==='played'?g.playedSan:g.bestSan))g.combo43[key]=old.combo43[key];
+ }
  const evidence=ranked.filter(l=>l.fact?.verified);
  const nextRoot=ranked.length?rootOutcome(ranked,sign,direct,ranked.length===a.rootCount):null;
  const result={...a,directFact:direct,fact:direct?.verified?direct:betterFact(betterFact(a.fact,b.fact),nextRoot),evidence,
@@ -115,7 +120,7 @@ export function formatReviewPV(pv, state){
 // The same folded, numbered continuation and compact action in both tabs.
 export function continuationHTML(pv,state,kind,index,key='',opened=false,showPlay=false,label='',refutation=false){
  const text=String(pv||'').trim();if(!text)return '';
- const attr=kind==='review'?(refutation==='best-tactic'?'data-review-best-tactic':refutation?'data-review-refutation':'data-review-alternative'):'data-ai-alternative';
+ const attr=kind==='review'?(refutation==='missed-tactic'?'data-review-missed-tactic':refutation==='best-tactic'?'data-review-best-tactic':refutation?'data-review-refutation':'data-review-alternative'):'data-ai-alternative';
  const play=kind==='analysis'&&showPlay?'<button class="nt-btn" data-ai-play="'+Number(index)+'" title="Сыграть ход" aria-label="Сыграть ход"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l12 7-12 7z"/></svg></button>':'';
  const formatted=formatReviewPV(text,state),moves=text.split(/\s+/);
  const reply=kind==='review'&&refutation===true&&moves.length>1;
@@ -150,6 +155,18 @@ export function humanReviewOutcome(fact,score,turn){
  return 'По расчёту, '+(a<100?'небольшой перевес ':a<200?'преимущество ':'большое преимущество ')+side;
 }
 function humanTactic(g,info,kind='played'){
+ const cert=g.combo43?.[kind];
+ if(cert?.ok&&info.kind==='combination'){
+   const side=g.turn==='b'?'Чёрные':'Белые';
+   const f=kind==='best'?g.bestFact:g.playedFact;
+   let t=(info.unrealized?'Возможная комбинация. ':'Комбинация. ')+side+' жертвуют '+figureObject(cert.lost)+' и в ответ берут '+figureObject(cert.taken)+'.';
+   if(cert.bridges)t+=' Последовательные жертвы в едином замысле.';
+   if(cert.minGain>0)t+=' Гарантированный прирост: '+figureObject(cert.minGain)+'.';
+   if(cert.minKingGain>0)t+=' Улучшается соотношение дамок.';
+   if(f?.verified&&f.wdl*(g.turn==='w'?1:-1)===1)t+=' Выигрыш доказан.';
+   else if(f?.verified&&f.wdl===0)t+=' Ничья доказана.';
+   return t;
+ }
  const c=kind==='best'?g.bestTactic:g.playedTactic;
  if(!c||!info.kind||info.kind==='none')return '';
  const side=g.turn==='b'?'Чёрные':'Белые';
@@ -207,8 +224,10 @@ export function reviewText(g,turn){
  const error=!same&&isError(g);
  const actualLine=error?(g.playedPVEnd==='terminal'?g.playedPV:g.playedTactic?.gain<0?g.playedTactic.pv:g.playedPV):(!same&&played.kind==='combination'?played.pv:'');
  const bestCertificate=recommended.pv||'';
+ const missed=g.combo43?.missed;
+ const missedText=missed?'Упущенная комбинация: '+missed.san+'. Проверены все обязательные ответы соперника.':'';
  const separateBest=!!(same?playedTactic:bestTactic)&&bestCertificate.includes(' ')&&!(g.bestPV||'').startsWith(bestCertificate);
- return {reason,same,actual,best,playedTactic,bestTactic,refutation:actualLine,
+ return {reason,same,actual,best,playedTactic,bestTactic,missedText,missedPV:missed?.cert?.pv||'',refutation:actualLine,
    refutationLabel:error?'Ответ соперника: ':'Как проходило взятие: ',
    bestLabel:same?'Продолжение: ':'Лучше: ',bestCertificate:separateBest?bestCertificate:''};
 }
@@ -266,13 +285,15 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
       (!outcomeAlreadyExplained?'<div class="lib-stat review-outcome">'+esc(detail.actual)+'</div>':'')+
       (!detail.same&&!sameOutcome?'<div class="lib-stat review-outcome">'+esc('При ходе '+g.bestSan+': '+detail.best.charAt(0).toLowerCase()+detail.best.slice(1))+'</div>':'')+
       (detail.playedTactic?'<div class="lib-stat review-reason">'+esc(detail.playedTactic)+'</div>':'')+
-      (detail.bestTactic&&detail.bestTactic!==detail.playedTactic?'<div class="lib-stat review-outcome">'+esc('Вариант: '+detail.bestTactic)+'</div>':'');
+      (detail.bestTactic&&detail.bestTactic!==detail.playedTactic?'<div class="lib-stat review-outcome">'+esc('Вариант: '+detail.bestTactic)+'</div>':'')+
+      (detail.missedText?'<div class="lib-stat review-reason">'+esc(detail.missedText)+'</div>':'');
      const actualPV=detail.refutation&&detail.refutation.trim().includes(' ')?detail.refutation:'';
      const explanation=actualPV?continuationHTML(actualPV,nodes[i].state,'review',i,i+':refutation',expanded.has(i+':refutation'),false,detail.refutationLabel,true):'';
      const chain=detail.bestCertificate?continuationHTML(detail.bestCertificate,nodes[i].state,'review',i,i+':chain',expanded.has(i+':chain'),false,'Как проходит взятие: ','best-tactic'):'';
+     const missedLine=detail.missedPV&&detail.missedPV!==detail.bestCertificate&&!(pv||'').startsWith(detail.missedPV)?continuationHTML(detail.missedPV,nodes[i].state,'review',i,i+':missed',expanded.has(i+':missed'),false,'Комбинация: ','missed-tactic'):'';
      const label=g.type==='unverified'?'Нужна проверка':g.label==='Комбинационная возможность'?'Возможная комбинация':g.label;
      const bestLine=(!detail.same||String(pv||'').includes(' '))?continuationHTML(pv,nodes[i].state,'review',i,i+':best',expanded.has(i+':best'),false,detail.bestLabel):'';
-     return '<div class="lib-group review-entry" data-review-group="'+i+'" data-quality="'+g.category+'"><div class="lib-head"><button class="review-detail" data-review-index="'+i+'"><span class="ai-mv">'+esc(title)+'</span><span>'+esc(label)+'</span></button><button class="nt-btn" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div>'+details+explanation+chain+bestLine+'</div>';
+     return '<div class="lib-group review-entry" data-review-group="'+i+'" data-quality="'+g.category+'"><div class="lib-head"><button class="review-detail" data-review-index="'+i+'"><span class="ai-mv">'+esc(title)+'</span><span>'+esc(label)+'</span></button><button class="nt-btn" data-review-examples="'+i+'" title="Найти лучший ход в библиотеке" aria-label="Найти '+esc(g.bestSan)+' в библиотеке"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/></svg></button></div>'+details+explanation+chain+missedLine+bestLine+'</div>';
  }
  function controls(){
    const errors=(report?.rows||[]).some(x=>isError(x?.grade));
@@ -315,7 +336,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
        const legacy=await idbGetMany('kv',line.map((_,i)=>k+':'+i));
        for(let i=0;i<rows.length;i++){
          const old=legacy[i]?.value;if(rows[i]||old?.reviewRevision!==22||!old.baseDone)continue;
-         rows[i]={...old,level:reviewLevel(m),positionBudget:old.verification?verificationOptions(o,m).timeMs:o.timeMs};
+         rows[i]={...old,baseDone:false,grade:old.grade?{...old.grade,playedTactic:null,bestTactic:null,combo43:{played:{ok:false},best:{ok:false},missed:null}}:null,level:reviewLevel(m),positionBudget:old.verification?verificationOptions(o,m).timeMs:o.timeMs};
          migrated.push({key:gk[i],value:rows[i]});
          // An old exact report stores certified evidence for every root move;
          // recover a complete raw result without running the engine again.
@@ -447,7 +468,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
  $('#review-deep').addEventListener('click',()=>run('deep'));
  $('#review-pause').addEventListener('click',pause);
  $('#review-next-error').addEventListener('click',nextError);
- list.addEventListener('click',e=>{const chain=e.target.closest('[data-review-best-tactic]');if(chain){const i=Number(chain.dataset.reviewBestTactic),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g?.bestTactic?.pv)onAlternative?.(nodes[i],g.bestTactic.pv);return;}const refutation=e.target.closest('[data-review-refutation]');if(refutation){const i=Number(refutation.dataset.reviewRefutation),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g){const pv=reviewText(g,nodes[i].state.turn).refutation;if(pv)onAlternative?.(nodes[i],pv);}return;}const alt=e.target.closest('[data-review-alternative]');if(alt){const i=Number(alt.dataset.reviewAlternative),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g)onAlternative?.(nodes[i],g.bestPV||g.bestSan);return;}const ref=e.target.closest('[data-review-examples]');if(ref){const i=Number(ref.dataset.reviewExamples);if(belongs()&&nodes[i])onExamples?.(nodes[i],report.rows[i].grade.bestSan);return;}const el=e.target.closest('[data-review-index]');if(el)select(Number(el.dataset.reviewIndex));});
+ list.addEventListener('click',e=>{const missed=e.target.closest('[data-review-missed-tactic]');if(missed){const i=Number(missed.dataset.reviewMissedTactic),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g?.combo43?.missed?.cert?.pv)onAlternative?.(nodes[i],g.combo43.missed.cert.pv);return;}const chain=e.target.closest('[data-review-best-tactic]');if(chain){const i=Number(chain.dataset.reviewBestTactic),g=report?.rows[i]?.grade;const pv=g?.combo43?.best?.ok?g.combo43.best.pv:g?.bestTactic?.pv;if(belongs()&&nodes[i]&&pv)onAlternative?.(nodes[i],pv);return;}const refutation=e.target.closest('[data-review-refutation]');if(refutation){const i=Number(refutation.dataset.reviewRefutation),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g){const pv=reviewText(g,nodes[i].state.turn).refutation;if(pv)onAlternative?.(nodes[i],pv);}return;}const alt=e.target.closest('[data-review-alternative]');if(alt){const i=Number(alt.dataset.reviewAlternative),g=report?.rows[i]?.grade;if(belongs()&&nodes[i]&&g)onAlternative?.(nodes[i],g.bestPV||g.bestSan);return;}const ref=e.target.closest('[data-review-examples]');if(ref){const i=Number(ref.dataset.reviewExamples);if(belongs()&&nodes[i])onExamples?.(nodes[i],report.rows[i].grade.bestSan);return;}const el=e.target.closest('[data-review-index]');if(el)select(Number(el.dataset.reviewIndex));});
  return {
    open, nextError, stop(){if(running)pause();else if(starting||loading){generation++;starting=false;loading=false;releaseWorker();pendingReject?.(new Error('paused'));pendingReject=null;draw();}}, get running(){return running;},get busy(){return starting||running;},
    navigate(){if(nodes.length&&!belongs()){pause();generation++;active=false;report=null;nodes=[];positions=[];positionKeys=[];gradeKeys=[];contexts=[];draw();setProgress(0,0);}else if(report)syncSelection(true);if(!panel.hidden&&!report&&!loading)open();},
