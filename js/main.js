@@ -33,7 +33,7 @@ import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARR
 import { gradeFromAnalysis } from './ai.js';
 import {formatOutcome,mergeAnalysisEvidence} from './review-facts.js';
 import { initGameReview,continuationHTML } from './game-review.js';
-import {BotGame,botTurn,playingStatus,lastMainNode,validMode} from './bot-game.js';
+import {BotGame,botTurn,playingStatus,lastMainNode,childTowardTip,validMode} from './bot-game.js';
 import { initMasterUI } from './master-ui.js';
 import { lookupMaster, normalizedMove } from './master-index.js';
 
@@ -94,8 +94,10 @@ const botGame=new BotGame({
  onStatus:({text,percent,paused})=>{
    const label=$('#bot-status');if(label.textContent!==text)label.textContent=text;
    $('#bot-progress').value=percent;
-   const button=$('#bot-pause'),name=paused?'Продолжить':'Пауза';
-   button.disabled=!!(playTip&&playingStatus(playTip).over);
+   const button=$('#bot-pause'),browsing=mode==='play'&&playTip!==history.current;
+   const name=paused?(browsing?'Продолжить отсюда':'Продолжить'):'Пауза';
+   // A finished live game must not prevent resuming earlier nonterminal nodes.
+   button.disabled=!!(mode==='play'&&playingStatus(history.current).over);
    if(button.getAttribute('aria-label')!==name){
      button.setAttribute('aria-label',name);button.title=name;
      button.innerHTML=paused?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 5 12 7-12 7z"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5v14M15 5v14"/></svg>';
@@ -145,7 +147,7 @@ function syncNav() {
   $('#btn-start').disabled = inSetup || !history.canBack;
   $('#btn-prev').disabled = inSetup || !history.canBack;
   $('#btn-next').disabled = inSetup || !history.canForward;
-  $('#btn-end').disabled = inSetup || !history.canForward;
+  $('#btn-end').disabled = inSetup || (mode==='play' ? history.current===playTip : !history.canForward);
   const atRoot = history.current === history.root;
   const cbtn = $('#btn-comment'); if (cbtn) cbtn.disabled = inSetup || atRoot;
   const dbtn = $('#btn-delete-move'); if (dbtn) dbtn.disabled = inSetup || atRoot || mode==='play';
@@ -845,7 +847,13 @@ function startPlay(kind){
 function pausePlay(){if(mode!=='play')return;stopAutoCapture();stopAutoStart();pending=null;botGame.pause();}
 $('#bot-pause').addEventListener('click',()=>{
  if(mode!=='play')return;
- if(botGame.paused){if(playTip&&history.current!==playTip)history.goToNode(playTip);botGame.resume();}
+ if(botGame.paused){
+   if(playingStatus(history.current).over)return;
+   // Rebase the active game on the selected node. The tree is not truncated;
+   // GameHistory reuses an existing identical move or appends a variation.
+   playTip=history.current;
+   botGame.resume();
+ }
  else pausePlay();
  sync();
 });
@@ -914,10 +922,21 @@ async function runAction(action) {
 document.querySelectorAll('[data-action]').forEach((btn) => {
   btn.addEventListener('click', () => { closeAllSubmenus(); closeDrawer(); runAction(btn.dataset.action); });
 });
-$('#btn-start').addEventListener('click', () => history.toStart());
-$('#btn-prev').addEventListener('click', () => history.back());
-$('#btn-next').addEventListener('click', () => history.forward());
-$('#btn-end').addEventListener('click', () => history.toEnd());
+function navigateForward(){
+ if(mode==='setup')return;
+ const next=mode==='play'?childTowardTip(history.current,playTip):null;
+ if(next)history.goToNode(next);else history.forward();
+}
+function navigateEnd(){
+ if(mode==='setup')return;
+ if(mode==='play'){if(playTip)history.goToNode(playTip);}else history.toEnd();
+}
+function navigateBack(){if(mode!=='setup')history.back();}
+function navigateStart(){if(mode!=='setup')history.toStart();}
+$('#btn-start').addEventListener('click',navigateStart);
+$('#btn-prev').addEventListener('click',navigateBack);
+$('#btn-next').addEventListener('click',navigateForward);
+$('#btn-end').addEventListener('click',navigateEnd);
 
 function flipBoard() {
   boardUI.toggleFlip(); // синхронно перерисовывает клетки и data-sq
@@ -932,10 +951,10 @@ window.addEventListener('keydown', (e) => {
   if (!modal.hidden || !saveModal.hidden || !commentModal.hidden) { if (e.key === 'Escape') { closeModal(); closeSaveModal(); closeCommentModal(); } return; }
   if (e.target.closest('textarea, input')) return;
   switch (e.key) {
-    case 'ArrowLeft': e.preventDefault(); history.back(); break;
-    case 'ArrowRight': e.preventDefault(); history.forward(); break;
-    case 'Home': history.toStart(); break;
-    case 'End': history.toEnd(); break;
+    case 'ArrowLeft': e.preventDefault(); navigateBack(); break;
+    case 'ArrowRight': e.preventDefault(); navigateForward(); break;
+    case 'Home': navigateStart(); break;
+    case 'End': navigateEnd(); break;
     case 'f': case 'F': case 'а': case 'А': flipBoard(); break;
   }
 });

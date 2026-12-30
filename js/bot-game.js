@@ -24,6 +24,12 @@ export function chooseBotLine(state,result,random=Math.random){
  return close.at(-1);
 }
 export function lastMainNode(root){let n=root;while(n.children[0])n=n.children[0];return n;}
+// If the cursor is an ancestor of the current game tip, follow its actual
+// branch rather than children[0] (which may be the original recorded line).
+export function childTowardTip(cursor,tip){
+ for(let n=tip;n&&n!==cursor;n=n.parent)if(n.parent===cursor)return n;
+ return null;
+}
 export function playingStatus(node){
  const s=getGameStatus(node.state);if(s.over)return s;
  // The exact arrangement and side must occur three times on this line.
@@ -53,7 +59,7 @@ export class BotGame{
  update(){
   if(!this.mode)return;
   const n=this.node(),status=playingStatus(n);
-  if(!this.atEnd){this.paused=true;this.cancel();this.emit('Просмотр партии. Продолжить с последней позиции');return;}
+  if(!this.atEnd){this.paused=true;this.cancel();this.emit(status.over?'Просмотр партии · позиция завершена':'Просмотр партии · продолжить отсюда');return;}
   if(status.over){if(this.job)this.cancel();this.emit(status.winner?'Победа '+(status.winner==='w'?'белых':'чёрных'):'Ничья · '+status.reason,100);return;}
   if(this.paused){this.emit('Пауза');return;}
   if(!botTurn(this.mode,n.state.turn)){if(this.job)this.cancel();this.emit('Ваш ход');return;}

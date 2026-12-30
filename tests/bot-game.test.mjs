@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BotGame,botTurn,openingEligible,chooseBotLine,playingStatus,lastMainNode} from '../js/bot-game.js';
+import {BotGame,botTurn,openingEligible,chooseBotLine,playingStatus,lastMainNode,childTowardTip} from '../js/bot-game.js';
 import {GameHistory} from '../js/history.js';
 import {getLegalMoves,initialState,makeMove,fenToState,moveToString} from '../js/rules.js';
 const wait=()=>new Promise(r=>setTimeout(r,10));
@@ -49,4 +49,26 @@ test('game stops on threefold repetition while preserving main history',()=>{
    const m=getLegalMoves(h.currentState).find(x=>moveToString(x)===san);assert(m,san);h.addMove(m);
  }
  assert.equal(playingStatus(h.current).over,true);assert.equal(playingStatus(h.current).winner,null);assert.match(playingStatus(h.current).reason,/повторение/);
+});
+
+test('forward navigation follows the active branch; rebasing never truncates previous moves',async()=>{
+ const a=harness(),root=a.h.root,moves=getLegalMoves(root.state);
+ const main=a.h.addMove(moves[0]),mainReply=a.h.addMove(getLegalMoves(main.state)[0]);
+ a.h.goToNode(root);const alt=a.h.addMove(moves[1]);const altReply=a.h.addMove(getLegalMoves(alt.state)[0]);
+ assert.equal(childTowardTip(root,altReply),alt);
+ assert.equal(childTowardTip(alt,altReply),altReply);
+ assert.equal(childTowardTip(main,altReply),null);
+ assert.equal(childTowardTip(altReply,altReply),null);
+ a.setTip(altReply);a.bot.start('wb');a.bot.update();assert(a.bot.canHuman());
+ a.h.goToNode(root);a.bot.update();assert(a.bot.paused);assert(!a.bot.canHuman());
+ // Explicit resume from the selected root, not the old end.
+ a.setTip(root);a.bot.resume();assert(a.bot.canHuman());
+ a.setTip(a.h.addMove(moves[1]));assert.equal(a.h.current,alt);assert.equal(root.children.length,2);
+ a.bot.update();await wait();assert(a.workers.length===1);
+ const stale=a.workers[0],job=stale.posts[0];
+ a.h.goToNode(root);a.bot.update();a.setTip(root);a.bot.resume();
+ a.send(stale,job,getLegalMoves(job.state)[0]);
+ assert.equal(a.h.current,root);assert.deepEqual(root.children,[main,alt]);
+ assert.equal(main.children[0],mainReply);assert.equal(alt.children[0],altReply);
+ a.bot.stop();
 });

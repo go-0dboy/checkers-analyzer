@@ -31,7 +31,36 @@ try{
  const sq=await p.evaluate(async()=>{const m=await import('/js/rules.js');return m.getLegalMoves(m.initialState())[0];});
  await p.locator('#board .square[data-sq="'+sq.from+'"]').click();await p.locator('#board .square[data-sq="'+sq.to+'"]').click();await waitCount(2);
  assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');assert.equal(await p.evaluate(()=>window.botJobs[0].state.turn),'b');
- await menu('analyze');assert.equal(await p.locator('#mode-title').textContent(),'Анализ партии');assert.equal(await count(),2);
+ // R31: two half-moves back to the human turn without leaving game mode.
+ const active=()=>p.locator('#movelist .move.active').getAttribute('data-nid');
+ const formerTip=await active(),firstMove=await p.locator('#movelist .move').first().getAttribute('data-nid');
+ await p.locator('#btn-prev').click();await p.locator('#btn-prev').click();
+ assert.equal(await p.locator('#bot-pause').getAttribute('aria-label'),'Продолжить отсюда');
+ const beforeUndo=await count(),jobsBeforeUndo=await p.evaluate(()=>window.botJobs.length);
+ await p.waitForTimeout(500);assert.equal(await count(),beforeUndo);assert.equal(await p.evaluate(()=>window.botJobs.length),jobsBeforeUndo);
+ await p.locator('#btn-end').click();assert.equal(await active(),formerTip);assert.equal(await p.locator('#bot-pause').getAttribute('aria-label'),'Продолжить');
+ assert.equal(await p.locator('#bot-status').textContent(),'Пауза');
+ await p.locator('#btn-start').click();await p.locator('#bot-pause').click();assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');
+ assert.equal(await p.locator('#movelist .move.active').count(),0);
+ const alternate=await p.evaluate(async(sq)=>{const r=await import('/js/rules.js');return r.getLegalMoves(r.initialState()).find(m=>m.from!==sq.from||m.to!==sq.to);},sq);
+ await p.locator('#board .square[data-sq="'+alternate.from+'"]').tap();await p.locator('#board .square[data-sq="'+alternate.to+'"]').tap();await waitCount(4);
+ await p.waitForFunction(()=>document.querySelector('#bot-status').textContent==='Ваш ход');
+ const newTip=await active();assert.notEqual(newTip,formerTip);
+ assert.equal(await p.locator('#movelist .move[data-nid="'+formerTip+'"]').count(),1);
+ await p.locator('#btn-start').click();await p.locator('#btn-next').click();
+ const newFirst=await active();assert.notEqual(newFirst,firstMove);
+ await p.locator('#btn-end').click();assert.equal(await active(),newTip);
+ // Replay the same move again; the existing child is reused, not duplicated.
+ await p.locator('#btn-start').click();await p.locator('#bot-pause').click();
+ await p.locator('#board .square[data-sq="'+alternate.from+'"]').tap();await p.locator('#board .square[data-sq="'+alternate.to+'"]').tap();
+ assert.equal(await active(),newFirst);await p.locator('#bot-pause').click();
+ assert.equal(await p.locator('#movelist .move[data-nid="'+newFirst+'"]').count(),1);
+ await menu('save-clip','save-menu');await p.locator('#save-apply').click();await p.waitForFunction(()=>document.querySelector('#save-modal').hidden);
+ const exported=await p.evaluate(async()=>{const {parsePDN}=await import('/js/pdn.js');const p=parsePDN(window.copied);return {branches:p.tree.length,skipped:p.skipped.length,lines:p.tree.map(n=>n.children.length)};});
+ assert.equal(exported.branches,2);assert.equal(exported.skipped,0);assert(exported.lines.every(n=>n>=1));
+ await p.evaluate(()=>window.copied='');
+ await menu('analyze');assert.equal(await p.locator('#mode-title').textContent(),'Анализ партии');assert(await count()>=4);
+ console.log('PASS resume from selected node, preserve old line, navigate the active branch and reuse identical move');
  // Load a recorded game and start at a selected middle move, not the end.
  await menu('load-clip','load-menu'); // clipboard currently empty -> manual paste modal
  await p.locator('#pdn-text').fill('[Event "Test"]\n[Result "*"]\n\n1. a3-b4 b6-a5 2. c3-d4 *');
@@ -83,6 +112,11 @@ try{
  const prefix='[SetUp "1"]\n[FEN "b:W22,29,32:B11,14"]\n';
  const finish=async()=>{await menu('play-bb','play-menu');await p.waitForFunction(()=>document.querySelector('#bot-status').textContent==='Победа белых');};
  await load(prefix+'[Result "*"]\n\n1... c5-d4 *');await p.locator('#btn-end').click();await finish();
+ assert.equal(await p.locator('#bot-pause').isEnabled(),false);
+ const completedTip=await active();await p.locator('#btn-prev').click();
+ assert.equal(await p.locator('#bot-pause').isEnabled(),true);
+ assert.equal(await p.locator('#bot-pause').getAttribute('aria-label'),'Продолжить отсюда');
+ await p.locator('#btn-end').click();assert.equal(await active(),completedTip);
  const finished=await save('1-0');assert.match(finished,/c3:e5:g7/);assert.match(finished,/1-0\s*$/);
  // A recorded result is never rewritten, even if the bot plays on.
  await load(prefix+'[Result "1/2-1/2"]\n\n1... c5-d4 1/2-1/2');await p.locator('#btn-end').click();await finish();
