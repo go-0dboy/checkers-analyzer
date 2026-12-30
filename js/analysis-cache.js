@@ -21,3 +21,11 @@ export async function reviewKey(nodes,opts,mode,legacy=false){
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)));
  return revision+':'+Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('');
 }
+
+const reviewHash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),n=>n.toString(16).padStart(2,'0')).join('');
+export async function reviewPositionKey(state,opts){
+ return 'rd042-rules2-r42-position:'+await reviewHash(ANALYSIS_REV+'|'+normalizeAnalysisOptions(opts).evalModel+'|'+positionKey(state));
+}
+export async function reviewGradeKey(position,played,context){
+ return 'rd042-rules2-r42-grade:'+await reviewHash(position+'|'+(played?moveToString(played).replace(/x/g,':'):'end')+'|'+JSON.stringify(context??null));
+}

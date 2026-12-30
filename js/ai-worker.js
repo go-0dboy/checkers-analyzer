@@ -1,5 +1,5 @@
 /** Persistent worker: load verified bases once; only one active search. */
-import {analyze,analyzeProgressively,gradeFromAnalysis,reviewPosition} from './ai.js';
+import {analyzeBot,analyzeProgressively,gradeFromAnalysis,reviewPosition} from './ai.js';
 import {initializeTablebase} from './verified-tablebase.js';
 let latest=null,running=false;
 const ready=initializeTablebase().then(()=>{self.postMessage({type:'ready'});return null;}).catch(err=>String(err?.message||err));
@@ -13,7 +13,7 @@ async function pump(){
      try{
        const progress=phase=>data=>{if(valid())self.postMessage({id:d.id,type:'progress',phase,...data});};
        if(d.type==='bot'){
-         const result=analyze(d.state,d.opts,null,progress('bot'));
+         const result=analyzeBot(d.state,d.opts,progress('bot'));
          if(valid())self.postMessage({id:d.id,result});
        }else if(d.type==='review'){
          const review=reviewPosition(d.state,d.after,d.opts,progress('review'),d.playedMove,d.tacticalContext);

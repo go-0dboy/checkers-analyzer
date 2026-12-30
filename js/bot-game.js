@@ -37,10 +37,10 @@ export function playingStatus(node){return getGameStatus(node.state);}
 export class BotGame{
  constructor({node,root,tip=null,options,onMove,onStatus,random=Math.random,createWorker=()=>new Worker('js/ai-worker.js',{type:'module'}),delay=220}){
    Object.assign(this,{node,root,tip,options,onMove,onStatus,random,createWorker,delay});
-   this.mode=null;this.paused=false;this.worker=null;this.job=null;this.seq=0;this.timer=null;this.watch=null;
+   this.mode=null;this.paused=false;this.lastTablebaseAt=null;this.worker=null;this.job=null;this.seq=0;this.timer=null;this.watch=null;
  }
  start(mode){if(!validMode(mode))throw Error('Неизвестный режим игры');this.stop();this.mode=mode;this.paused=false;}
- stop(){this.cancel();this.mode=null;this.paused=false;}
+ stop(){this.cancel();this.mode=null;this.paused=false;this.lastTablebaseAt=null;}
  cancel(){clearTimeout(this.timer);clearTimeout(this.watch);this.timer=this.watch=null;this.job=null;this.seq++;if(this.worker){this.worker.terminate();this.worker=null;}}
  pause(){if(!this.mode)return;this.paused=true;this.cancel();this.update();}
  resume(){if(!this.mode)return;this.paused=false;this.update();}
@@ -62,7 +62,7 @@ export class BotGame{
   if(!this.atEnd){this.paused=true;this.cancel();this.emit(status.over?'Просмотр партии · позиция завершена':this.canHuman()?'Ваш ход · можно изменить':this.mode==='bb'?'Просмотр партии · ▶ продолжить':'Ход бота · назад или ▶');return;}
   if(status.over){if(this.job)this.cancel();this.emit(status.winner?'Победа '+(status.winner==='w'?'белых':'чёрных'):'Ничья · '+status.reason,100);return;}
   if(this.paused){this.emit('Пауза');return;}
-  if(!botTurn(this.mode,n.state.turn)){if(this.job)this.cancel();this.emit('Ваш ход');return;}
+  if(!botTurn(this.mode,n.state.turn)){if(this.job)this.cancel();this.emit(this.lastTablebaseAt&&n.parent===this.lastTablebaseAt?'Ваш ход · ход бота по базе':'Ваш ход');return;}
   if(this.job?.node===n)return;
   if(this.job)this.cancel();
   const job={id:++this.seq,node:n};this.job=job;this.emit('Бот думает…');
@@ -88,13 +88,13 @@ export class BotGame{
   const job=this.job;if(!job||d.id!==job.id||!this.valid(job))return;
   if(d.type==='progress'){this.emit('Бот думает…',Math.min(99,Number(d.percent)||0));return;}
   if(d.error){this.fail(d.error);return;}
-  if(d.result)this.finish(job,chooseBotLine(job.node.state,d.result,this.random)?.move);
+  if(d.result)this.finish(job,chooseBotLine(job.node.state,d.result,this.random)?.move,d.result.source==='tablebase'&&d.result.nodes===0);
  }
- finish(job,m){
+ finish(job,m,tablebase=false){
   if(!this.valid(job))return;
   const move=legalBotMove(job.node.state,m);
   if(!move){this.fail('Движок не вернул допустимый ход');return;}
-  clearTimeout(this.watch);this.watch=null;this.job=null;
+  clearTimeout(this.watch);this.watch=null;this.job=null;this.lastTablebaseAt=tablebase?job.node:null;
   this.onMove(move); // sync() starts the next turn, without a second engine.
  }
  fail(text){this.paused=true;this.cancel();this.emit(text+' · Продолжить');}
