@@ -1134,3 +1134,27 @@ body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame
 #replace-modal{z-index:110}
 
 #pdn-error{color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere;max-height:6rem;overflow:auto}
+
+/* R37: Android's fullscreen WebView can extend under a centered punch-hole.
+   Keep the middle of the history toolbar empty, without introducing
+   vertical top padding, resizing the board or changing button order. */
+@media (max-width:920px) and (orientation:portrait) {
+  html.android-app #controls {
+    --history-button-width:40px;
+    display:grid;
+    grid-template-columns:var(--history-button-width) 1px var(--history-button-width) var(--history-button-width) minmax(40px,1fr) var(--history-button-width) var(--history-button-width) 1px var(--history-button-width);
+    gap:4px;
+    width:100%;
+    max-width:420px;
+    align-self:center;
+  }
+  html.android-app #controls .ctrl-btn {width:var(--history-button-width)}
+  html.android-app #controls .ctrl-sep {margin:0}
+  html.android-app #controls #btn-next {grid-column:6}
+  @media(max-width:359px){
+    html.android-app #controls {--history-button-width:36px;gap:3px}
+  }
+  @media(max-width:310px){
+    html.android-app #controls {--history-button-width:32px;gap:2px}
+  }
+}

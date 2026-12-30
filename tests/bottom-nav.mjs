@@ -24,7 +24,8 @@ localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',b
       const rect=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
       const nav=rect('#bottom-nav'),board=rect('#board'),ctrl=rect(document.body.classList.contains('setup-mode')?'#setup-tools':'#controls'),col=rect('#side-right');
       const items=[...document.querySelectorAll('#bottom-nav .bottom-item')].map(el=>({id:el.id,label:el.textContent.trim(),box:el.getBoundingClientRect().toJSON(),scroll:el.querySelector('.bottom-label').getBoundingClientRect().width}));
-      return {nav,board,ctrl,col,items,active:[...document.querySelectorAll('#bottom-tabs [aria-selected="true"]')].map(b=>b.dataset.tab),visible:[...document.querySelectorAll('#side-right .panel:not([hidden])')].map(el=>el.id),headers:[...document.querySelectorAll('#side-right .panel-head')].filter(el=>el.getBoundingClientRect().height).length,scroll:document.documentElement.scrollHeight};
+      const historyButtons=[...document.querySelectorAll('#controls .ctrl-btn')].map(el=>({id:el.id,box:el.getBoundingClientRect().toJSON()}));
+      return {nav,board,ctrl,col,items,historyButtons,active:[...document.querySelectorAll('#bottom-tabs [aria-selected="true"]')].map(b=>b.dataset.tab),visible:[...document.querySelectorAll('#side-right .panel:not([hidden])')].map(el=>el.id),headers:[...document.querySelectorAll('#side-right .panel-head')].filter(el=>el.getBoundingClientRect().height).length,scroll:document.documentElement.scrollHeight};
     });
     assert.equal(result.items[0].id,'menu-toggle');assert.equal(result.items.at(-1).id,'settings-toggle');
     assert.equal(result.items.length,expected+2);assert.equal(result.active.length,1);assert.deepEqual(result.visible,result.active);
@@ -34,7 +35,17 @@ localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',b
     assert(result.items.every(i=>i.box.x>=0&&i.box.right<=width+1&&i.box.height>=48&&i.scroll<=i.box.width+1),JSON.stringify(result.items));
     assert(result.items.every((i,j)=>j===0||i.box.x>=result.items[j-1].box.right-1));
     assert(result.scroll<=height+1);
-    if(width<921)assert(result.board.bottom<=result.col.y+1);
+    if(width<921){
+      assert(result.board.bottom<=result.col.y+1);
+      const h=result.historyButtons;
+      if(h[0].box.width){
+        assert.deepEqual(h.map(x=>x.id),['btn-new','btn-start','btn-prev','btn-next','btn-end','btn-flip']);
+        assert(h.every(x=>x.box.left>=0&&x.box.right<=width&&x.box.top===h[0].box.top&&x.box.height>=40),JSON.stringify(h));
+        assert(h[2].box.right<=width/2-20&&h[3].box.left>=width/2+20,JSON.stringify(h));
+        assert(Math.abs(h[2].box.right+h[3].box.left-width)<1.1);
+        assert(h.every((x,i)=>i===0||x.box.left>=h[i-1].box.right));
+      }
+    }
    };
    await check(6);
    // All actual tabs can be reached without an intermediate horizontal tab row.
