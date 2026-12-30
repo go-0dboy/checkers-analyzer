@@ -30,7 +30,7 @@ import {
 import {splitPDNGames} from './pdn-stream.js';
 
 // Токены: комментарий целиком; номер хода сохраняет value.
-const TOKEN_RE = /\{[^}]*\}|\(|\)|1\/2-1\/2|\d{1,2}(?:[x:×-]\d{1,2})+|\*|\d+\.+|(?:!!|\?\?|!\?|\?!|[!?])|[a-h][1-8](?:[x:×-][a-h][1-8])+/gi;
+const TOKEN_RE = /\{[^}]*\}|;[^\n]*|%[^\n]*|\$\d+|\(|\)|1\/2-1\/2|\d{1,2}(?:[x:×–—−-]\d{1,2})+|\*|\d+(?:\.+|…)|(?:!!|\?\?|!\?|\?!|[!?])|[a-h][1-8](?:[x:×–—−-][a-h][1-8])+/gi;
 const RESULT_RE = /^(1-0|0-1|1\/2-1\/2|0-0|2-0|0-2|1-1|\*)$/;
 
 function tokenize(text) {
@@ -40,8 +40,12 @@ function tokenize(text) {
     const gap = text.slice(last, m.index);
     if (gap.trim()) throw new Error(`Непонятный фрагмент в тексте партии: «${gap.trim().slice(0, 24)}…»`);
     last = m.index + m[0].length;
-    const raw = m[0];
-    if (raw[0] === '{') tokens.push({ type: 'comment', value: raw.slice(1, -1) });
+    const source = m[0];
+    const raw = source.replace(/[–—−]/g,'-').replace(/…/g,'...');
+    if (source[0] === '{') tokens.push({ type: 'comment', value: source.slice(1, -1) });
+    else if (source[0] === ';') tokens.push({type:'comment',value:source.slice(1).trim()});
+    else if (source[0] === '%') continue;
+    else if (source[0] === '$') {const glyph=['','!','?','!!','??','!?','?!'][Number(source.slice(1))];if(glyph)tokens.push({type:'annotation',value:glyph});else tokens.push({type:'annotation',value:source});}
     else if (raw === '(') tokens.push({ type: 'open' });
     else if (raw === ')') tokens.push({ type: 'close' });
     else if (RESULT_RE.test(raw)) tokens.push({ type: 'result', value: raw });
@@ -137,7 +141,7 @@ function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes,
         pos.i++;
         break;
       case 'annotation':
-        if (lastNode) lastNode.annotation = t.value;
+        if (lastNode) lastNode.annotation = (lastNode.annotation||'') + t.value;
           pos.i++;
         break;
       case 'open': {
@@ -155,7 +159,7 @@ function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes,
         if(result!==null){if(strict)throw Error('Ход после результата: '+t.raw);warnings.push('Ход после результата: '+t.raw);}
         let move;
         try { move = resolveMove(cur, t.squares, t.raw,strict); }
-        catch(e) {if(strict)throw e;skipped.push({raw:t.raw,depth});pos.i++;continue;}
+        catch(e) {if(strict)throw Error('Ход '+(Math.floor((cur.plies||0)/2)+1)+(cur.turn===WHITE?'. ':'... ')+e.message);skipped.push({raw:t.raw,depth});pos.i++;continue;}
         const next = makeMove(cur, move);
         const node = { move, state: next, before: cur, children: [], commentsBefore: pendingBefore, commentsAfter: [] };
         pendingBefore = []; numbered=false;
@@ -175,12 +179,11 @@ export function parsePDN(text,{strict=false}={}) {
   const headers = {};
   // Tags are header records, not arbitrary bracketed text inside annotations.
   // The sticky matcher preserves comments (including tag-looking text).
-  const tagRe = /\s*\[\s*([A-Za-z]\w*)\s+"((?:\\.|[^"\\])*)"\s*\]/y;
+  const tagRe = /(?:\s|%[^\n]*\n)*\[\s*([A-Za-z]\w*)\s+"((?:\\.|[^"\\])*)"\s*\]/y;
   let m,offset=0;
-  text=text.replace(/^\uFEFF/,'').replace(/^(?:%[^\n]*\n|\s*\n)*/,'');
+  text=String(text).replace(/\r\n?/g,'\n').replace(/^\s*\uFEFF/,'').trimStart();
   while((m=tagRe.exec(text))){headers[m[1]]=m[2].replace(/\\([\\"])/g,'$1');offset=tagRe.lastIndex;}
-  const moveText=text.slice(offset)
-    .replace(/\{[^}]*\}|;[^\n]*|\$\d+|%[^\n]*/g, m=>m[0]==='{'?m:' ');
+  const moveText=text.slice(offset);
   const tokens = tokenize(moveText);
   if(headers.GameType&&!/^25(?:,|$)/.test(headers.GameType))throw Error('Поддерживаются только русские шашки (GameType 25)');
   if(headers.Result&&!RESULT_RE.test(headers.Result))throw Error('Некорректный тег Result');

@@ -16,6 +16,7 @@ import {
 import { BoardUI } from './board.js';
 import { GameHistory } from './history.js';
 import { parsePDN, generatePDN, formatDate, detectResult } from './pdn.js';
+import {splitPDNGames} from './pdn-stream.js';
 import {
   pickAndReadFile, copyTextToClipboard, readTextFromClipboard,
   suggestFilename, loadPrefs, savePrefs, saveFileWithPicker
@@ -665,10 +666,11 @@ function syncMetaPanel() {
 
 /* ── модалки ── */
 const modal = $('#pdn-modal'), pdnText = $('#pdn-text');
-function openPasteModal(prefill = '', mode = 'pdn') {
+function pdnError(message=''){const el=$('#pdn-error');el.textContent=message;el.hidden=!message;}
+function openPasteModal(prefill = '', mode = 'pdn',error='') {
   pasteMode = mode;
   $('#pdn-modal-title').textContent = mode === 'fen' ? 'Загрузка FEN' : 'Загрузка PDN';
-  pdnText.readOnly = false; pdnText.value = prefill;$('#pdn-recover').hidden=true;
+  pdnText.readOnly = false; pdnText.value = prefill;$('#pdn-recover').hidden=true;pdnError(error);
   $('#pdn-apply').textContent = mode === 'fen' ? 'Применить' : 'Загрузить';
   modal.classList.remove('closing'); modal.hidden = false;
   setTimeout(() => pdnText.focus(), 80);
@@ -686,16 +688,16 @@ $('#pdn-apply').addEventListener('click', async () => {
     else showToast('Некорректный FEN — проверьте строку', 'error', 3600);
     return;
   }
-  try { if(await loadDirect(pdnText.value,'текста PDN'))closeModal(); } catch (err) { $('#pdn-recover').hidden=false;showToast(err.message, 'error', 4200); }
+  try { if(await loadDirect(pdnText.value,'текста PDN'))closeModal(); } catch (err) { $('#pdn-recover').hidden=false;pdnError(err.message);showToast(err.message, 'error', 4200); }
 });
 
-$('#pdn-recover').addEventListener('click',async()=>{try{if(await loadDirect(pdnText.value,'восстановленной записи',true))closeModal();}catch(e){showToast(e.message,'error');}});
+$('#pdn-recover').addEventListener('click',async()=>{try{if(await loadDirect(pdnText.value,'восстановленной записи',true))closeModal();}catch(e){pdnError(e.message);showToast(e.message,'error');}});
 const saveModal = $('#save-modal');
 const saveVal = (name) => $(`#save-f-${name}`).value.trim();
 const setSaveVal = (name, v) => { $(`#save-f-${name}`).value = v ?? ''; };
 function fillSaveFields() {
   for (const [name, key] of SAVE_FIELDS) { let v = gameHeaders[key]; if (!v || v === '?') v = key === 'Date' ? formatDate() : ''; setSaveVal(name, v === '?' ? '' : v); }
-  const r = gameHeaders.Result || detectResult(history) || '*';
+  const r = !gameHeaders.Result||gameHeaders.Result==='*'?detectResult(history):gameHeaders.Result;
   const sel = $('#save-f-result'); sel.value = [...sel.options].some((o) => o.value === r) ? r : '*';
 }
 function collectSaveFields() { for (const [name, key] of SAVE_FIELDS) gameHeaders[key] = saveVal(name) || '?'; gameHeaders.Result = $('#save-f-result').value || '*'; }
@@ -803,6 +805,7 @@ $('#btn-delete-move').addEventListener('click', () => {
 /* ── загрузка/сохранение PDN ── */
 function loadPDNText(text,{restore=false,parsed=null,recovered=false}={}) {
   parsed ||= parsePDN(text,{strict:!restore});
+  reviewUI?.stop();
   if(mode==='play')leavePlay(false);
   if(mode==='setup')exitSetup();
   if(!restore)try{localStorage.removeItem(LEGACY_RESEARCH_GAME);}catch{}
@@ -843,10 +846,15 @@ async function loadSelectedGame(pdn,ply,source){
 }
 async function loadDirect(text,source,recover=false){
  const root=history.root;
- const parsed=parsePDN(text,{strict:!recover});
+ let parsed;
+ try{parsed=parsePDN(text,{strict:!recover});}
+ catch(e){
+   if(!recover){let multi=false;try{const games=splitPDNGames(text);multi=games.length>1&&parsePDN(games[0],{strict:true}).tree.length>0;}catch{}if(multi)throw Error('В файле несколько партий. Для их загрузки откройте импорт PDN в настройках библиотеки.');}
+   throw e;
+ }
  if(recover&&(!parsed.tree.length||!confirm('Восстановить неполную запись? Пропущено ходов: '+parsed.skipped.length+'; предупреждений: '+parsed.warnings.length+'. Она будет помечена как восстановленная и не войдёт в статистику.')))return false;
  if(!await confirmReplacement(source)||history.root!==root)return false;
- loadPDNText(text,{parsed,recovered:recover});return true;
+ loadPDNText(text,{parsed,recovered:recover});openPanel('notation-panel');return true;
 }
 function currentPDN() { return generatePDN(history, gameHeaders); }
 // Migrate a previously backed-up R26 game once, without the research UI.
@@ -926,14 +934,14 @@ async function runAction(action) {
       let text;
       try { text = await pickAndReadFile($('#file-input')); } catch (err) { showToast(err.message, 'error'); break; }
       if (text === null) break;
-      try { await loadDirect(text,'файла'); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text); }
+      try { await loadDirect(text,'файла'); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text,'pdn',err.message); }
       break;
     }
     case 'load-clip': {
       if(mode==='play')pausePlay();
       let text;
       try { text = await readTextFromClipboard(); } catch { showToast('Нет доступа к буферу — вставьте PDN вручную', 'error', 3600); openPasteModal(); break; }
-      try { await loadDirect(text,'буфера обмена'); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text); }
+      try { await loadDirect(text,'буфера обмена'); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text,'pdn',err.message); }
       break;
     }
     case 'save-file': if(mode==='play')pausePlay(); pendingSave = 'file'; openSaveModal(); break;

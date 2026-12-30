@@ -1,7 +1,7 @@
 import {idb,idbGet} from './idb.js';
 import {parsePDN} from './pdn.js';
 import {stateToFEN,moveToString} from './rules.js';
-import {PDNGameSplitter,detectPDNEncoding} from './pdn-stream.js';
+import {PDNGameSplitter,detectPDNEncoding,blobChunks} from './pdn-stream.js';
 export function resultFor(side,result){
  const w=['1-0','2-0'].includes(result),b=['0-1','0-2'].includes(result);
  if(['1/2-1/2','1-1'].includes(result))return 'd';
@@ -26,19 +26,24 @@ export async function makeMasterRecord(text){
 // input chunk remains in working memory. Ignore tag-like lines inside comments.
 export async function* streamPDNGames(file,onBytes,encoding='auto'){
  encoding=await detectPDNEncoding(file,encoding);
- const reader=file.stream().getReader(),decoder=new TextDecoder(encoding,{fatal:true}),splitter=new PDNGameSplitter();
+ const decoder=new TextDecoder(encoding,{fatal:true}),splitter=new PDNGameSplitter();
  let tail='',bytes=0;
- try{
-   for(;;){
-     const {done,value}=await reader.read();if(done)break;
-     bytes+=value.byteLength;tail+=decoder.decode(value,{stream:true});
-     let at;while((at=tail.indexOf('\n'))>=0){const l=tail.slice(0,at).replace(/\r$/,'');tail=tail.slice(at+1);for(const g of splitter.line(l))yield g;}
-     if(tail.length>4*1024*1024)throw Error('Слишком длинная строка PDN');
-     onBytes?.(bytes,file.size);
+ function* lines(final=false){
+   let at;
+   while((at=tail.search(/[\r\n]/))>=0){
+     if(!final&&at===tail.length-1&&tail[at]==='\r')break;
+     const l=tail.slice(0,at),skip=tail[at]==='\r'&&tail[at+1]==='\n'?2:1;
+     tail=tail.slice(at+skip);yield* splitter.line(l);
    }
-   tail+=decoder.decode();if(tail)for(const g of splitter.line(tail))yield g;
-   const g=splitter.flush();if(g)yield g;
- }finally{reader.releaseLock();}
+   if(tail.length>4*1024*1024)throw Error('Слишком длинная строка PDN');
+ }
+ for await(const value of blobChunks(file)){
+   bytes+=value.byteLength;tail+=decoder.decode(value,{stream:true});
+   yield* lines();onBytes?.(bytes,file.size);
+ }
+ tail+=decoder.decode();yield* lines(true);
+ if(tail)yield* splitter.line(tail);
+ const g=splitter.flush();if(g)yield g;
 }
 export async function commitMasterBatch(batch){
  const unique=new Map(batch.map(x=>[x.game.id,x]));

@@ -2,7 +2,7 @@
  * @module storage
  * Ввод-вывод, не связанный с игрой: файлы, буфер обмена, локальные настройки.
  */
-import {decodePDNFile} from './pdn-stream.js';
+import {decodePDNFile,readBlobBytes} from './pdn-stream.js';
 export function pickAndReadFile(inputEl, accept = '.pdn,.txt') {
   return new Promise((resolve, reject) => {
     inputEl.accept = accept;
@@ -12,7 +12,7 @@ export function pickAndReadFile(inputEl, accept = '.pdn,.txt') {
       const file = inputEl.files?.[0];
       cleanup();
       if (!file) return resolve(null);
-      try { if(accept.includes('.pdn')){if(file.size>8*1024*1024)throw Error('Для большого файла PDN используйте импорт библиотеки в настройках');resolve(await decodePDNFile(file,document.querySelector('#master-encoding')?.value||'auto'));}else resolve(await file.text()); }
+      try { if(accept.includes('.pdn')){if(file.size>8*1024*1024)throw Error('Для большого файла PDN используйте импорт библиотеки в настройках');resolve(await decodePDNFile(file,'auto'));}else resolve(new TextDecoder('utf-8',{fatal:true}).decode(await readBlobBytes(file))); }
       catch (e) { reject(new Error(`Не удалось прочитать файл: ${e.message}`)); }
     };
     const onCancel = () => { cleanup(); resolve(null); };
@@ -33,7 +33,7 @@ export async function downloadBlob(filename, blob) {
       if (!bridge.begin(filename, blob.type.split(';')[0])) throw new Error('Не удалось начать сохранение');
       // Keep JS/JNI allocations bounded even for large endgame databases.
       for (let pos = 0; pos < blob.size; pos += 96 * 1024) {
-        const bytes = new Uint8Array(await blob.slice(pos, pos + 96 * 1024).arrayBuffer());
+        const bytes = await readBlobBytes(blob.slice(pos, pos + 96 * 1024));
         let binary = '';
         for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
         if (!bridge.append(btoa(binary))) throw new Error('Не удалось подготовить файл');

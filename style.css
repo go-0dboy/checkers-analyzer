@@ -1132,3 +1132,5 @@ body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame
 
 /* Replacement confirmation stays above the PDN editor. */
 #replace-modal{z-index:110}
+
+#pdn-error{color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere;max-height:6rem;overflow:auto}

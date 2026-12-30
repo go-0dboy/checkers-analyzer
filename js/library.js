@@ -1,3 +1,4 @@
+import {decodePDNFile} from './pdn-stream.js';
 /**
  * @module library
  * База партий «Библиотека» на IndexedDB + админ-инструмент.
@@ -179,7 +180,7 @@ async function renderLibrary() {
 // Built-in records contain validated mainline moves and starting FEN.
 export function libraryPDN(game){
  const headers={Event:game.event,Site:game.site,Date:game.date,Round:game.round,White:game.white,Black:game.black,Result:game.result||'*',GameType:game.gameType||'25',SetUp:'1',FEN:game.plies[0].fen};
- const tags=Object.entries(headers).map(([k,v])=>'['+k+' "'+String(v??'?').replace(/["\r\n]/g,' ')+'"]').join('\n');
+ const tags=Object.entries(headers).map(([k,v])=>'['+k+' "'+String(v??'?').replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/[\r\n]/g,' ')+'"]').join('\n');
  const plies=game.plies.map((r,i)=>{const p=(game.startPly||0)+i;return (p%2===0?(Math.floor(p/2)+1)+'. ':i===0?(Math.floor(p/2)+1)+'... ':'')+r.m;});
  return tags+'\n\n'+plies.join(' ')+' '+headers.Result;
 }
@@ -293,7 +294,7 @@ function wireAdmin() {
   document.getElementById('db-add-file')?.addEventListener('click', () => document.getElementById('db-file-input').click());
   document.getElementById('db-file-input')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
-    try { await validateAndAddBatch(await f.text()); } catch (err) { showToast(err.message, 'error', 4200); }
+    try { await validateAndAddBatch(await decodePDNFile(f)); } catch (err) { showToast(err.message, 'error', 4200); }
     e.target.value = '';
   });
   document.getElementById('db-add-text')?.addEventListener('click', async () => {
