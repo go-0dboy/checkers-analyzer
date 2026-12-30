@@ -27,6 +27,7 @@ import { saveSetupSVG } from './export.js';
 import { initLibraryUI, getLibraryStats } from './library.js';
 import { initSettings, getPanelPrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
 import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
+import { initArchiveUI } from './archive-ui.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
@@ -57,7 +58,7 @@ const history = new GameHistory({ container: $('#movelist') });
 /* ── мутабельное состояние UI ── */
 let mode = 'analyze',arrowSource='analysis',previousAnalyzeTab=null,previousPlayTab=null;
 let playTip=null,playCommitting=false,playOwnGame=false;
-let reviewUI=null,masterUI=null,libraryUI=null;
+let reviewUI=null,masterUI=null,libraryUI=null,archiveUI=null;
 let selected = null;
 let activeHints = null;
 let pending = null;
@@ -173,17 +174,19 @@ const SIDE_FOR = {
   'openings-panel': 'openings',
   'library-panel': 'library',
   'gamesdb-panel': 'gamesdb',
+  'archive-panel': 'archive',
   'analysis-panel': 'analysis',
   'review-panel': 'review',
 };
 
-const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 'Библиотека', openings: 'Дебюты', gamesdb: 'База', analysis: 'Анализ', review: 'Разбор', setupTags: 'Теги' };
+const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 'Библиотека', openings: 'Дебюты', gamesdb: 'База', archive: 'Архив', analysis: 'Анализ', review: 'Разбор', setupTags: 'Теги' };
 
 const TAB_ICON = {
   notation: '<path d="M5 5h14v14H5zM8 9h8M8 12h8M8 15h5"/>',
   library: '<path d="M3 5h4v14H3zM9 5h4v14H9zM15 6l3-1 4 13-4 1z"/>',
   openings: '<path d="M3 6h6l3 3 3-3h6v12h-6l-3 3-3-3H3zM12 9v12"/>',
   gamesdb: '<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 4 16 4 16 0v-13M4 12c0 4 16 4 16 0"/>',
+  archive: '<path d="M3 4h18v5H3zM5 9v11h14V9M9 13h6"/>',
   analysis: '<path d="M3 20h18M5 16l5-7 4 4 6-9M15 4h5v5"/>',
   review: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5l2 2 3-4"/>',
   setupTags: '<path d="M3 12.5 11 4h8l2 2v8l-8.5 7.5z"/><circle cx="16.5" cy="8.5" r="1"/>',
@@ -202,6 +205,7 @@ function applyModeVisibility() {
     'library-panel': !setup && !play && show.library,
     'openings-panel': !setup && !play && show.openings,
     'gamesdb-panel': !setup && !play && show.gamesdb,
+    'archive-panel': !setup && !play && show.archive,
     'analysis-panel': !setup && !play && show.analysis !== false,
     'review-panel': !setup && !play && show.review !== false,
   };
@@ -242,6 +246,7 @@ function applyLayout() {
   // Rebuild only when visibility/order changes, not on moves or progress.
   if(bar.dataset.sig!==sig){
     bar.dataset.sig=sig;
+    $('#bottom-nav').classList.toggle('has-archive',list.some(x=>x.key==='archive'));
     bar.innerHTML=list.map(x=>`<button class="bottom-item bottom-tab" role="tab" id="tab-${x.id}" data-tab="${x.id}" aria-controls="${x.id}" aria-label="${TAB_LABELS[x.key]}" title="${TAB_LABELS[x.key]}">${tabIcon(x.key)}<span class="bottom-label">${TAB_LABELS[x.key]}</span></button>`).join('');
   }
   for(const item of list){
@@ -843,7 +848,7 @@ async function loadSelectedGame(pdn,ply,source,parsedGame=null){
    if(!await confirmReplacement(source)||history.root!==root)return false;
    loadPDNText(pdn,{parsed});
    let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];
-   history.goToNode(node);if(source==='библиотеки')openPanel('notation-panel');return true;
+   history.goToNode(node);if(source==='библиотеки'||source==='архива')openPanel('notation-panel');return true;
  }catch(e){showToast(e.message,'error');return false;}
 }
 async function loadDirect(text,source,recover=false){
@@ -1328,7 +1333,7 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
   if (THEME_IDS.includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
-  masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();scheduleAnalysis();}});
+  masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();archiveUI?.refresh();scheduleAnalysis();}});
   reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
@@ -1343,6 +1348,7 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
   updateBoardMenu();
   libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>loadSelectedGame(pdn,ply,'библиотеки')});
   initGamesDBUI({loadGame:game=>loadSelectedGame(null,0,'базы',game)});
+  archiveUI=initArchiveUI({openGame:pdn=>loadSelectedGame(pdn,0,'архива')});
   // Restore before enabling the writer. A restored bot session never starts
   // an unsolicited move, even if it was thinking when Android closed it.
   try{

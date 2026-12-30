@@ -8,7 +8,7 @@ import {tacticalContextFor,captureCertificate,tacticalInfo} from '../js/review-f
 test('R20 default and RDG evaluation share one engine and cannot share caches',()=>{
  const s=makeMove(initialState(),getLegalMoves(initialState())[0]);
  assert.notEqual(evaluate(s),evaluate(s,{evalModel:'rdg'}));
- const standard=analysisPrefs({}),trained=analysisPrefs({aiRdgEval:true});
+ const standard=analysisPrefs({aiClassicEval:true}),trained=analysisPrefs({});
  assert.notEqual(analysisKey(s,standard),analysisKey(s,trained));
  const opts={depth:3,timeMs:1500,lines:3};
  const baseline=analyze(s,opts),candidate=analyze(s,{...opts,evalModel:'rdg'}),again=analyze(s,opts);

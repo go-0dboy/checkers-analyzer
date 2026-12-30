@@ -3,13 +3,13 @@
  * Обновления кода применяются при обычной перезагрузке; bump CACHE чистит старое.
  * Только ресурсы версии нового движка.
  */
-const CACHE = 'checkers-v40-branch-r39';
+const CACHE = 'checkers-v41-branch-r40';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-maskable.svg',
   './js/bootstrap.js', './js/main.js', './js/rules.js', './js/adjudication.js', './js/road-draw-mask.js', './js/board.js', './js/history.js', './js/pdn.js',
   './js/storage.js', './js/working-session.js', './js/pdn-stream.js', './js/themes.js', './js/toast.js', './js/export.js', './js/settings.js',
-  './js/library.js', './js/openings.js', './js/gamesdb.js', './js/idb.js',
+  './js/library.js', './js/archive-ui.js', './js/rdg/archive.js', './js/openings.js', './js/gamesdb.js', './js/idb.js',
   './js/ai.js', './js/models/rdg-eval.js', './js/verified-tablebase.js', './js/vendor/rd-engine.js', './data/rd-tb-123.gz', './data/rd-tb-4.gz', './js/ai-worker.js', './js/bot-game.js', './js/analysis-options.js', './js/analysis-cache.js', './js/move-quality.js', './js/review-facts.js', './js/game-review.js', './js/master-index.js', './js/master-ui.js', './js/rdg-library-worker.js', './js/rdg-library-service.js', './js/rdg/codec.js', './js/rdg/format.js', './js/rdg/database.js', './js/rdg/metadata.js', './js/rdg/pdn-stream.js', './js/rdg/identity.js', './js/rdg/overlay.js', './js/rdg/packaged.js', './js/rdg/personal.js', './js/rdg/fflate.js',
   './data/rdg-library/manifest.json', './data/openings.json', './data/manifest.json',
 ];

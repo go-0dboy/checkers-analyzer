@@ -4,8 +4,10 @@ import {parseGame,RESULT} from './rdg/codec.js';
 import {pdnRecords} from './rdg/pdn-stream.js';
 import {recordIdentity} from './rdg/identity.js';
 import {Database} from './rdg/database.js';
+import {ArchiveCatalog} from './rdg/archive.js';
 const base=new PackagedLibrary(indexProgress=>self.postMessage({indexProgress})),pause=()=>new Promise(r=>setTimeout(r,0));
-let task=null,cancelled=false;
+let task=null,cancelled=false,archivePromise=null;
+function archive(){if(!archivePromise)archivePromise=Promise.all([base.catalog(),overlayAll()]).then(([c,g])=>new ArchiveCatalog(c,g)).catch(e=>{archivePromise=null;throw e;});return archivePromise;}
 const send=(id,value,error)=>self.postMessage({id,value,error});
 const progress=(id,value)=>self.postMessage({id,progress:value});
 const outcome=(side,r)=>r===1?'d':(r===0)===(side==='w')?'w':'l';
@@ -55,10 +57,12 @@ self.onmessage=async e=>{const m=e.data;if(m.type==='cancel'){cancelled=true;ret
   else if(m.type==='query')value=await lookup(m.fen,m.preview,m.passive);
   else if(m.type==='examples')value=await examples(m.fen,m.move,m.offset,m.limit);
   else if(m.type==='game')value=await get(m.gameId,m.ply,true);
+  else if(m.type==='archive')value=(await archive()).query(m.filters,m.offset,m.limit);
+  else if(m.type==='archive-suggest')value=(await archive()).suggest(m.query,m.kind);
   else if(m.type==='has')value=await hasIds(m.ids,m.passive);
   else if(['import','export'].includes(m.type)){
    if(task)throw Error('Выполняется другая операция');task=m.type;cancelled=false;
-   try{value=m.type==='import'?await importPDN(m):await exportRDG(id);}finally{task=null;}
+   try{value=m.type==='import'?await importPDN(m):await exportRDG(id);}finally{if(m.type==='import')archivePromise=null;task=null;}
   }else throw Error('Неизвестная команда RDG');
   send(id,value);
  }catch(e){send(id,null,String(e.message||e));}

@@ -147,8 +147,8 @@ const PREFS_KEY = 'ru-checkers-analyzer:prefs';
 export function loadPrefs() {
   try {
     const prefs=JSON.parse(localStorage.getItem(PREFS_KEY)) ?? {};
-    if ('aiWeights' in prefs || 'tbDoneK' in prefs || 'aiTablebase' in prefs) {
-      delete prefs.aiWeights; delete prefs.tbDoneK; delete prefs.aiTablebase;
+    if ('aiWeights' in prefs || 'tbDoneK' in prefs || 'aiTablebase' in prefs || 'aiRdgEval' in prefs) {
+      delete prefs.aiRdgEval; delete prefs.aiWeights; delete prefs.tbDoneK; delete prefs.aiTablebase;
       localStorage.setItem(PREFS_KEY,JSON.stringify(prefs));
     }
     return prefs;

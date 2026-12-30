@@ -8,21 +8,21 @@ import { savePrefs, loadPrefs } from './storage.js';
 import { analysisPrefs, HASH_SIZES } from './analysis-options.js';
 import { THEME_IDS, BOARD_IDS, updateThemeMenu, updateBoardMenu } from './themes.js';
 
-const DEFAULT_PANELS = { players: false, notation: true, library: true, openings: true, gamesdb: true, setupTags: true, setupFen: true, analysis: true, review: true };
+const DEFAULT_PANELS = { players: false, notation: true, library: true, openings: true, gamesdb: true, archive: true, setupTags: true, setupFen: true, analysis: true, review: true };
 export function getPanelPrefs() { const p = loadPrefs(); return Object.assign({}, DEFAULT_PANELS, p.panels || {}); }
 
-const DEFAULT_SIDES = {notation: 'right', library: 'left', openings: 'left', gamesdb: 'right', setupTags: 'right', analysis: 'right', review: 'right' };
+const DEFAULT_SIDES = {notation: 'right', library: 'left', openings: 'left', gamesdb: 'right', archive: 'right', setupTags: 'right', analysis: 'right', review: 'right' };
 export function getSidePrefs() { return {...DEFAULT_SIDES}; }
 
 const DEFAULT_ORDER = {
-  analyze: {library: 1, openings: 2, gamesdb: 3, notation: 0, analysis: 4, review: 5 },
+  analyze: {library: 1, openings: 2, gamesdb: 3, notation: 0, analysis: 4, review: 5, archive: 6 },
   setup:   { setupTags: 0 }, 
 };
 export function getOrderPrefs() {
   const p = loadPrefs(); const o = p.order || {};
   return { analyze: Object.assign({}, DEFAULT_ORDER.analyze, o.analyze || {}), setup: Object.assign({}, DEFAULT_ORDER.setup, o.setup || {}) };
 }
-const MODE_OF = {notation: 'analyze', openings: 'analyze', library: 'analyze', gamesdb: 'analyze', setupTags: 'setup', analysis: 'analyze', review: 'analyze' };
+const MODE_OF = {notation: 'analyze', openings: 'analyze', library: 'analyze', gamesdb: 'analyze', archive: 'analyze', setupTags: 'setup', analysis: 'analyze', review: 'analyze' };
 
 const DELAY_MIN = 100, DELAY_MAX = 1500, DELAY_STEP = 100, DELAY_DEF = 400;
 const clampDelay = (v) => { const n = Number(v); if (!Number.isFinite(n)) return DELAY_DEF; return Math.min(DELAY_MAX, Math.max(DELAY_MIN, Math.round(n / DELAY_STEP) * DELAY_STEP)); };
@@ -32,7 +32,7 @@ const THEME_NAMES = { dark: 'Орех', light: 'Пергамент', forest: 'И
 const BOARD_NAMES = { classic: 'Классика', marble: 'Мрамор', green: 'Сукно', cherry: 'Вишня', ocean: 'Океан', graphite: 'Графит', sand: 'Песок' };
 const PANEL_LABELS = {
   players: 'Панель игроков', notation: 'Панель нотации',
-  openings: 'Панель дебютов', library: 'Панель библиотеки', gamesdb: 'База партий',
+  openings: 'Панель дебютов', library: 'Панель библиотеки', gamesdb: 'База партий', archive: 'Архив',
   setupTags: 'Панель тегов', setupFen: 'Панель FEN',
   analysis: 'Панель анализа', review: 'Панель разбора',
 };
@@ -110,7 +110,7 @@ export function initSettings() {
   });
   
 
-  const PREF_DEFAULTS = { showCoordinates:true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiGrade:true };
+  const PREF_DEFAULTS = { showCoordinates:true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiGrade:true, aiClassicEval:false };
   modal.querySelectorAll('input[data-pref]').forEach((cb) => cb.addEventListener('change', () => {
     savePrefs({ [cb.dataset.pref]: cb.checked });
     document.dispatchEvent(new CustomEvent('app:settings'));
@@ -129,7 +129,7 @@ export function initSettings() {
 
   function orderedTabs(){
     const order=getOrderPrefs().analyze;
-    return ['notation','library','openings','gamesdb','analysis','review'].sort((a,b)=>order[a]-order[b]);
+    return ['notation','library','openings','gamesdb','analysis','review','archive'].sort((a,b)=>order[a]-order[b]);
   }
   function buildRow(key,list=[]) {
     const i=list.indexOf(key);
