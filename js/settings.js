@@ -132,7 +132,7 @@ export function initSettings() {
   }
   function buildRow(key,list=[]) {
     const i=list.indexOf(key);
-    const controls=i<0?'':`<span class="set-order" data-order-for="${key}"><button type="button" data-order="up" title="Выше" ${i===0?'disabled':''}>↑</button><button type="button" data-order="down" title="Ниже" ${i===list.length-1?'disabled':''}>↓</button></span>`;
+    const controls=i<0?'':`<span class="set-order" data-order-for="${key}"><button type="button" data-order="up" title="Левее" ${i===0?'disabled':''}>↑</button><button type="button" data-order="down" title="Правее" ${i===list.length-1?'disabled':''}>↓</button></span>`;
     return `<div class="set-row"><label class="set-check"><input type="checkbox" data-panel="${key}" ${getPanelPrefs()[key]?'checked':''}> ${PANEL_LABELS[key]}</label>${controls}</div>`;
   }
   function renderPanelRows(){

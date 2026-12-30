@@ -24,7 +24,7 @@ import { THEME_IDS, BOARD_IDS, bindThemePickers, updateThemeMenu, updateBoardMen
 import { showToast } from './toast.js';
 import { saveSetupSVG } from './export.js';
 import { initLibraryUI, getLibraryStats } from './library.js';
-import { initSettings, getPanelPrefs, getSidePrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
+import { initSettings, getPanelPrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
 import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { analysisPrefs } from './analysis-options.js';
@@ -38,7 +38,6 @@ import { initMasterUI } from './master-ui.js';
 import { lookupMaster, normalizedMove } from './master-index.js';
 
 const $ = (sel) => document.querySelector(sel);
-const portraitPhone=window.matchMedia('(max-width: 920px) and (orientation: portrait)');
 const boardUI = new BoardUI({
   boardEl: $('#board'),
   frameEl: $('#board-frame'),
@@ -52,7 +51,7 @@ const boardUI = new BoardUI({
 const history = new GameHistory({ container: $('#movelist') });
 
 /* ── мутабельное состояние UI ── */
-let mode = 'analyze',arrowSource='analysis',previousAnalyzeTabs=null,previousPlayTabs=null;
+let mode = 'analyze',arrowSource='analysis',previousAnalyzeTab=null,previousPlayTab=null;
 let playTip=null,playCommitting=false,playOwnGame=false;
 let reviewUI=null,masterUI=null,libraryUI=null;
 let selected = null;
@@ -166,7 +165,18 @@ const SIDE_FOR = {
 
 const TAB_LABELS = { meta: 'Партия', notation: 'Нотация', library: 'Библиотека', openings: 'Дебюты', gamesdb: 'База', analysis: 'Анализ', review: 'Разбор', setupTags: 'Теги' };
 
-const TAB_ICON = { meta: 'П', notation: 'Н', library: 'Б', openings: 'Д', gamesdb: 'БЗ', analysis: 'А', review: 'Р', setupTags: 'Т' };
+const TAB_ICON = {
+  notation: '<path d="M5 5h14v14H5zM8 9h8M8 12h8M8 15h5"/>',
+  library: '<path d="M3 5h4v14H3zM9 5h4v14H9zM15 6l3-1 4 13-4 1z"/>',
+  openings: '<path d="M3 6h6l3 3 3-3h6v12h-6l-3 3-3-3H3zM12 9v12"/>',
+  gamesdb: '<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 4 16 4 16 0v-13M4 12c0 4 16 4 16 0"/>',
+  analysis: '<path d="M3 20h18M5 16l5-7 4 4 6-9M15 4h5v5"/>',
+  review: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M8 10.5l2 2 3-4"/>',
+  setupTags: '<path d="M3 12.5 11 4h8l2 2v8l-8.5 7.5z"/><circle cx="16.5" cy="8.5" r="1"/>',
+  meta: '<path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h4"/>'
+};
+const tabIcon = key => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+TAB_ICON[key]+'</svg>';
+
 
 function applyModeVisibility() {
   const setup = mode === 'setup', play=mode==='play';
@@ -189,6 +199,7 @@ function applyModeVisibility() {
     if (!v) el.hidden = true;
   }
   $('#setup-panel').hidden = !setup;
+  $('#setup-tools').hidden = !setup;
   $('#setup-fen-bar').hidden = !show.setupFen;
   $('#player-top').hidden = setup || !show.players;
   $('#player-bottom').hidden = setup || !show.players;
@@ -204,51 +215,29 @@ function applyModeVisibility() {
 }
 
 function applyLayout() {
-  const left = $('#side-left'), right = $('#side-right');
-  if (!left || !right) return;
-  const sides = getSidePrefs();
+  const col = $('#side-right'), bar = $('#bottom-tabs');
   const order = getOrderPrefs();
-  const orderVal = (key) => (key === 'setupTags' ? order.setup[key] : order.analyze[key]) ?? 0;
-  const buckets = { left: [], right: [] };
-  const phone=portraitPhone.matches;left.hidden=phone;
-  for (const [id, key] of Object.entries(SIDE_FOR)) {
-    const el = document.getElementById(id);
-    if (!el || el.dataset.forceHidden === '1') continue;
-    buckets[!phone&&sides[key] === 'left' ? 'left' : 'right'].push({ el, key, id });
+  const orderVal = key => (key === 'setupTags' ? order.setup[key] : order.analyze[key]) ?? 0;
+  const list = Object.entries(SIDE_FOR).map(([id,key])=>({id,key,el:document.getElementById(id)}))
+    .filter(x=>x.el&&x.el.dataset.forceHidden!=='1').sort((a,b)=>orderVal(a.key)-orderVal(b.key));
+  let active=col.dataset.activeTab;
+  if(!list.some(x=>x.id===active))active=list[0]?.id||'';
+  col.dataset.activeTab=active;
+  col.hidden=!list.length;
+  const sig=list.map(x=>x.id).join(',');
+  // Rebuild only when visibility/order changes, not on moves or progress.
+  if(bar.dataset.sig!==sig){
+    bar.dataset.sig=sig;
+    bar.innerHTML=list.map(x=>`<button class="bottom-item bottom-tab" role="tab" id="tab-${x.id}" data-tab="${x.id}" aria-controls="${x.id}" aria-label="${TAB_LABELS[x.key]}" title="${TAB_LABELS[x.key]}">${tabIcon(x.key)}<span class="bottom-label">${TAB_LABELS[x.key]}</span></button>`).join('');
   }
-  for (const [name, col] of [['left', left], ['right', right]]) {
-    const list = buckets[name].sort((a, b) => orderVal(a.key) - orderVal(b.key));
-    let bar = col.querySelector('.col-tabs');
-    if (!bar) { bar = document.createElement('div'); bar.className = 'col-tabs'; col.prepend(bar); }
-    const collapsed = !phone&&col.classList.contains('collapsed');
-    if(phone)col.classList.remove('collapsed');
-    let active = col.dataset.activeTab;
-    if (!list.some((x) => x.id === active)) active = list[0]?.id || '';
-    // лента вкладок пересоздаётся ТОЛЬКО при смене состава/активной/свёрнутости
-    const sig = list.map((x) => x.id).join(',') + '|' + active + '|' + (collapsed ? 'c' : 'x');
-    if (bar.dataset.sig !== sig) {
-      bar.dataset.sig = sig;
-      col.dataset.activeTab = active;
-      bar.innerHTML = list.map((x) =>
-        `<button class="col-tab${x.id === active && !collapsed ? ' active' : ''}" data-tab="${x.id}" title="${TAB_LABELS[x.key]}">` +
-        `<span class="col-tab-ico">${TAB_ICON[x.key]}</span><span class="col-tab-txt">${TAB_LABELS[x.key]}</span></button>`).join('')
-        + `<button class="col-collapse" data-collapse title="${collapsed ? 'Развернуть' : 'Свернуть'}">${collapsed ? '»' : '«'}</button>`;
-    }
-    // панели переставляем ТОЛЬКО при реальном изменении порядка
-    // (appendChild переносит узел и перезапускает анимацию — избегаем)
-    const want = list.map((x) => x.el);
-    const cur = [...col.children].filter((el) => want.includes(el));
-    const same = cur.length === want.length && cur.every((el, i) => el === want[i]);
-    if (!same) for (const el of want) col.appendChild(el);
-    // видимость переключаем точечно и только при смене значения
-    for (const x of list) {
-      const shouldHide = collapsed || x.id !== active;
-      if (x.el.hidden !== shouldHide) x.el.hidden = shouldHide;
-    }
+  for(const item of list){
+    const selected=item.id===active,tab=bar.querySelector(`[data-tab="${item.id}"]`);
+    tab.classList.toggle('active',selected);
+    tab.setAttribute('aria-selected',String(selected));
+    item.el.setAttribute('role','tabpanel');
+    item.el.setAttribute('aria-labelledby',tab.id);
+    item.el.hidden=!selected;
   }
-  const app = document.querySelector('.app');
-  app.classList.toggle('rail-left', left.classList.contains('collapsed'));
-  app.classList.toggle('rail-right', right.classList.contains('collapsed'));
   updateReviewBlocking();
 }
 
@@ -266,21 +255,20 @@ function blockAnalysis(id){
 function openPanel(id){
  if(blockAnalysis(id))return;
  if(id==='review-panel'||id==='analysis-panel')arrowSource=id==='review-panel'?'review':'analysis';
- const key=SIDE_FOR[id],prefs=loadPrefs();
+ const key=SIDE_FOR[id],prefs=loadPrefs(),panel=document.getElementById(id);
+ if(!panel||!key)return;
  if(getPanelPrefs()[key]===false){savePrefs({panels:{...prefs.panels,[key]:true}});applyModeVisibility();}
- const panel=document.getElementById(id),col=panel.closest('.side-panel');
- col.classList.remove('collapsed');col.dataset.activeTab=id;applyLayout();
+ if(panel.dataset.forceHidden==='1')return;
+ $('#side-right').dataset.activeTab=id;applyLayout();
  document.dispatchEvent(new CustomEvent('app:sync'));scheduleAnalysis();
- col.querySelector(`[data-tab="${id}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
+ if(id==='review-panel')reviewUI?.open();
+ drawAiArrow();
 }
-function wireColumnTabs() {
-  for (const col of [$('#side-left'), $('#side-right')]) {
-    col?.addEventListener('click', (e) => {
-      if (e.target.closest('[data-collapse]')) { col.classList.toggle('collapsed'); applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); return; }
-      const t = e.target.closest('.col-tab');
-      if (t) { if(blockAnalysis(t.dataset.tab))return; if(t.dataset.tab==='review-panel'||t.dataset.tab==='analysis-panel')arrowSource=t.dataset.tab==='review-panel'?'review':'analysis'; col.classList.remove('collapsed'); col.dataset.activeTab = t.dataset.tab; applyLayout(); document.dispatchEvent(new CustomEvent('app:sync')); scheduleAnalysis(); if(t.dataset.tab==='review-panel')reviewUI?.open();drawAiArrow(); }
-    });
-  }
+function wireBottomTabs(){
+ $('#bottom-tabs').addEventListener('click',e=>{
+   const t=e.target.closest('[data-tab]');
+   if(t)openPanel(t.dataset.tab);
+ });
 }
 
 /* ── плашки игроков (имена/турнир/счёт из тегов) ── */
@@ -472,7 +460,7 @@ function renderPending() {
 function enterSetup() {
   if(mode==='setup')return;
   if(mode==='play')leavePlay(false);
-  previousAnalyzeTabs=[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab];
+  previousAnalyzeTab=$('#side-right').dataset.activeTab;
   clearTimeout(aiTimer);aiSeq++;stopSearch();lastAi.result=null;lastAi.grade=null;drawAiArrow();
   mode = 'setup';
   setupBoard = history.currentState.board.slice();
@@ -488,7 +476,7 @@ function enterSetup() {
   window.scrollTo(0,0);sync();
 }
 
-function exitSetup() { mode = 'analyze'; boardUI.setSetupMode(false); if(previousAnalyzeTabs){[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab]=previousAnalyzeTabs;previousAnalyzeTabs=null;}window.scrollTo(0,0);sync(); syncMetaPanel(); }
+function exitSetup() { mode = 'analyze'; boardUI.setSetupMode(false); if(previousAnalyzeTab){$('#side-right').dataset.activeTab=previousAnalyzeTab;previousAnalyzeTab=null;}window.scrollTo(0,0);sync(); syncMetaPanel(); }
 function syncSetup() { renderSetupBoard(); renderSetupMetaPreview(); $('#board').classList.remove('game-over'); }
 function renderSetupBoard() { boardUI.render({ board: setupBoard, turn: setupTurn, plies: 0 }, {}); updateSetupFen(); }
 function updateSetupFen() {
@@ -835,13 +823,13 @@ const LEGACY_RESEARCH_GAME='ru-checkers-analyzer:research-game';
 function leavePlay(refresh=true){
  if(mode!=='play')return;
  botGame.stop();mode='analyze';playTip=null;playOwnGame=false;
- if(previousPlayTabs){[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab]=previousPlayTabs;previousPlayTabs=null;}
+ if(previousPlayTab){$('#side-right').dataset.activeTab=previousPlayTab;previousPlayTab=null;}
  if(refresh)sync();
 }
 function startPlay(kind){
  if(!validMode(kind))return;
  if(mode==='setup'&&!applySetupPosition())return;
- if(mode!=='play')previousPlayTabs=[$('#side-left').dataset.activeTab,$('#side-right').dataset.activeTab];
+ if(mode!=='play')previousPlayTab=$('#side-right').dataset.activeTab;
  reviewUI?.stop();stopLiveForReview();
  // Keep the entire tree: starting at any node, even in a variation,
  // plays a continuation from this position, never discards the game.
@@ -849,7 +837,7 @@ function startPlay(kind){
  botGame.start(kind);mode='play';
  if(playOwnGame&&history.isEmpty){gameHeaders={...gameHeaders,White:botTurn(kind,'w')?'Бот':'Человек',Black:botTurn(kind,'b')?'Бот':'Человек',Result:'*'};}
  if(kind==='bw'&&!boardUI.flipped||kind==='wb'&&boardUI.flipped)flipBoard();
- $('#side-right').dataset.activeTab='notation-panel';$('#side-left').dataset.activeTab='notation-panel';
+ $('#side-right').dataset.activeTab='notation-panel';
  sync();syncMetaPanel();
 }
 function pausePlay(){if(mode!=='play')return;stopAutoCapture();stopAutoStart();pending=null;botGame.pause();}
@@ -863,12 +851,13 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)pausePlay()
 
 /* ── меню и команды ── */
 function closeAllSubmenus() { document.querySelectorAll('.menu-group.open').forEach((g) => g.classList.remove('open')); }
-function closeDrawer() { $('#main-menu').classList.remove('open'); $('#menu-toggle').classList.remove('open'); $('#menu-toggle').setAttribute('aria-expanded', 'false'); }
+function closeDrawer() { closeAllSubmenus(); $('#main-menu').classList.remove('open'); $('#menu-toggle').classList.remove('open'); $('#menu-toggle').setAttribute('aria-expanded', 'false'); }
 $('#menu-toggle').addEventListener('click', (e) => {
   e.stopPropagation();
   const open = $('#main-menu').classList.toggle('open');
   $('#menu-toggle').classList.toggle('open', open);
   $('#menu-toggle').setAttribute('aria-expanded', String(open));
+  if(!open)closeAllSubmenus();
   closeThemeMenu(); closeBoardMenu();
 });
 document.querySelectorAll('[data-toggle]').forEach((btn) => {
@@ -888,7 +877,7 @@ document.addEventListener('click', (e) => {
 // «+» в базе партий — открыть диалог тегов и сохранить в базу
 document.addEventListener('app:gdb-add', () => { pendingSave = 'gdb'; openSaveModal(); });
 
-document.addEventListener('app:settings', () => { applyLayout(); sync(); });
+document.addEventListener('app:settings', () => sync());
 async function runAction(action) {
   switch (action) {
     case 'analyze': if(mode==='play'){leavePlay();break;} if (mode === 'setup') {gameHeaders=headersSnapshot?{...headersSnapshot}:gameHeaders;exitSetup();} break;
@@ -1259,8 +1248,6 @@ window.addEventListener('resize', () => drawAiArrow());
 document.addEventListener('app:board-style',drawAiArrow);
 if(globalThis.ResizeObserver)new ResizeObserver(drawAiArrow).observe($('#board'));
 for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis']])$('#'+id).addEventListener('pointerdown',()=>{arrowSource=source;drawAiArrow();});
-const portraitChanged=()=>{applyLayout();scheduleAnalysis();};
-if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portraitChanged);else portraitPhone.addListener(portraitChanged);
 
 
 
@@ -1276,7 +1263,7 @@ if(portraitPhone.addEventListener)portraitPhone.addEventListener('change',portra
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();
-  wireColumnTabs();
+  wireBottomTabs();
   applyLayout();
   initOpeningsUI({ history });
   setCaptureSep(':');

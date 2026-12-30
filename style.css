@@ -1021,3 +1021,111 @@ body.compact .col-tab { padding: .3rem .55rem; }
 .bot-status-wrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:.2rem}
 #bot-status{white-space:normal;overflow-wrap:anywhere}
 #bot-progress{width:100%;height:.35rem}
+
+/* R29: bottom navigation uses the same palette as the rest of the app.
+   The bar occupies its own layout row, not an overlay on scrollable panels. */
+:root { --bottom-nav-height: 58px; }
+body, body.setup-mode {
+  height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;
+}
+body.compact .app, body.compact.setup-mode .app {
+  flex:1 1 auto;min-height:0;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);gap:.35rem;
+  padding:calc(.4rem + env(safe-area-inset-top,0px)) calc(.4rem + env(safe-area-inset-right,0px)) .35rem calc(.4rem + env(safe-area-inset-left,0px));
+}
+html.android-app body.compact .app {padding-top:.4rem}
+body .board-zone {min-width:0;gap:.3rem}
+body .board-zone > * {flex-shrink:0}
+body #side-right {min-height:0;min-width:0;overflow:hidden;gap:0}
+body #side-right .panel:not([hidden]) {flex:1 1 auto;max-height:none;min-height:0;overflow:hidden}
+.bottom-nav {
+  position:relative;z-index:60;flex:0 0 auto;
+  display:flex;align-items:stretch;justify-content:space-between;
+  min-height:var(--bottom-nav-height);
+  padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+  background:linear-gradient(180deg,var(--bar-hi),var(--bar-lo));
+  border-top:1px solid var(--line);box-shadow:0 -5px 18px var(--shadow);
+}
+html.android-app .bottom-nav{padding-bottom:0}
+.bottom-tabs {display:flex;flex:6 1 0;min-width:0;justify-content:center;align-items:stretch}
+.bottom-item {
+  flex:1 1 0;min-width:0;max-width:110px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  position:relative;border:0;border-radius:0;background:transparent;
+  color:var(--text-dim);padding:6px 0 5px;cursor:pointer;touch-action:manipulation;
+  font-family:var(--font-body);-webkit-tap-highlight-color:transparent;
+}
+.bottom-item svg {width:23px;height:23px;flex:none}
+.bottom-label {font-size:clamp(8px,2.2vw,11px);font-weight:500;line-height:1.2;white-space:nowrap}
+.bottom-item.active,.bottom-item.open {color:var(--accent-2)}
+.bottom-item.active .bottom-label,.bottom-item.open .bottom-label {font-weight:700}
+.bottom-tab.active::before {
+  position:absolute;content:"";top:0;left:25%;right:25%;height:2px;background:var(--accent);
+  border-radius:0 0 2px 2px;
+}
+.bottom-item:active {background:var(--line-soft)}
+.bottom-item:focus-visible{outline-offset:-3px}
+.bottom-tab.review-blocked{opacity:.45;cursor:not-allowed}
+.bottom-menu,.bottom-settings {flex:1 1 0}
+.bottom-menu.open svg {color:var(--accent-2)}
+/* Open upward from the left edge above the bottom bar. Submenus stay in
+   the same scrollable card so nothing can run below the screen. */
+#main-menu.menu {
+  position:absolute;left:.4rem;right:auto;top:auto;bottom:calc(100% + .35rem);
+  width:min(320px,calc(100vw - .8rem));max-height:calc(100dvh - var(--bottom-nav-height) - 1rem);
+  flex-direction:column;align-items:stretch;justify-content:flex-start;
+  gap:0;padding:.35rem .6rem .45rem;margin:0;overflow-y:auto;
+  background:var(--bg-elev);border:1px solid var(--line);border-radius:13px;
+  box-shadow:0 -6px 24px var(--shadow);transform:none;transition:none;visibility:hidden;
+}
+#main-menu.menu.open {visibility:visible;transform:none}
+.menu-mode {font-family:var(--font-display);font-weight:700;color:var(--accent-2);font-size:.68rem;line-height:1.4;padding:.65rem .8rem;border-bottom:1px solid var(--line)}
+#main-menu .menu-btn {width:100%;text-align:left;padding:.75rem .65rem;border-radius:0;border-bottom:1px solid var(--line-soft);font-size:.86rem}
+#main-menu .menu-btn:hover{transform:none}
+#main-menu .menu-btn .caret {margin-left:auto}
+#main-menu .menu-group .submenu {
+  position:static;opacity:1;visibility:visible;transform:none;
+  box-shadow:none;border:none;background:none;padding:.15rem 0 .25rem 1rem;display:none;
+}
+#main-menu .menu-group.open .submenu{display:block}
+.toast {bottom:calc(var(--bottom-nav-height) + 10px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 1rem)}
+/* Limit board size on shorter devices to leave a scrollable content area.
+   On ordinary portrait phones it still fills the same available width. */
+body:not(.setup-mode) .board-frame,
+body.compact.no-coordinates:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(180px,calc(100dvh - 234px)));
+}
+body.players-visible:not(.setup-mode) .board-frame,
+body.compact.no-coordinates.players-visible:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(160px,calc(100dvh - 328px)));
+}
+body.play-mode:not(.setup-mode) .board-frame,
+body.compact.no-coordinates.play-mode:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(160px,calc(100dvh - 280px)));
+}
+body.players-visible.play-mode:not(.setup-mode) .board-frame,
+body.compact.no-coordinates.players-visible.play-mode:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(150px,calc(100dvh - 374px)));
+}
+body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame {
+  width:min(100%,620px,max(150px,calc(100dvh - 355px)));
+}
+#setup-tools{gap:.28rem}
+#setup-tools .tool{width:36px;height:36px}
+#setup-tools .tool-sep{display:none}
+@media(max-width:360px){#setup-tools .tool{width:31px;height:34px}.bottom-item{gap:3px}.bottom-item svg{width:21px;height:21px}}
+@media(min-width:921px) {
+  body.compact .app, body.compact.setup-mode .app {
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:.8rem;
+    padding:.6rem clamp(.7rem,2vw,2rem);
+  }
+  .bottom-nav{justify-content:center;padding-inline:clamp(.7rem,2vw,2rem)}
+  .bottom-tabs{max-width:660px}
+  .bottom-label{font-size:11px}
+}
+@media(max-width:920px){
+  .bottom-nav .bottom-menu{flex:.9 1 0}
+  .bottom-nav .bottom-settings{flex:1.2 1 0}
+  .bottom-tabs [data-tab="library-panel"]{flex:1.4 1 0}
+  .bottom-tabs [data-tab="notation-panel"]{flex:1.08 1 0}
+}

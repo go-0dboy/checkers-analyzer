@@ -79,15 +79,15 @@ try {
  await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('[data-pref="showCoordinates"]').uncheck();await page.locator('#settings-modal [data-close]').click();
  await page.waitForFunction(()=>document.querySelector('#ai-arrow [data-arrow="recommended"]'));
  assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').first().getAttribute('stroke'),cherry);
- const oldFEN=await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';'));
- const oldGap=await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom);
+ const oldFEN=await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className.replace(/\sdrop-in\b/g,'')||'').join(';'));
+ const oldGap=await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('#controls').getBoundingClientRect().bottom);
  await page.locator('#menu-toggle').click();await page.locator('[data-action="setup"]').click();
  assert.equal(await page.locator('#mode-title').textContent(),'Расстановка позиции');
- assert(await page.evaluate(()=>{const a=document.querySelector('#btn-setup-apply').getBoundingClientRect(),c=document.querySelector('#btn-setup-cancel').getBoundingClientRect(),turn=document.querySelector('.turn-choice').getBoundingClientRect(),tab=document.querySelector('#side-right .col-tabs').getBoundingClientRect(),p=document.querySelector('#setup-meta-panel').getBoundingClientRect();return a.left<c.left&&Math.abs(a.top-c.top)<1&&a.top>=turn.bottom&&p.top-tab.bottom<6&&a.right<=innerWidth&&c.right<=innerWidth;}));
- assert(Math.abs(await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom)-oldGap)<1);
+ assert(await page.evaluate(()=>{const a=document.querySelector('#btn-setup-apply').getBoundingClientRect(),c=document.querySelector('#btn-setup-cancel').getBoundingClientRect(),turn=document.querySelector('.turn-choice').getBoundingClientRect(),tab=document.querySelector('#bottom-nav').getBoundingClientRect(),p=document.querySelector('#setup-meta-panel').getBoundingClientRect();return a.left<c.left&&Math.abs(a.top-c.top)<1&&a.top>=turn.bottom&&p.bottom<=tab.top&&a.right<=innerWidth&&c.right<=innerWidth;}));
+ assert(Math.abs(await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('#setup-tools').getBoundingClientRect().bottom)-oldGap)<1);
  if(process.env.R10_SETUP_SCREENSHOT){await page.waitForTimeout(300);await page.screenshot({path:process.env.R10_SETUP_SCREENSHOT});}
  await page.locator('#menu-toggle').click();await page.locator('[data-action="analyze"]').click();assert.equal(await page.locator('#mode-title').textContent(),'Анализ партии');
- assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';')),oldFEN);
+ assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className.replace(/\sdrop-in\b/g,'')||'').join(';')),oldFEN);
  await page.locator('#settings-toggle').click();await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
  console.log('PASS board palettes, centered sharp arrows, setup geometry, same position after returning and stable settings');
  const palettes=[];
@@ -116,7 +116,7 @@ try {
  console.log('PASS thin gold/grey arrows, width by evaluation loss, exact tips on all seven boards');
 
 
- assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=[...document.querySelectorAll('#menu-toggle span')].map(e=>e.getBoundingClientRect());return Math.abs((s[0].top+s[2].bottom)/2-(b.top+b.bottom)/2)<1;}));
+ assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=document.querySelector('#menu-toggle svg').getBoundingClientRect();return Math.abs(s.left+s.width/2-b.left-b.width/2)<1;}));
  console.log('PASS 1–5 arrows, exact cell centers, equal board margins and centered menu');
  // Fold and explicitly insert the live PV, never play it on summary tap.
  await page.waitForFunction(()=>document.querySelector('.ai-line details')&&!document.querySelector('[data-refine]'));
