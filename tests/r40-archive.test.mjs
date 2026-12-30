@@ -50,3 +50,13 @@ test('R40 app defaults to learned RDG, classic only on explicit opt-in; review a
  for(const mode of ['quick','detail','deep']){assert.equal(reviewOptions(learned,mode).evalModel,'rdg');assert.equal(reviewOptions(classic,mode).evalModel,'standard');}
  assert.notEqual(analysisKey(initialState(),classic),analysisKey(initialState(),learned));
 });
+test('compact view preserves exact catalog metadata/row identity and filtered/sorted order across every result',async()=>{
+ const {archiveRow}=await import('../js/archive-ui.js'),a=base();
+ for(const f of [{},{sort:'name-desc'},{player:'семенов',result:'loss'},{result:'draw'}]){
+  const v=a.view(f),expected=a.query(f,0,120).games;
+  assert(v.indices instanceof Uint32Array);assert(v.catalog.table instanceof Uint32Array);assert.equal(v.catalog.table.length,8*6);
+  assert.deepEqual([...v.indices].map(i=>archiveRow(v.catalog,i)),expected.map(({id,white,black,event,date,year,result})=>({id,white,black,event,date,year,result})));
+  const next=a.view(f,v.token);assert.equal(next.catalog,undefined);assert.deepEqual(next.indices,v.indices);
+ }
+ const changed=base();assert(changed.view({},a.token).catalog);
+});

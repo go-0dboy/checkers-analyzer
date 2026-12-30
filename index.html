@@ -288,7 +288,7 @@
       <section class="panel gamesdb-panel archive-panel" id="archive-panel" hidden>
         <div class="notation-toolbar gdb-toolbar archive-toolbar">
           <input id="archive-search" class="gdb-search" type="search" placeholder="Фамилия или турнир" aria-label="Поиск в архиве" autocomplete="off">
-          <output id="archive-count" class="set-speed-val" aria-live="polite">0</output>
+          <button type="button" id="archive-reset" class="nt-btn" title="Сбросить фильтры" aria-label="Сбросить фильтры" hidden>✕</button>
           <button type="button" class="nt-btn" id="archive-filter" title="Фильтры" aria-label="Фильтры" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg></button>
           <button type="button" class="nt-btn" id="archive-sort" title="Сортировка: год, новые сверху" aria-label="Сортировка: год, новые сверху" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4v13M7 17l-3-3M7 17l3-3M17 20V7M17 7l-3 3M17 7l3 3"/></svg></button>
         </div>
@@ -298,7 +298,7 @@
         <div id="archive-filter-box" class="archive-extra" hidden>
           <div class="gdb-base-row"><input id="archive-player" class="gdb-search" placeholder="Игрок" aria-label="Игрок" autocomplete="off"><input id="archive-opponent" class="gdb-search" placeholder="Соперник" aria-label="Соперник" autocomplete="off"></div>
           <div class="gdb-base-row"><input id="archive-event" class="gdb-search" placeholder="Турнир" aria-label="Турнир" autocomplete="off"><select id="archive-result" class="gdb-base-select" aria-label="Результат"><option value="all">Все результаты</option><option value="white">Победы белых</option><option value="black">Победы чёрных</option><option value="draw">Ничьи</option><option value="win" disabled>Победы игрока</option><option value="loss" disabled>Поражения игрока</option></select></div>
-          <div class="gdb-base-row"><input id="archive-from" class="gdb-search" type="text" inputmode="numeric" maxlength="4" placeholder="Год от" aria-label="Год от"><input id="archive-to" class="gdb-search" type="text" inputmode="numeric" maxlength="4" placeholder="Год до" aria-label="Год до"><button type="button" id="archive-reset" class="nt-btn" title="Сбросить фильтры" aria-label="Сбросить фильтры">✕</button></div>
+          <div class="gdb-base-row"><input id="archive-from" class="gdb-search" type="text" inputmode="numeric" maxlength="4" placeholder="Год от" aria-label="Год от"><input id="archive-to" class="gdb-search" type="text" inputmode="numeric" maxlength="4" placeholder="Год до" aria-label="Год до"></div>
         </div>
         <div id="archive-suggestions" class="archive-suggestions" hidden></div>
         <div class="gdb-list archive-list" id="archive-list" aria-label="Партии архива" tabindex="0"><div class="lib-empty">Откройте архив</div></div>

@@ -15,12 +15,18 @@ const DEFAULT_SIDES = {notation: 'right', library: 'left', openings: 'left', gam
 export function getSidePrefs() { return {...DEFAULT_SIDES}; }
 
 const DEFAULT_ORDER = {
-  analyze: {library: 1, openings: 2, gamesdb: 3, notation: 0, analysis: 4, review: 5, archive: 6 },
+  analyze: {notation: 0, library: 1, archive: 2, openings: 3, gamesdb: 4, analysis: 5, review: 6 },
   setup:   { setupTags: 0 }, 
 };
 export function getOrderPrefs() {
   const p = loadPrefs(); const o = p.order || {};
-  return { analyze: Object.assign({}, DEFAULT_ORDER.analyze, o.analyze || {}), setup: Object.assign({}, DEFAULT_ORDER.setup, o.setup || {}) };
+  const ranks=Object.assign({},DEFAULT_ORDER.analyze,o.analyze||{});
+  const tabs=Object.keys(DEFAULT_ORDER.analyze).filter(k=>k!=='archive').sort((a,b)=>ranks[a]-ranks[b]);
+  // R41 introduces the requested default position even for R40 saved orders.
+  // Subsequent explicit reordering stays fully user-controlled.
+  if(p.archiveOrderFix===true&&Number.isFinite(o.analyze?.archive))tabs.splice(0,tabs.length,...Object.keys(DEFAULT_ORDER.analyze).sort((a,b)=>ranks[a]-ranks[b]));
+  else tabs.splice(tabs.indexOf('library')+1,0,'archive');
+  return {analyze:Object.fromEntries(tabs.map((k,i)=>[k,i])),setup:Object.assign({}, DEFAULT_ORDER.setup, o.setup||{})};
 }
 const MODE_OF = {notation: 'analyze', openings: 'analyze', library: 'analyze', gamesdb: 'analyze', archive: 'analyze', setupTags: 'setup', analysis: 'analyze', review: 'analyze' };
 
@@ -152,7 +158,7 @@ export function initSettings() {
     if(j<0||j>=list.length)return;
     [list[i],list[j]]=[list[j],list[i]];
     const order=getOrderPrefs();order.analyze=Object.fromEntries(list.map((k,n)=>[k,n]));
-    savePrefs({order});renderPanelRows();document.dispatchEvent(new CustomEvent('app:settings'));
+    savePrefs({order,archiveOrderFix:true});renderPanelRows();document.dispatchEvent(new CustomEvent('app:settings'));
   });
 
   function syncBoxes() {

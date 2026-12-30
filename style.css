@@ -1167,12 +1167,12 @@ body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame
    Fixed row pitch permits a bounded virtual window over the full RDG catalogue. */
 .archive-toolbar {flex:none;flex-wrap:nowrap;justify-content:flex-start}
 .archive-toolbar .nt-btn,.archive-extra .nt-btn {flex:none}
-.archive-toolbar .set-speed-val {font-size:.62rem;min-width:0;flex:none;padding:.3rem .4rem}
 .archive-toolbar .nt-btn[aria-expanded="true"] {border-color:var(--accent);color:var(--text)}
 .archive-extra {flex:none;padding-bottom:.45rem;border-bottom:1px dashed var(--line)}
-.archive-extra .gdb-base-select {max-width:52%}
+#archive-filter-box .gdb-base-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#archive-filter-box .gdb-base-row > input, #archive-filter-box .gdb-base-row > select {box-sizing:border-box;width:100%;min-width:0;max-width:none;height:28px}
+#archive-filter-box .gdb-base-select {font:500 .74rem/1.2 var(--font-mono);padding:.35rem .55rem}
 #archive-sort-box .gdb-base-select {max-width:none;width:100%}
-.archive-extra .gdb-search {width:0}
 .archive-suggestions {flex:none;max-height:min(25vh,190px);overflow-y:auto;padding:.25rem .8rem;border-bottom:1px dashed var(--line)}
 .archive-suggestions button {display:flex;align-items:center;justify-content:space-between;gap:.5rem;width:100%;text-align:left;margin:.15rem 0;padding:.3rem .5rem}
 .archive-suggestions small {color:var(--text-faint);font-size:.65rem;flex:none}
@@ -1181,7 +1181,8 @@ body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame
 .archive-list .gdb-card:first-of-type {margin-top:0}
 .archive-list .gdb-line2 {display:block}
 .archive-toolbar .active-filter {background:var(--accent);color:var(--accent-ink)}
-.archive-spacer {pointer-events:none;flex:none}
+.archive-track {position:relative;min-width:0;overflow-anchor:none}
+.archive-window {position:absolute;left:0;right:0;overflow-anchor:none}
 @media(max-width:920px){
  .bottom-nav.has-archive .bottom-tabs{flex:7 1 0}
  .bottom-nav.has-archive .bottom-label{font-size:clamp(7px,2vw,10px)}

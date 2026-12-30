@@ -58,6 +58,7 @@ self.onmessage=async e=>{const m=e.data;if(m.type==='cancel'){cancelled=true;ret
   else if(m.type==='examples')value=await examples(m.fen,m.move,m.offset,m.limit);
   else if(m.type==='game')value=await get(m.gameId,m.ply,true);
   else if(m.type==='archive')value=(await archive()).query(m.filters,m.offset,m.limit);
+  else if(m.type==='archive-view')value=(await archive()).view(m.filters,m.token);
   else if(m.type==='archive-suggest')value=(await archive()).suggest(m.query,m.kind);
   else if(m.type==='has')value=await hasIds(m.ids,m.passive);
   else if(['import','export'].includes(m.type)){

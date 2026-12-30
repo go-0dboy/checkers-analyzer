@@ -13,6 +13,7 @@ export function archiveFilters(f={}){
 }
 export class ArchiveCatalog{
  constructor(c,overlay=[]){
+  this.baseCount=c.metadata.length;this.overlayIds=overlay.map(g=>g.id);this.token=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);this.snapshot=null;
   this.rows=[];this.players=new Map();this.events=new Map();this.orders=new Map();this.last=null;
   const intern=new Map(),norm=v=>{if(!known(v))return '';if(!intern.has(v))intern.set(v,normalizeArchiveText(v));return intern.get(v);};
   const add=(id,m,r)=>{
@@ -36,7 +37,7 @@ export class ArchiveCatalog{
   order.sort((i,j)=>(byName?names(this.rows[i],this.rows[j]):years(this.rows[i],this.rows[j]))||i-j);
   this.orders.set(sort,order);return order;
  }
- query(filters,offset=0,limit=80){
+ matching(filters){
   const f=archiveFilters(filters),key=JSON.stringify(f);
   if(this.last?.key!==key){
    const match=(v,q,exact=false)=>!q||(exact?v===q:v.includes(q));
@@ -56,8 +57,23 @@ export class ArchiveCatalog{
    });
    this.last={key,arr};
   }
-  const arr=this.last.arr;offset=Math.max(0,Math.min(arr.length,Math.trunc(Number(offset)||0)));limit=Math.max(1,Math.min(120,Math.trunc(Number(limit)||80)));
+  return this.last.arr;
+ }
+ query(filters,offset=0,limit=80){
+  const arr=this.matching(filters);offset=Math.max(0,Math.min(arr.length,Math.trunc(Number(offset)||0)));limit=Math.max(1,Math.min(120,Math.trunc(Number(limit)||80)));
   return {total:arr.length,offset,games:arr.slice(offset,offset+limit).map(i=>{const {id,white,black,event,site,date,round,year,result}=this.rows[i];return {id,white,black,event,site,date,round,year,result};})};
+ }
+ view(filters,token){
+  const indices=Uint32Array.from(this.matching(filters));
+  if(!this.snapshot){
+   const strings=[null],dict=new Map([[null,0]]),intern=v=>{v=v??null;if(!dict.has(v)){dict.set(v,strings.length);strings.push(v);}return dict.get(v);};
+   const table=new Uint32Array(this.rows.length*6);
+   for(let i=0;i<this.rows.length;i++){
+    const g=this.rows[i],p=i*6;table[p]=intern(g.white);table[p+1]=intern(g.black);table[p+2]=intern(g.event);table[p+3]=intern(g.date);table[p+4]=g.year||0;table[p+5]=g.r;
+   }
+   this.snapshot={strings,table,baseCount:this.baseCount,overlayIds:this.overlayIds};
+  }
+  return {token:this.token,indices,...(token===this.token?{}:{catalog:this.snapshot})};
  }
  suggest(q,kind='all'){
   q=normalizeArchiveText(q);if(!q)return [];

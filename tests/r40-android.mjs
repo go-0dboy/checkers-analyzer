@@ -15,16 +15,16 @@ try{
  });
  const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto(host+'/index.html');await p.waitForFunction(()=>window.nativeReady===1);
  assert(!requests.some(x=>x.includes('/rdg-source/')));
- const tab=id=>p.locator('[data-tab="'+id+'-panel"]'),cards=p.locator('#archive-list .gdb-card'),count=()=>p.locator('#archive-count').textContent().then(s=>+s.replace(/\s/g,''));
+ const tab=id=>p.locator('[data-tab="'+id+'-panel"]'),cards=p.locator('#archive-list .gdb-card'),count=()=>p.locator('#archive-list').getAttribute('data-total').then(Number);
  const rpc=(type,data={})=>p.evaluate(async({type,data})=>(await import('/js/rdg-library-service.js')).rdgRequest(type,data),{type,data});
  const noIndex=async()=>assert.equal(await p.evaluate(async()=>!!(await (await import('/js/idb.js')).idbGet('kv','rdg-library-index-v1'))),false);
- const waitCount=async n=>p.waitForFunction(n=>Number(document.querySelector('#archive-count').textContent.replace(/\s/g,''))===n,n);
+ const waitCount=async n=>p.waitForFunction(n=>document.querySelector('#archive-list').dataset.total===String(n),n);
  await p.locator('#settings-toggle').click();const cb=p.locator('[data-pref="aiClassicEval"]');assert(!await cb.isChecked());assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs')).aiRdgEval),undefined);await p.locator('#settings-modal [data-close]').click();
  const t=Date.now();await tab('archive').click();await waitCount(manifest.games);assert(await cards.count()<=80);await noIndex();console.log('Archive first open ms',Date.now()-t);
  await p.screenshot({path:'/tmp/r40-archive.png'});
  const sorted=await rpc('archive',{filters:{sort:'year-desc'},offset:0,limit:1});assert.equal(await cards.first().getAttribute('data-archive-game'),sorted.games[0].id);
  // Jump across the complete virtual list, check exact ordinal and retain scroll.
- await p.locator('#archive-list').evaluate(el=>el.scrollTop=56*50000);await p.waitForFunction(()=>parseFloat(document.querySelector('#archive-list .archive-spacer')?.style.height)>56*49000);
+ await p.locator('#archive-list').evaluate(el=>el.scrollTop=56*50000);await p.waitForFunction(()=>Number(document.querySelector('#archive-list .archive-window')?.dataset.start)>49000);
  const position=await p.locator('#archive-list').evaluate(el=>el.scrollTop);assert(position>56*49000);await tab('notation').click();await tab('archive').click();assert.equal(await p.locator('#archive-list').evaluate(el=>el.scrollTop),position);
  await p.locator('#archive-search').fill('иванов');const iv=await rpc('archive',{filters:{q:'иванов'}});await waitCount(iv.total);assert(iv.total>100);await p.locator('#archive-search').fill('неизвестнаяфамилияqqqq');await waitCount(0);
  await p.locator('#archive-search').fill('чемпионат');const ch=await rpc('archive',{filters:{q:'чемпионат'}});await waitCount(ch.total);assert(ch.total>1000);await p.locator('#archive-search').fill('');await waitCount(manifest.games);
