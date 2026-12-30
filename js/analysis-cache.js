@@ -27,5 +27,5 @@ export async function reviewPositionKey(state,opts){
  return 'rd042-rules2-r42-position:'+await reviewHash(ANALYSIS_REV+'|'+normalizeAnalysisOptions(opts).evalModel+'|'+positionKey(state));
 }
 export async function reviewGradeKey(position,played,context){
- return 'rd042-rules2-r43-grade:'+await reviewHash(position+'|'+(played?moveToString(played).replace(/x/g,':'):'end')+'|'+JSON.stringify(context??null));
+ return 'rd042-rules2-r44-grade:'+await reviewHash(position+'|'+(played?moveToString(played).replace(/x/g,':'):'end')+'|'+JSON.stringify(context??null));
 }

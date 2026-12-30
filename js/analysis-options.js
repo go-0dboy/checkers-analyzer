@@ -9,5 +9,5 @@ export function normalizeAnalysisOptions(o={}){
 }
 export function analysisPrefs(p={}){
   return {...normalizeAnalysisOptions({depth:p.analysisDepth,timeMs:p.aiTime,lines:p.aiLines,hashMb:p.aiHashMb,evalModel:p.aiClassicEval===true?'standard':'rdg'}),
-    enabled:p.analysisOn!==false,grade:p.aiGrade!==false,arrow:p.aiArrow!==false,knowledge:p.aiKnowledge!==false};
+    enabled:p.analysisOn!==false,grade:p.aiGrade!==false,arrow:p.aiArrow!==false,knowledge:p.aiKnowledge!==false,openingBook:p.aiOpeningBook!==false};
 }

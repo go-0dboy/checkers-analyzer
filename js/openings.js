@@ -7,7 +7,7 @@
  * data/ и добавить в manifest.json — база станет поставляемой по умолчанию.
  */
 import { idbAll, idbSeedOpenings} from './idb.js';
-import { nameToIdx, findMoves, initialState, makeMove, stateToFEN } from './rules.js';
+import { nameToIdx, findMoves, initialState, makeMove, stateToFEN, moveToString } from './rules.js';
 
 let bookMap = null, bookReady=Promise.resolve();
 
@@ -32,17 +32,25 @@ async function load() {
   openings = (await idbAll('openings')).map(normalize);
   bookMap = null;
 }
-function normalize(o) {
-  o.lines = (o.lines || []).map((line) => line.map((m) => {
-    const sq = String(m).toLowerCase().split(/[x:×-]/);
-    return { from: nameToIdx(sq[0]), to: nameToIdx(sq[sq.length - 1]), str: m };
-  }));
+export function normalize(o) {
+  // Never display an invalid named line or mark its prefix as theory.
+  o.lines = (o.lines || []).flatMap(line => {
+    let s=initialState();const valid=[];
+    for(const text of line){
+      const sq=String(text).toLowerCase().split(/[x:×-]/),from=nameToIdx(sq[0]),to=nameToIdx(sq.at(-1)),take=/[x:×]/i.test(text);
+      let candidates=findMoves(s,from,to).filter(m=>m.isCapture===take);
+      if(sq.length>2)candidates=candidates.filter(m=>moveToString(m).replace(/x/g,':')===String(text).toLowerCase().replace(/[x×]/g,':'));
+      if(candidates.length!==1)return [];
+      const m=candidates[0];valid.push({from,to,str:moveToString(m)});s=makeMove(s,m);
+    }
+    return valid.length?[valid]:[];
+  });
   return o;
 }
 function lineMatches(line, played) {
   const L = Math.min(line.length, played.length);
   for (let i = 0; i < L; i++) {
-    if (line[i].from !== played[i].from || line[i].to !== played[i].to) return false;
+    if (line[i].str.replace(/[x×]/g,':') !== moveToString(played[i]).replace(/[x×]/g,':')) return false;
   }
   return true;
 }
@@ -55,6 +63,7 @@ function render(history) {
   let n = history.current;
   while (n && n.move) { played.unshift(n.move); n = n.parent; }
   currentList = [];
+  if(n?.state&&stateToFEN(n.state)!==stateToFEN(initialState())){if(cnt)cnt.textContent='0';body.innerHTML='<div class="lib-empty">Название дебюта определяется от начальной позиции</div>';return;}
   if (!played.length) {
     if (cnt) cnt.textContent = '0';
     body.innerHTML = '<div class="lib-empty">Сделайте ход — покажу подходящие дебюты</div>';

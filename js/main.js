@@ -27,6 +27,7 @@ import { saveSetupSVG } from './export.js';
 import { initLibraryUI, getLibraryStats } from './library.js';
 import { initSettings, getPanelPrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
 import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
+import {initializeEngineBook,loadedEngineBook} from './engine-book.js';
 import { initArchiveUI } from './archive-ui.js';
 import { initGamesDBUI, addCurrentToDb, getGamesDbStats } from './gamesdb.js';
 import { analysisPrefs } from './analysis-options.js';
@@ -1079,7 +1080,8 @@ function decorateGrade(g,before,move){
  let grade={...g,playedSan:played};
  if(['best','good'].includes(g.type)){
    const book=getOpeningBook().get(stateToFEN(before))||[];
-   if(book.some(m=>normalizedMove(m.str)===normalizedMove(played)))grade={...grade,...QUALITY.book,type:'book'};
+   const engineRows=loadedEngineBook()?.lookup(before)||[];
+   if(book.some(m=>normalizedMove(m.str)===normalizedMove(played))||engineRows.some(m=>normalizedMove(m.san)===normalizedMove(played)))grade={...grade,...QUALITY.book,type:'book'};
  }
  return grade;
 }
@@ -1126,7 +1128,7 @@ function onAi(e){
 function scheduleAnalysis(force=false){
   if(selectedAnalysis?.node!==history.current)selectedAnalysis=null;
   clearTimeout(aiTimer);aiSeq++;stopSearch();
-  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.stats=[];lastAi.masters=[];lastAi.refining=false;lastAi.percent=0;drawAiArrow();
+  lastAi.result=null;lastAi.grade=null;lastAi.fen=null;lastAi.position=null;lastAi.book=[];lastAi.engineBook=[];lastAi.stats=[];lastAi.masters=[];lastAi.refining=false;lastAi.percent=0;drawAiArrow();
   const opts=analysisPrefs(loadPrefs());
   const ok=optionKey(opts);
   const evalChanged=lastEvalModel!==null&&lastEvalModel!==opts.evalModel;
@@ -1154,6 +1156,7 @@ function scheduleAnalysis(force=false){
   if(opts.knowledge){
     try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[];}catch(e){console.warn('Статистика:',e);}
     const statsId=aiSeq;
+    initializeEngineBook().then(book=>{if(statsId!==aiSeq)return;lastAi.engineBook=book.lookup(state);if(lastAi.result)renderAnalysis();}).catch(()=>{});
     Promise.all([getLibraryStats(fen).catch(()=>[]),getGamesDbStats(fen).catch(()=>[])]).then(async ([base,personal])=>{
       const personalIds=[...new Set(personal.flatMap(g=>(g.records||[]).map(x=>x.id)))];
       const ids=new Set(personalIds.length?await rdgRequest('has',{ids:personalIds,passive:true}):[]),unique=[];
@@ -1219,12 +1222,14 @@ function renderAnalysis() {
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
   const mb = (lastAi.book || []).find((b) => b.from === l.move.from && b.to === l.move.to);
+  const eb=(lastAi.engineBook||[]).find(b=>normalizedMove(b.san)===normalizedMove(l.san));
   const records = [...lastAi.stats.filter(s=>normalizedMove(s.mv||'')===normalizedMove(l.san)),
     ...lastAi.masters.filter(s=>s.move===normalizedMove(l.san))];
   const ms=records.reduce((a,s)=>{for(const k of ['total','w','d','l','unknown'])a[k]+=s[k]||0;return a;},{total:0,w:0,d:0,l:0,unknown:0});
   const known=ms.w+ms.d+ms.l;
   const guarantee=l.fact?.verified&&l.fact.wdl!==null?'<span class="ai-badge stat">Подтверждено</span>':Math.abs(l.scoreWhite)>90000?'<span class="ai-badge stat">Поиск, не доказано</span>':'';
   const badges=guarantee+(mb ? `<span class="ai-badge book" title="Дебют: ${esc(mb.name)}">${esc(mb.name)}</span>` : '') +
+    (eb ? `<span class="ai-badge book" title="Книга движка: ${eb.games} партий (${eb.wins}–${eb.draws}–${eb.losses}), с точки зрения ходящей стороны">Книга ${eb.games}·${Math.round((eb.wins+.5*eb.draws)/eb.games*100)}%</span>` : '') +
     (ms.total ? `<span class="ai-badge stat" title="В базах: ${ms.total} записей (${ms.w}–${ms.d}–${ms.l}; ? ${ms.unknown})">${ms.total}·${known?Math.round((ms.w+0.5*ms.d)/known*100)+'%':'—'}</span>` : '');
   const chosen=selectedAnalysisSan()===l.san;
   return `<div class="ai-line${chosen?' preview-selected':''}" data-ai="${i}" title="Показать вариант ${esc(l.san)}">` +
@@ -1334,7 +1339,7 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
   document.documentElement.dataset.board = BOARD_IDS.includes(prefs.board) ? prefs.board : 'classic';
 
   masterUI=initMasterUI({onUpdate:()=>{libraryUI?.refresh();archiveUI?.refresh();scheduleAnalysis();}});
-  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:whenOpeningBookReady,onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
+  reviewUI=initGameReview({history,getOptions:()=>analysisPrefs(loadPrefs()),stopLive:stopLiveForReview,decorateGrade,beforeRun:()=>Promise.all([whenOpeningBookReady(),initializeEngineBook().catch(()=>null)]),onUpdate:()=>scheduleAnalysis(),onSelect:n=>{arrowSource='review';history.goToNode(n);},onBoardUpdate:()=>{updateReviewBlocking();drawAiArrow();},onAlternative:(node,pv)=>{try{const r=history.addAnalysisLine(node,pv,{preserveRecordedTail:true});if(!r.alternative){history.goToNode(node);showToast('Продолжение уже совпадает с записью партии');return;}openPanel('notation-panel');showToast(r.changed?(r.analysisTail?'Аналитическое продолжение добавлено':'Вариант добавлен в нотацию'):'Вариант уже есть в нотации');}catch(e){showToast(e.message,'error');}},onExamples:(n,move)=>{history.goToNode(n);openPanel('library-panel');libraryUI?.showMove(move);}});
   // The worker and verified bases start only when analysis is requested.
   bindThemePickers();
   initSettings();

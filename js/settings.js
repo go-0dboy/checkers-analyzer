@@ -116,7 +116,7 @@ export function initSettings() {
   });
   
 
-  const PREF_DEFAULTS = { showCoordinates:true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiGrade:true, aiClassicEval:false };
+  const PREF_DEFAULTS = { showCoordinates:true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiOpeningBook:true, aiGrade:true, aiClassicEval:false };
   modal.querySelectorAll('input[data-pref]').forEach((cb) => cb.addEventListener('change', () => {
     savePrefs({ [cb.dataset.pref]: cb.checked });
     document.dispatchEvent(new CustomEvent('app:settings'));

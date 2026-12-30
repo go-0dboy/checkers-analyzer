@@ -36,6 +36,14 @@ assert len(compact)==18411520 and hashlib.sha256(compact).hexdigest()=="58555bff
 (out / "data/rd-tb-4.pack").write_bytes(compact)
 (out / "data/rd-tb-4.gz").unlink()
 del raw,compact
+# Browser downloads compressed book; old Android WebView serves verified raw bytes.
+book_manifest=json.loads((root / 'data/rd-book.json').read_text())
+book_gz=(root / 'data/rd-book.gz').read_bytes()
+assert hashlib.sha256(book_gz).hexdigest()==book_manifest['gzipSHA256']
+book_raw=gzip.decompress(book_gz)
+assert len(book_raw)==book_manifest['bytes'] and hashlib.sha256(book_raw).hexdigest()==book_manifest['sha256']
+(out / 'data/rd-book.gz').write_bytes(book_raw)
+del book_raw,book_gz
 # R39: only the source RDG2 is packaged; the worker builds the index on demand.
 old=out/"data"/"games.json"
 if old.exists(): old.unlink()

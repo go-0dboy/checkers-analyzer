@@ -5,6 +5,7 @@ import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove, stabilizeGrade } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
+import {bookEligible,trustedBookChoice,checkedBookChoice} from './engine-book.js';
 import {detectCombinations} from './combination.js';
 import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
@@ -206,7 +207,7 @@ export async function analyzeProgressively(state,opts={},onProgress=null,onParti
 export function analyze(state,opts={},_extra=null,onProgress=null){
   const result=fullAnalysis(state,opts,true,onProgress);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
 }
-export function analyzeBot(state,options={},onProgress=null){
+export function analyzeBot(state,options={},onProgress=null,book=null,random=Math.random){
  const opts=normalizeAnalysisOptions(options),start=performance.now(),p=toPosition(state),sign=state.turn==='w'?1:-1,root=legalPairs(state);
  if(root.length&&rd.popcount(p.allPieces())<=4&&!getGameStatus(state).over){
   const direct=admissibleTablebase(state,verifiedTablebase.probeScore(p));
@@ -221,6 +222,25 @@ export function analyzeBot(state,options={},onProgress=null){
    const result={turn:state.turn,engine:'Russian Draughts JS 0.4.2',evaluator:opts.evalModel==='rdg'?'rdg-hce-experimental':'strategic',hashMb:opts.hashMb,rootCount:root.length,source:'tablebase',botTablebase:true,exact:known.length===root.length,over:false,scoreWhite:picked.scoreWhite,fact,directFact:direct?fact:null,lines:[picked],allLines:list,depth:0,nodes:0,tbHits:known.filter(x=>x.tb).length,timeMs:performance.now()-start};
    onProgress?.({nodes:0,depth:0,percent:100});return result;
   }
+ }
+ if(book&&options.openingBook!==false&&bookEligible(state)&&root.length>1&&!getGameStatus(state).over){
+   const rows=book.lookup(state);
+   if(rows.length){
+     const value=(picked,guard=null)=>{
+       const line=guard?.allLines.find(l=>l.san===picked.san)||{move:picked.move,san:picked.san,pv:picked.san,scoreWhite:null,fact:{wdl:null,source:'book',verified:false,plies:null}};
+       const result={...guard,turn:state.turn,engine:'Russian Draughts JS 0.4.2',source:'book',botBook:true,bookGuarded:!!guard,bookStats:{games:picked.games,wins:picked.wins,draws:picked.draws,losses:picked.losses},exact:false,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:guard?.allLines||[line],rootCount:root.length,depth:guard?.depth||0,nodes:guard?.nodes||0,tbHits:guard?.tbHits||0,timeMs:performance.now()-start};
+       onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
+     };
+     const trusted=trustedBookChoice(state,rows,random);if(trusted)return value(trusted);
+     if(opts.depth>=5&&opts.timeMs>=80){
+       const guard=fullAnalysis(state,{...opts,depth:Math.min(8,opts.depth),timeMs:Math.min(180,opts.timeMs)},false,null);
+       const picked=checkedBookChoice(state,rows,guard,random);if(picked)return value(picked,guard);
+       const remaining=Math.floor(opts.timeMs-(performance.now()-start));
+       if((guard.depth||guard.exact)&&remaining<25){onProgress?.({nodes:guard.nodes,depth:guard.depth,percent:100});return guard;}
+       if(remaining>0){const searched=analyze(state,{...opts,timeMs:remaining},null,onProgress);return {...searched,nodes:searched.nodes+guard.nodes,timeMs:performance.now()-start};}
+       onProgress?.({nodes:guard.nodes,depth:guard.depth,percent:100});return guard;
+     }
+   }
  }
  return analyze(state,opts,null,onProgress);
 }
