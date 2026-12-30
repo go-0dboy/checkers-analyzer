@@ -298,7 +298,7 @@ export function initGameReview({history,getOptions,stopLive,decorateGrade,onUpda
        for(const suffix of (m===mode?[':r22',':r17',':r16',':r9','']:[':r22',':r18',':r17',':r16',':r9',''])){
          const oldKey=await reviewKey(nodes,optsFor(m),m+suffix);
          let keyFor=oldKey,old=(await idbGet('kv',keyFor).catch(()=>null))?.value;
-         if(!old){keyFor=await reviewKey(nodes,optsFor(m),m+suffix,true);old=(await idbGet('kv',keyFor).catch(()=>null))?.value;}
+         // Never use reports calculated with the incorrect R19–R33 capture rule.
          if(!old)continue;
          let found=null;
          if(suffix&&old.length===nodes.length)found=(await Promise.all(rows.map((_,i)=>idbGet('kv',keyFor+':'+i)))).map(x=>x?.value||null);

@@ -22,10 +22,10 @@ try {
   // still uses the original MoveList; only the UI supplies a different sink.
   const movegen=join(work,'movegen.js');
   const moveSource=await readFile(movegen,'utf8');
-  // Keep the proven R19 capture semantics matching the rebuilt tablebases.
-  const oldLanding=moveSource.slice(moveSource.indexOf('        // If at least one landing square'),moveSource.indexOf('        while (lb !== 0)'));
-  if(!oldLanding.includes('let lb = continuingLand || land;'))throw new Error('Unexpected upstream capture code');
-  await writeFile(movegen,moveSource.replace(oldLanding,'        let lb = land;\n')+`
+  // Preserve upstream mandatory continuation behind the same captured piece.
+  // R19 incorrectly removed this rule; both UI and search must keep it.
+  if(!moveSource.includes('let lb = continuingLand || land;'))throw new Error('Unexpected upstream capture code');
+  await writeFile(movegen,moveSource+`
 module.exports.generateAllRoutes=function(board,color){
   const routes=[];
   generateAllMoves(board,color,{
@@ -69,5 +69,5 @@ const {popcount,lsb}=require('./bitboard.js');
 module.exports={...types,...moves,Position,Searcher,parsePosition,formatPosition,move64ToString,popcount,lsb,createStrategicEvaluator,createDefaultEvaluator:()=>createStrategicEvaluator(model)};
 `);
   const license=await readFile(join(work,'LICENSE'),'utf8');
-  await build({absWorkingDir:work,entryPoints:['browser-entry.js'],bundle:true,format:'esm',platform:'browser',target:'es2020',outfile:resolve('js/vendor/rd-engine.js'),legalComments:'none',minify:true,banner:{js:'/*! russian_draughts_engine v0.4.2 + ru64 rules rev3 + R33 adjudication, '+revision+'\n'+license+'\n*/'}});
+  await build({absWorkingDir:work,entryPoints:['browser-entry.js'],bundle:true,format:'esm',platform:'browser',target:'es2020',outfile:resolve('js/vendor/rd-engine.js'),legalComments:'none',minify:true,banner:{js:'/*! russian_draughts_engine v0.4.2 + ru64 mandatory continuation rev2 + R33 adjudication, '+revision+'\n'+license+'\n*/'}});
 } finally { await rm(work,{recursive:true,force:true}); }

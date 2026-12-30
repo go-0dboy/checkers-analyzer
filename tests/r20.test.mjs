@@ -16,9 +16,9 @@ test('R20 default and RDG evaluation share one engine and cannot share caches',(
  assert.deepEqual(again.lines.map(x=>[x.san,x.scoreWhite]),baseline.lines.map(x=>[x.san,x.scoreWhite]));
  for(const line of candidate.lines){let p=s; for(const san of line.pv.split(' ')){const m=getLegalMoves(p).find(x=>moveToString(x)===san);assert(m,san);p=makeMove(p,m);}}
 });
-test('R20 corrected rule keeps all legal king landings',()=>{
+test('R34 promoted king cannot stop where an available continuation would be lost',()=>{
  const s=fenToState('w:W12,17,20-23,28,30-32:B2,4-5,7-8,13,15');
- assert.deepEqual(new Set(getLegalMoves(s).map(moveToString)),new Set(['h6:f8:c5','h6:f8:d6:f4','h6:f8:d6:g3']));
+ assert.deepEqual(new Set(getLegalMoves(s).map(moveToString)),new Set(['h6:f8:d6:f4','h6:f8:d6:g3']));
 });
 test('R20 truncated recorded combination is a possibility, not realized',()=>{
  const root=fenToState('b:W10-11,17-18,22:B9,12-13');const nodes=[{state:root}];

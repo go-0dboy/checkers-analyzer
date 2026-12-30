@@ -1354,6 +1354,7 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
       }
       if(saved.tab)$('#side-right').dataset.activeTab=saved.tab;
       history.goToNode(cursor);sync();syncMetaPanel();
+      if(saved.recoveredMoves)showToast('Восстановлены допустимые ходы. Ошибочное продолжение старой версии сохранено в резервной копии.','error',9000);
     }else{const legacy=localStorage.getItem(LEGACY_RESEARCH_GAME);if(legacy&&history.isEmpty){loadPDNText(legacy,{restore:true});localStorage.removeItem(LEGACY_RESEARCH_GAME);}}
     sessionReady=true;checkpoint();
   }catch(e){showToast('Не удалось восстановить черновик: '+e.message,'error',7000);sessionReady=false;}

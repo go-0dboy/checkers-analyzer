@@ -186,7 +186,7 @@ export async function forLibraryPosition(fen,visit){
 export async function clearReviewCache(){
  const db=await idb();return new Promise((resolve,reject)=>{
    const tx=db.transaction('kv','readwrite'),store=tx.objectStore('kv'),q=store.openCursor();let removed=0;
-   q.onsuccess=()=>{const c=q.result;if(c){if(typeof c.key==='string'&&c.key.startsWith('rd042-rules3-')){c.delete();removed++;}c.continue();}};
+   q.onsuccess=()=>{const c=q.result;if(c){if(typeof c.key==='string'&&c.key.startsWith('rd042-rules2-')){c.delete();removed++;}c.continue();}};
    tx.oncomplete=()=>resolve(removed);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
  });
 }
