@@ -1129,3 +1129,6 @@ body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame
   .bottom-tabs [data-tab="library-panel"]{flex:1.4 1 0}
   .bottom-tabs [data-tab="notation-panel"]{flex:1.08 1 0}
 }
+
+/* Replacement confirmation stays above the PDN editor. */
+#replace-modal{z-index:110}

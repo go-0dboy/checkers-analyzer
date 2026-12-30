@@ -13,7 +13,11 @@ try{
    try{const path=resolve(root,'.'+u.pathname);assert(path.startsWith(root+'/'));await r.fulfill({status:200,body:await readFile(path),headers:{'content-type':mime[extname(path)]||'application/octet-stream'}});}catch{await r.fulfill({status:404,body:'Not found'});}
   });
   const p=await context.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
-  await p.addInitScript(()=>{localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',board:'ocean',analysisOn:false,orientFix:3}));window.CheckersAndroid={ready(){window.ready=true;},startupError(e){window.err=e;},paste(){return '';}};});
+  await p.addInitScript(()=>{
+  // Direct replacement now prompts before discarding existing moves. This
+  // fixture accepts only direct file/paste/setup replacements, not library/base dialogs.
+  setInterval(()=>{const m=document.getElementById('replace-modal'),t=document.getElementById('replace-title')?.textContent||'';if(m&&!m.hidden&&(/из (файла|буфера обмена|текста PDN)/.test(t)||t==='Применить новую позицию?'))document.getElementById('replace-accept')?.click();},30);
+localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',board:'ocean',analysisOn:false,orientFix:3}));window.CheckersAndroid={ready(){window.ready=true;},startupError(e){window.err=e;},paste(){return '';}};});
   await p.goto('https://appassets.androidplatform.net/index.html');await p.waitForFunction(()=>window.ready===true);
   const check=async(expected)=>{
     const result=await p.evaluate(()=>{

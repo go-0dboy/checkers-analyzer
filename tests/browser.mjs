@@ -15,6 +15,10 @@ try{
  const page=await ctx.newPage(),errors=[];
  page.on('pageerror',e=>{errors.push(e.message);console.log('pageerror:',e.message)});page.on('requestfailed',r=>console.log('requestfailed:',r.url(),r.failure()));page.on('console',m=>{if(m.type()==='error')console.log('console:',m.text());});
  await page.addInitScript(()=>{
+  // Direct replacement now prompts before discarding existing moves. This
+  // fixture accepts only direct file/paste/setup replacements, not library/base dialogs.
+  setInterval(()=>{const m=document.getElementById('replace-modal'),t=document.getElementById('replace-title')?.textContent||'';if(m&&!m.hidden&&(/из (файла|буфера обмена|текста PDN)/.test(t)||t==='Применить новую позицию?'))document.getElementById('replace-accept')?.click();},30);
+
    localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:true,analysisDepth:4,aiTime:300,aiArrow:true,aiKnowledge:true,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
    window.searchRequests=0;window.reviewRequests=0;const original=Worker.prototype.postMessage;
    Worker.prototype.postMessage=function(m,...rest){if(m?.type==='analyze')window.searchRequests++;if(m?.type==='review')window.reviewRequests++;return original.call(this,m,...rest);};
@@ -149,7 +153,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v33-branch-r32');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v34-branch-r33');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

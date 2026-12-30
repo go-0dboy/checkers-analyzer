@@ -40,7 +40,7 @@ export const pieceChar = (color, king) => (king ? color.toUpperCase() : color);
  * @param {string} turn WHITE | BLACK
  */
 export function createState(board, turn = WHITE) {
-  return { board: board.slice(), turn, plies: turn === WHITE ? 0 : 1, reversiblePly:0 };
+  return { board: board.slice(), turn, plies: turn === WHITE ? 0 : 1, reversiblePly:0, repetitionKeys:[] };
 }
 
 /** Стандартная начальная расстановка. */
@@ -59,7 +59,7 @@ export function initialState() {
 
 /** Поверхностная копия состояния (доска клонируется). */
 export function cloneState(state) {
-  return { board: state.board.slice(), turn: state.turn, plies: state.plies || 0, reversiblePly:state.reversiblePly||0 };
+  return { board: state.board.slice(), turn: state.turn, plies: state.plies || 0, reversiblePly:state.reversiblePly||0,repetitionKeys:(state.repetitionKeys||[]).map(k=>k.slice()) };
 }
 
 const squares=rd.SQUARE_NAMES.map(nameToIdx);
@@ -78,13 +78,19 @@ function fillPosition(p,state) {
   }
   p.setSideToMove(state.turn==='w'?rd.WHITE:rd.BLACK);
   p.reversiblePly=Math.max(0,Math.min(65535,Number(state.reversiblePly)||0));
+  // Only reversible ancestry matters. Import keys into the pinned engine's
+  // history; undo never crosses the root. FEN without ancestry remains unknown.
+  const past=(state.repetitionKeys||[]).slice(-Math.min(30,p.reversiblePly));
+  p._historyPly=p.reversiblePly?past.length:0;
+  for(let i=0;i<p._historyPly;i++){p._histKey[i]=past[i][0];p._histKeyHi[i]=past[i][1];}
   return p;
 }
 export function toPosition(state){return fillPosition(new rd.Position(),state);}
 export function fromPosition(p){
   const board=new Array(64).fill(null);
   for(let i=0;i<32;i++)board[squares[i]]=pieces[p.getPiece(i)];
-  return {board,turn:p.sideToMove===rd.WHITE?'w':'b',plies:0,reversiblePly:p.reversiblePly};
+  const repetitionKeys=[];for(let i=Math.max(0,p._historyPly-Math.min(30,p.reversiblePly));i<p._historyPly;i++)repetitionKeys.push([p._histKey[i]>>>0,p._histKeyHi[i]>>>0]);
+  return {board,turn:p.sideToMove===rd.WHITE?'w':'b',plies:0,reversiblePly:p.reversiblePly,repetitionKeys};
 }
 export function encode(state,move){
   return rd.encodeMove64(reverse[move.from],reverse[move.to],move.isCapture,
@@ -118,12 +124,13 @@ export function makeMove(state,move){
  * Даже две дамки могут иметь немедленное обязательное взятие;
  * оценка окончания принадлежит поиску/проверенной базе, а не счётчику фигур.
  * NOTE: модель 30 обратимых полуходов согласована с движком;
- *       трёхкратное повторение и специальные правила окончаний НЕ реализованы (см. docs/TECHNICAL.md, «Известные ограничения»).
+ *       специальные правила окончаний НЕ реализованы (см. docs/TECHNICAL.md, «Известные ограничения»).
  */
 export function getGameStatus(state) {
   if (getLegalMoves(state).length === 0) {
     return { over: true, winner: opposite(state.turn), reason: 'сторона, которой ходить, не имеет легальных ходов' };
   }
+  if ((state.reversiblePly||0)>=8&&scratch.isRepetition(3)) return {over:true,winner:null,reason:'Троекратное повторение позиции'};
   if ((state.reversiblePly||0)>=30) return {over:true,winner:null,reason:'ничья по счётчику 30 обратимых полуходов'};
   return { over: false, winner: null, reason: null };
 }
@@ -182,32 +189,31 @@ export function stateToFEN(state) {
  * и слитный цвет секции («W13,…»). Пустые секции и «?» пропускаются.
  */
 export function fenToState(fen) {
-  const parts = String(fen).trim().split(':');
-  if (parts.length < 2) throw new Error('Некорректный FEN: ожидается формат «сторона:W…:B…»');
-  const turn = parts[0].trim().toLowerCase() === 'b' ? BLACK : WHITE;
-  const board = new Array(SIZE * SIZE).fill(null);
-  const put = (body, color) => {
-    for (const raw of body.split(',')) {
-      const token = raw.replace(/[^0-9Kk-]/g, ''); // чистим точку/пробелы
-      if (!token) continue;
-      const m = /^(K)?(\d+)(?:-(\d+))?$/.exec(token);
-      if (!m) throw new Error(`Некорректный FEN-токен: «${raw}»`);
-      const king = Boolean(m[1]);
-      const from = parseInt(m[2], 10);
-      const to = m[3] ? parseInt(m[3], 10) : from;
-      if (from < 1 || to > 32 || from > to) throw new Error(`Номер клетки вне диапазона 1–32: «${raw}»`);
-      for (let n = from; n <= to; n++) board[FEN_TO_IDX[n]] = pieceChar(color, king);
+  const parts=String(fen).trim().replace(/\.\s*$/,'').split(':').map(s=>s.trim());
+  if(parts.length!==3||!/^([wb])$/i.test(parts[0]))throw Error('Некорректный FEN: ожидается сторона W/B и две секции W/B');
+  const turn=parts[0].toLowerCase(),board=new Array(64).fill(null),seen=new Set();
+  const put=(body,color)=>{
+    if(!body.trim())return;
+    for(const raw of body.split(',')){
+      const m=/^(K)?\s*(\d+)\s*(?:-\s*(\d+))?$/i.exec(raw.trim());
+      if(!m)throw Error('Некорректный FEN-токен: «'+raw+'»');
+      const king=!!m[1],from=Number(m[2]),to=m[3]?Number(m[3]):from;
+      if(from<1||to>32||from>to)throw Error('Номер клетки вне диапазона 1–32: «'+raw+'»');
+      for(let n=from;n<=to;n++){
+        const sq=FEN_TO_IDX[n];
+        if(board[sq])throw Error('Повтор или пересечение цветов на клетке '+n);
+        if(!king&&(color==='w'?rankOf(sq)===7:rankOf(sq)===0))throw Error('Простая шашка на поле превращения: '+n);
+        board[sq]=pieceChar(color,king);
+      }
     }
   };
-  for (let i = 1; i < parts.length; i++) {
-    const sec = parts[i].trim();
-    if (!sec) continue;
-    const c = sec[0].toLowerCase();
-    if (c !== 'w' && c !== 'b') continue; // '?' и прочее — пропускаем
-    put(sec.slice(1), c === 'w' ? WHITE : BLACK);
+  for(const sec of parts.slice(1)){
+    const c=sec[0]?.toLowerCase();
+    if(!['w','b'].includes(c)||seen.has(c))throw Error('Нужны отдельные секции W и B без повторов');
+    seen.add(c);put(sec.slice(1),c);
   }
-  if (['w','b'].some(c=>board.filter(p=>p&&colorOf(p)===c).length>12)) throw new Error('На доске не может быть больше 12 шашек одного цвета');
-  return createState(board, turn);
+  if(['w','b'].some(c=>board.filter(p=>p&&colorOf(p)===c).length>12))throw Error('На доске не может быть больше 12 шашек одного цвета');
+  return createState(board,turn);
 }
 
 /* ── разделитель взятия по GameType (PDN 3.0, §11) ───────────────── */

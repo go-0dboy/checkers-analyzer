@@ -27,6 +27,7 @@ import {
   initialState, makeMove, findMoves, nameToIdx, pdnSquareToIdx, encode,
   moveToString, stateToFEN, fenToState, getGameStatus, sepForGameType, setCaptureSep,
 } from './rules.js';
+import {splitPDNGames} from './pdn-stream.js';
 
 // Токены: комментарий целиком; номер хода сохраняет value.
 const TOKEN_RE = /\{[^}]*\}|\(|\)|1\/2-1\/2|\d{1,2}(?:[x:×-]\d{1,2})+|\*|\d+\.+|(?:!!|\?\?|!\?|\?!|[!?])|[a-h][1-8](?:[x:×-][a-h][1-8])+/gi;
@@ -52,12 +53,12 @@ function tokenize(text) {
   return tokens;
 }
 
-function resolveMove(state, names, raw) {
+function resolveMove(state, names, raw, strict=false) {
   const path=names.map(n=>/^\d+$/.test(n)?pdnSquareToIdx(n):nameToIdx(n));
   const bad = names.find((_, k) => path[k] < 0);
   if (bad) throw new Error(`Неизвестная клетка «${bad}» в ходе «${raw}»`);
   const from = path[0], to = path[path.length - 1];
-  const candidates = findMoves(state, from, to);
+  const candidates = findMoves(state, from, to).filter(m=>!strict||m.isCapture===/[x:×]/i.test(raw));
   if (candidates.length === 0) throw new Error(`Ход «${raw}» недопустим в этой позиции`);
   let matches=candidates;
   if(path.length>2){
@@ -119,13 +120,14 @@ function chooseVariationBase(tokens, start, cur, lastNode, lastHome, container, 
   return { base: cand[0][0], cont: cand[0][1] };
 }
 
-function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes) {
+function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes,strict=false,warnings=[]) {
+  if(depth>100)throw Error('Слишком глубокая вложенность вариантов');
   let cur = state, lastNode = null, lastHome = container, result = null, pendingBefore = [], numbered = false;
   while (pos.i < tokens.length) {
     const t = tokens[pos.i];
     switch (t.type) {
-      case 'number': numbered=true; pos.i++; break;
-      case 'result': result = t.value; pos.i++; break;
+      case 'number': if(result!==null&&strict)throw Error('Ходы после результата');numbered=true;pos.i++;break;
+      case 'result': if(result!==null){if(strict)throw Error('Повторный результат партии');warnings.push('Повторный результат партии');}result=t.value;pos.i++;break;
       case 'close':
         if (depth === 0) throw new Error('Лишняя закрывающая скобка «)» в тексте партии');
         return { state: cur, result };
@@ -139,19 +141,21 @@ function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes)
           pos.i++;
         break;
       case 'open': {
-        if (!lastNode) { skipped.push({ raw: '(вариация без хода)', depth }); skipVariation(tokens, pos); break; }
+        if(result!==null&&strict)throw Error('Вариант после результата');
+        if (!lastNode) { if(strict)throw Error('Вариация без предшествующего хода');skipped.push({ raw: '(вариация без хода)', depth }); skipVariation(tokens, pos); break; }
         const { base, cont } = chooseVariationBase(tokens, pos.i + 1, cur, lastNode, lastHome, container, lineNodes);
         pos.i++;
-        const sub = parseSequence(tokens, pos, base, cont, depth + 1, skipped, []);
+        const sub = parseSequence(tokens, pos, base, cont, depth + 1, skipped, [],strict,warnings);
         if (tokens[pos.i]?.type !== 'close') throw new Error('Вариация не закрыта скобкой «)»');
         pos.i++;
         // A variation result is not the main-line game result.
         break;
       }
       case 'move': {
+        if(result!==null){if(strict)throw Error('Ход после результата: '+t.raw);warnings.push('Ход после результата: '+t.raw);}
         let move;
-        try { move = resolveMove(cur, t.squares, t.raw); }
-        catch { skipped.push({ raw: t.raw, depth }); pos.i++; continue; }
+        try { move = resolveMove(cur, t.squares, t.raw,strict); }
+        catch(e) {if(strict)throw e;skipped.push({raw:t.raw,depth});pos.i++;continue;}
         const next = makeMove(cur, move);
         const node = { move, state: next, before: cur, children: [], commentsBefore: pendingBefore, commentsAfter: [] };
         pendingBefore = []; numbered=false;
@@ -166,7 +170,7 @@ function parseSequence(tokens, pos, state, container, depth, skipped, lineNodes)
   return { state: cur, result };
 }
 
-export function parsePDN(text) {
+export function parsePDN(text,{strict=false}={}) {
   if (!text || !text.trim()) throw new Error('Пустой текст PDN');
   const headers = {};
   // Tags are header records, not arbitrary bracketed text inside annotations.
@@ -178,6 +182,8 @@ export function parsePDN(text) {
   const moveText=text.slice(offset)
     .replace(/\{[^}]*\}|;[^\n]*|\$\d+|%[^\n]*/g, m=>m[0]==='{'?m:' ');
   const tokens = tokenize(moveText);
+  if(headers.GameType&&!/^25(?:,|$)/.test(headers.GameType))throw Error('Поддерживаются только русские шашки (GameType 25)');
+  if(headers.Result&&!RESULT_RE.test(headers.Result))throw Error('Некорректный тег Result');
 
   let rootState;
   if (headers.FEN) {
@@ -190,9 +196,14 @@ export function parsePDN(text) {
   const tree = [];
   const skipped = [];
   const pos = { i: 0 };
-  const parsed = parseSequence(tokens, pos, rootState, tree, 0, skipped, []);
+  const warnings=[];
+  const parsed = parseSequence(tokens,pos,rootState,tree,0,skipped,[],strict,warnings);
+  if(headers.Result&&parsed.result&&headers.Result!==parsed.result){
+    const canonical=r=>r==='2-0'?'1-0':r==='0-2'?'0-1':r==='1-1'?'1/2-1/2':r;
+    if(canonical(headers.Result)!==canonical(parsed.result)){if(strict)throw Error('Результат в теге и записи партии не совпадает');warnings.push('Результат в теге и записи не совпадает');}
+  }
   if (tree.length === 0 && Object.keys(headers).length === 0) throw new Error('В тексте не найдено ни тегов, ни ходов');
-  return { headers, result: parsed.result ?? headers.Result ?? null, rootState, tree, skipped };
+  return { headers, result: parsed.result ?? headers.Result ?? null, rootState, tree, skipped,warnings };
 }
 
 /**
@@ -202,29 +213,12 @@ export function parsePDN(text) {
  */
 export function parsePDNBatch(text) {
   if (!text || !text.trim()) throw new Error('Пустой текст PDN');
-  const lines = text.split(/\r?\n/);
-  const isTagLine = (l) => /^\s*\[/.test(l);
-  const isMoveLine = (l) => /[a-h][1-8]\s*[x:×-]\s*[a-h][1-8]/i.test(l) || /\b\d{1,2}[x:×-]\d{1,2}\b/.test(l) || /^\s*\d+\./.test(l);
-
-  const chunks = [];
-  let cur = [];
-  let seenMove = false;
-  for (const line of lines) {
-    if (isTagLine(line) && seenMove) {
-      if (cur.length) chunks.push(cur.join('\n'));
-      cur = [line];
-      seenMove = false;
-    } else {
-      cur.push(line);
-      if (!isTagLine(line) && isMoveLine(line)) seenMove = true;
-    }
-  }
-  if (cur.length && cur.some((l) => l.trim())) chunks.push(cur.join('\n'));
-
+  const chunks=splitPDNGames(text);
   const games = [];
   for (const chunk of chunks) {
     try {
-      const parsed = parsePDN(chunk);
+      const parsed = parsePDN(chunk,{strict:true});
+      if(parsed.headers.XRecovered){games.push({error:'Восстановленная запись не включается в статистику',chunk});continue;}
       if (!parsed.tree.length) { games.push({ error: 'Партия без ходов', chunk }); continue; }
 
       let hasComments = false;
@@ -232,7 +226,7 @@ export function parsePDNBatch(text) {
       parsed.tree.forEach(cc);
       if (hasComments) { games.push({ error: 'Партия содержит комментарии', chunk }); continue; }
 
-      let hasVariations = false;
+      let hasVariations = parsed.tree.length>1;
       const cv = (n) => { if (n.children.length > 1) hasVariations = true; n.children.forEach(cv); };
       parsed.tree.forEach(cv);
       if (hasVariations) { games.push({ error: 'Партия содержит ветвления', chunk }); continue; }

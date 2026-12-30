@@ -3,12 +3,12 @@
  * Обновления кода применяются при обычной перезагрузке; bump CACHE чистит старое.
  * Только ресурсы версии нового движка.
  */
-const CACHE = 'checkers-v33-branch-r32';
+const CACHE = 'checkers-v34-branch-r33';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-maskable.svg',
   './js/bootstrap.js', './js/main.js', './js/rules.js', './js/board.js', './js/history.js', './js/pdn.js',
-  './js/storage.js', './js/themes.js', './js/toast.js', './js/export.js', './js/settings.js',
+  './js/storage.js', './js/working-session.js', './js/pdn-stream.js', './js/themes.js', './js/toast.js', './js/export.js', './js/settings.js',
   './js/library.js', './js/openings.js', './js/gamesdb.js', './js/idb.js',
   './js/ai.js', './js/models/rdg-eval.js', './js/verified-tablebase.js', './js/vendor/rd-engine.js', './data/rd-tb-123.gz', './data/rd-tb-4.gz', './js/ai-worker.js', './js/bot-game.js', './js/analysis-options.js', './js/analysis-cache.js', './js/move-quality.js', './js/review-facts.js', './js/game-review.js', './js/master-index.js', './js/master-ui.js', './js/master-import-worker.js',
   './data/games.json', './data/openings.json', './data/manifest.json',
@@ -16,10 +16,8 @@ const ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE).then(async (cache) => {
-      const results = await Promise.allSettled(ASSETS.map((url) => cache.add(url)));
-      const failed = results.filter((r) => r.status === 'rejected');
-      if (failed.length) console.warn('SW: некоторые файлы не закэшированы:', failed.length);
-      return self.skipWaiting();
+      try{await cache.addAll(ASSETS);return self.skipWaiting();}
+      catch(e){await caches.delete(CACHE);throw e;}
     })
   );
 });

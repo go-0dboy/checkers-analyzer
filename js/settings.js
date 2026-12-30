@@ -41,6 +41,7 @@ function applyTheme(id) { if (!THEME_IDS.includes(id)) return; document.document
 function applyBoard(id) { if (!BOARD_IDS.includes(id)) return; document.documentElement.dataset.board = id; savePrefs({ board: id }); updateBoardMenu(); document.dispatchEvent(new CustomEvent('app:board-style')); }
 
 export function initSettings() {
+  if(globalThis.CheckersAndroid)document.getElementById('gdb-autosave-setting')?.setAttribute('hidden','');
   const gear = document.getElementById('settings-toggle');
   const modal = document.getElementById('settings-modal');
   if (!gear || !modal) return;

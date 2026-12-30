@@ -19,9 +19,15 @@ export function factForLine(line){return line?.fact||scoreFact(line?.scoreWhite)
 // Proven wins take precedence over speculative scores. A root proved drawn
 // must recommend a confirmed draw if available; otherwise estimates remain
 // visible. The numeric score itself is never rewritten.
+export function scoreWithFact(f,score){
+ if(!f?.verified||f.wdl===null)return score;
+ if(f.wdl===0)return 0;
+ if(Math.sign(score)===f.wdl&&Math.abs(score)>90000)return score;
+ return f.wdl*(99000-(f.plies??0));
+}
 export function rankRecommendations(lines,sign,root=null){
- const guaranteed=l=>{const f=factForLine(l);return f.verified&&f.wdl*sign===1?2:root?.verified&&root.wdl===0&&f.verified&&f.wdl===0?1:0;};
- return [...lines].sort((a,b)=>{
+ const guaranteed=l=>{const f=factForLine(l);return !f.verified?0:f.wdl*sign===1?3:f.wdl*sign===-1?-1:root?.verified&&root.wdl===0?2:0;};
+ return lines.map(l=>({...l,scoreWhite:scoreWithFact(l.fact,l.scoreWhite)})).sort((a,b)=>{
    const rank=guaranteed(b)-guaranteed(a);if(rank)return rank;
    const x=factForLine(a),y=factForLine(b);
    if(x.verified&&y.verified&&x.wdl===y.wdl&&x.wdl&&x.plies!==null&&y.plies!==null)
@@ -57,16 +63,21 @@ export function rootOutcome(lines,sign,direct=null,complete=false){
 export function mergeAnalysisEvidence(preferred,other,sign){
  if(!preferred||!other)return preferred||other;
  const evidence=new Map();
- for(const l of [...(other.allLines||other.lines||[]),...(other.evidence||[])])if(l.fact?.verified)evidence.set(l.san,l);
+ for(const l of [...(other.allLines||other.lines||[]),...(other.evidence||[]),...(preferred.evidence||[])])if(l.fact?.verified)evidence.set(l.san,l);
  const raw=preferred.allLines||preferred.lines||[];
  const merged=raw.map(l=>{
-   const old=evidence.get(l.san),f=betterFact(l.fact,old?.fact);
+   const old=evidence.get(l.san),f=betterFact(l.fact,old?.fact);evidence.delete(l.san);
    return {...l,fact:f,...(f===old?.fact&&old?.pvEnd==='terminal'?{pv:old.pv,pvEnd:old.pvEnd}:{})};
  });
- const direct=betterFact(preferred.directFact,other.directFact),ranked=rankRecommendations(merged,sign,direct);
- const root=direct?.verified?direct:betterFact(betterFact(preferred.fact,other.fact),rootOutcome(ranked,sign,direct,preferred.exact));
- return {...preferred,directFact:direct,fact:root,scoreWhite:ranked[0]?.scoreWhite??preferred.scoreWhite,
-   lines:ranked.slice(0,preferred.lines?.length||1),...(preferred.allLines?{allLines:ranked}:{})};
+ const present=new Set(merged.map(l=>l.san));
+ for(const l of [...(preferred.evidence||[]),...evidence.values()])if(l.fact?.verified&&l.move&&!present.has(l.san)){merged.push(l);present.add(l.san);}
+ const direct=betterFact(preferred.directFact,other.directFact);
+ const rootHint=direct||betterFact(preferred.fact,other.fact);
+ const ranked=rankRecommendations(merged,sign,rootHint);
+ const complete=Number.isInteger(preferred.rootCount)&&ranked.length===preferred.rootCount;
+ const root=direct?.verified?direct:betterFact(betterFact(preferred.fact,other.fact),rootOutcome(ranked,sign,direct,complete||preferred.exact));
+ return {...preferred,directFact:direct,fact:root,scoreWhite:scoreWithFact(root,ranked[0]?.scoreWhite??preferred.scoreWhite),
+   lines:ranked.slice(0,preferred.lines?.length||1),evidence:ranked.filter(l=>l.fact?.verified),...(preferred.allLines?{allLines:ranked}:{})};
 }
 // The classification belongs to an episode and a decision, not a suffix
 // of alternating captures. Older certificates lack the required context.
@@ -247,11 +258,11 @@ export function proveWithin(state,winner,h,ctx,memo=new Map()){
  if(!spend(ctx))return null;
  const legal=getLegalMoves(state);
  if(!legal.length)return state.turn!==winner;
- if((state.reversiblePly||0)>=30)return false;
+ if((state.reversiblePly||0)>=30||state.reversiblePly>=8&&toPosition(state).isRepetition(3))return false;
  const tb=verifiedTablebase.probeScore(toPosition(state));
  if(tb)return (state.turn===winner?tb.wdl:-tb.wdl)===1&&tb.dtm<=h;
  if(h===0)return false;
- const key=stateToFEN(state)+'|'+(state.reversiblePly||0)+'|'+h;
+ const key=stateToFEN(state)+'|'+(state.reversiblePly||0)+'|'+(state.repetitionKeys||[]).map(k=>k.join('.')).join(',')+'|'+h;
  if(memo.has(key))return memo.get(key);
  const maximizing=state.turn===winner;
  let unknown=false;
@@ -270,7 +281,7 @@ function proofWitness(state,winner,h,ctx,memo){
    if(!spend(ctx))return null;
    const legal=getLegalMoves(s);
    if(!legal.length)return s.turn!==winner?pv:null;
-   if(!remaining||(s.reversiblePly||0)>=30)return null;
+   if(!remaining||(s.reversiblePly||0)>=30||s.reversiblePly>=8&&toPosition(s).isRepetition(3))return null;
    let chosen=null;
    if(s.turn===winner){
      for(let d=0;d<remaining&&!chosen;d++){

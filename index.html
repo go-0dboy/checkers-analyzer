@@ -374,6 +374,7 @@
       <textarea id="pdn-text" spellcheck="false" placeholder="[Event &quot;…&quot;]&#10;1. c3-d4 f6-g5 …"></textarea>
       <footer class="modal-foot">
         <button class="btn-secondary" data-close>Отмена</button>
+        <button class="btn-secondary" id="pdn-recover" hidden>Восстановить</button>
         <button class="btn-primary" id="pdn-apply">Применить</button>
       </footer>
     </div>
@@ -474,11 +475,12 @@
             </div>
           </div>
           <div id="master-status" class="set-hint" role="status" hidden></div>
+          <button type="button" id="master-errors-download" class="set-opt" hidden>Журнал ошибок импорта</button>
         </section>
         <section class="set-section">
           <h4>Поведение</h4>
           <label class="set-check"><input type="checkbox" data-pref="showCoordinates"> Отображать координаты</label>
-          <label class="set-check"><input type="checkbox" data-pref="gdbAutosave"> Автосохранение базы партий в файл</label>
+          <label class="set-check" id="gdb-autosave-setting"><input type="checkbox" data-pref="gdbAutosave"> Автосохранение базы партий в файл</label>
           <div class="set-row"><label class="set-check"><input type="checkbox" data-auto="move"> Автоход (единственный ход — сразу)</label></div>
           <div class="set-row"><label class="set-check"><input type="checkbox" data-auto="capture"> Автобой (серия взятий до выбора)</label></div>
           <div class="set-speed">
@@ -493,13 +495,14 @@
         </section>
         
 <section class="set-section">
-  <h4>Движок · Russian Draughts JS 0.4.1</h4>
+  <h4>Движок · Russian Draughts JS 0.4.2</h4>
   <div class="set-hint">Стратегическая оценка, полнооконный MultiPV, таблица транспозиций. Фактическая глубина зависит от лимита времени.</div>
   <label class="set-check"><input type="checkbox" data-pref="analysisOn"> Включить анализ позиции</label>
   <label class="set-check"><input type="checkbox" data-pref="aiRdgEval"> Экспериментальная оценка RDG</label>
   <label class="set-check"><input type="checkbox" data-pref="aiGrade"> Оценивать предыдущий ход (отдельный расчёт до 0,7 с)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiKnowledge"> Показывать статистику дебютов и партий (не менять оценку)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiArrow"> Стрелки ходов на доске</label>
+  <button type="button" id="clear-review-cache" class="set-opt">Очистить кеш разбора</button>
   <div class="set-speed"><div class="set-speed-head"><label class="set-speed-label" for="ai-arrow-count">Максимум лучших ходов на доске</label><output class="set-speed-val" id="ai-arrow-count-val">3</output></div><input type="range" class="set-range" id="ai-arrow-count" min="1" max="5" step="1" value="3"></div>
   <div class="set-speed">
     <div class="set-speed-head"><label class="set-speed-label" for="ai-depth">Максимальная глубина (полуходов)</label><output class="set-speed-val" id="ai-depth-val" for="ai-depth">12</output></div>

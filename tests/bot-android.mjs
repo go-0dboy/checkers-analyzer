@@ -14,6 +14,10 @@ try{
  });
  const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.addInitScript(()=>{
+  // Direct replacement now prompts before discarding existing moves. This
+  // fixture accepts only direct file/paste/setup replacements, not library/base dialogs.
+  setInterval(()=>{const m=document.getElementById('replace-modal'),t=document.getElementById('replace-title')?.textContent||'';if(m&&!m.hidden&&(/из (файла|буфера обмена|текста PDN)/.test(t)||t==='Применить новую позицию?'))document.getElementById('replace-accept')?.click();},30);
+
   localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',board:'ocean',analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:3,panels:{notation:true,analysis:true,review:true}}));
   window.nativeReady=0;window.botJobs=[];window.liveJobs=0;const orig=Worker.prototype.postMessage;
   Worker.prototype.postMessage=function(m,...args){if(m?.type==='bot')window.botJobs.push(m);if(m?.type==='analyze')window.liveJobs++;return orig.call(this,m,...args);};

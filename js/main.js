@@ -31,9 +31,11 @@ import { analysisPrefs } from './analysis-options.js';
 import { LruCache, analysisKey, gradeKey, positionKey, optionKey, mainLine } from './analysis-cache.js';
 import { whiteShare, QUALITY, recommendedArrowPlan, BEST_ARROW_COLOR, PLAYED_ARROW_COLOR } from './move-quality.js';
 import { gradeFromAnalysis } from './ai.js';
-import {formatOutcome,mergeAnalysisEvidence} from './review-facts.js';
+import {formatOutcome,mergeAnalysisEvidence,scoreWithFact} from './review-facts.js';
 import { initGameReview,continuationHTML } from './game-review.js';
 import {BotGame,botTurn,playingStatus,lastMainNode,childTowardTip,validMode} from './bot-game.js';
+import {clearReviewCache} from './idb.js';
+import {encodeSession,readSession,saveSession,nodePath,resolvePath} from './working-session.js';
 import { initMasterUI } from './master-ui.js';
 import { lookupMaster, normalizedMove } from './master-index.js';
 
@@ -64,6 +66,11 @@ let headersSnapshot = null;
 let setupBoard = null;
 let setupTurn = WHITE;
 let activeTool = 'w';
+let sessionReady=false,sessionErrorShown=false;
+function checkpoint(){
+ if(!sessionReady)return;
+ try{saveSession(encodeSession(history,gameHeaders,{mode,botMode:botGame.mode,tip:playTip?nodePath(playTip):null,ownGame:playOwnGame,tab:$('#side-right').dataset.activeTab,previousPlayTab,previousAnalyzeTab,setup:mode==='setup'?{board:setupBoard,turn:setupTurn,tool:activeTool,headersSnapshot}:null}),e=>{if(!sessionErrorShown){sessionErrorShown=true;showToast('Не удалось сохранить черновик. Сохраните PDN в файл.','error',5000);}});}catch(e){if(!sessionErrorShown){sessionErrorShown=true;showToast('Не удалось сохранить черновик: '+e.message,'error');}}
+}
 
 /* ── утилиты ── */
 const plural = (n, [one, few, many]) => {
@@ -112,9 +119,10 @@ function sync() {
   boardUI.cancelGesture();
   stopAutoCapture(); stopAutoStart();
   applyModeVisibility();
-  if (mode === 'setup') { syncSetup(); drawAiArrow(); return; }
+  if (mode === 'setup') { syncSetup(); drawAiArrow(); checkpoint();return; }
   const state = history.currentState;
   const status = currentStatus();
+  if(mode==='analyze'&&status.over&&history.current===lastMainNode(history.root)&&(!gameHeaders.Result||gameHeaders.Result==='*')){gameHeaders.Result=status.winner==='w'?'1-0':status.winner==='b'?'0-1':'1/2-1/2';syncMetaPanel();}
   if(mode==='play'&&playTip===history.current&&status.over){
     const result=status.winner==='w'?'1-0':status.winner==='b'?'0-1':'1/2-1/2';
     // An unfinished imported main line can be completed by the bot, too.
@@ -136,6 +144,7 @@ function sync() {
   reviewUI?.navigate();
   scheduleAnalysis();
   if(mode==='play')botGame.update();
+  checkpoint();
 }
 function renderAnalyze(lastMove = history.lastMove) {
   const state = history.currentState;
@@ -263,7 +272,7 @@ function openPanel(id){
  if(getPanelPrefs()[key]===false){savePrefs({panels:{...prefs.panels,[key]:true}});applyModeVisibility();}
  if(panel.dataset.forceHidden==='1')return;
  $('#side-right').dataset.activeTab=id;applyLayout();
- document.dispatchEvent(new CustomEvent('app:sync'));scheduleAnalysis();
+ document.dispatchEvent(new CustomEvent('app:sync'));scheduleAnalysis();checkpoint();
  if(id==='review-panel')reviewUI?.open();
  drawAiArrow();
 }
@@ -485,7 +494,7 @@ function enterSetup() {
 }
 
 function exitSetup() { mode = 'analyze'; boardUI.setSetupMode(false); if(previousAnalyzeTab){$('#side-right').dataset.activeTab=previousAnalyzeTab;previousAnalyzeTab=null;}window.scrollTo(0,0);sync(); syncMetaPanel(); }
-function syncSetup() { renderSetupBoard(); renderSetupMetaPreview(); $('#board').classList.remove('game-over'); }
+function syncSetup() { renderSetupBoard(); renderSetupMetaPreview(); $('#board').classList.remove('game-over');checkpoint(); }
 function renderSetupBoard() { boardUI.render({ board: setupBoard, turn: setupTurn, plies: 0 }, {}); updateSetupFen(); }
 function updateSetupFen() {
   const el = $('#setup-fen-text');
@@ -551,13 +560,15 @@ async function loadFenFromClipboard() {
 }
 
 $('#btn-setup-cancel').addEventListener('click', () => { gameHeaders = headersSnapshot ? { ...headersSnapshot } : {}; exitSetup(); });
-function applySetupPosition(){
+async function applySetupPosition(){
   const hasWhite = setupBoard.some((p) => p && colorOf(p) === WHITE);
   const hasBlack = setupBoard.some((p) => p && colorOf(p) === BLACK);
   if (!hasWhite || !hasBlack) { showToast('На доске нужны шашки обоих цветов', 'error'); return false; }
   if(['w','b'].some(c=>setupBoard.filter(p=>p&&colorOf(p)===c).length>12)){showToast('У каждого цвета не более 12 шашек','error');return false;}
+  const changed=setupTurn!==history.currentState.turn||setupBoard.some((p,i)=>p!==history.currentState.board[i]);
+  if(changed&&!await confirmReplacement('новой расстановки','Применить новую позицию?'))return false;
   collectSetupMetaFields();
-  if(setupTurn!==history.currentState.turn||setupBoard.some((p,i)=>p!==history.currentState.board[i]))history.reset(createState(setupBoard, setupTurn));
+  if(changed){gameHeaders.Result='*';delete gameHeaders.XRecovered;history.reset(createState(setupBoard,setupTurn));}
   exitSetup();
   showToast(`Позиция применена — ход ${setupTurn === WHITE ? 'белых' : 'чёрных'}`);
   return true;
@@ -598,9 +609,9 @@ function renderSetupMetaPreview() {
   pre.classList.add('bump'); clearTimeout(pre._bumpT); pre._bumpT = setTimeout(() => pre.classList.remove('bump'), 220);
 }
 ['event', 'site', 'white', 'black', 'date', 'round'].forEach((name) => {
-  $(`#sm-f-${name}`)?.addEventListener('input', () => { collectSetupMetaFields(); renderSetupMetaPreview(); });
+  $(`#sm-f-${name}`)?.addEventListener('input', () => { collectSetupMetaFields(); renderSetupMetaPreview();checkpoint(); });
 });
-$('#sm-f-result')?.addEventListener('change', () => { collectSetupMetaFields(); renderSetupMetaPreview(); });
+$('#sm-f-result')?.addEventListener('change', () => { collectSetupMetaFields(); renderSetupMetaPreview();checkpoint(); });
 
 /* ── афиша метаданных в анализе ── */
 const META_ICONS = {
@@ -657,7 +668,7 @@ const modal = $('#pdn-modal'), pdnText = $('#pdn-text');
 function openPasteModal(prefill = '', mode = 'pdn') {
   pasteMode = mode;
   $('#pdn-modal-title').textContent = mode === 'fen' ? 'Загрузка FEN' : 'Загрузка PDN';
-  pdnText.readOnly = false; pdnText.value = prefill;
+  pdnText.readOnly = false; pdnText.value = prefill;$('#pdn-recover').hidden=true;
   $('#pdn-apply').textContent = mode === 'fen' ? 'Применить' : 'Загрузить';
   modal.classList.remove('closing'); modal.hidden = false;
   setTimeout(() => pdnText.focus(), 80);
@@ -669,15 +680,16 @@ function closeModal() {
 }
 modal.addEventListener('click', (e) => { if (e.target === modal || e.target.closest('[data-close]')) closeModal(); });
 
-$('#pdn-apply').addEventListener('click', () => {
+$('#pdn-apply').addEventListener('click', async () => {
   if (pasteMode === 'fen') {
     if (applyFenText(pdnText.value)) closeModal();
     else showToast('Некорректный FEN — проверьте строку', 'error', 3600);
     return;
   }
-  try { loadPDNText(pdnText.value); closeModal(); } catch (err) { showToast(err.message, 'error', 4200); }
+  try { if(await loadDirect(pdnText.value,'текста PDN'))closeModal(); } catch (err) { $('#pdn-recover').hidden=false;showToast(err.message, 'error', 4200); }
 });
 
+$('#pdn-recover').addEventListener('click',async()=>{try{if(await loadDirect(pdnText.value,'восстановленной записи',true))closeModal();}catch(e){showToast(e.message,'error');}});
 const saveModal = $('#save-modal');
 const saveVal = (name) => $(`#save-f-${name}`).value.trim();
 const setSaveVal = (name, v) => { $(`#save-f-${name}`).value = v ?? ''; };
@@ -703,7 +715,7 @@ function closeSaveModal() {
 }
 
 async function applySave() {
-  collectSaveFields(); syncMetaPanel();
+  collectSaveFields(); syncMetaPanel();checkpoint();
   const pdn = currentPDN(), channel = pendingSave;
   closeSaveModal();
   if (channel === 'file') {
@@ -745,13 +757,13 @@ function applyComment() {
   if (val.trim() === '') { if (index != null) arr.splice(index, 1); }
   else if (index != null) arr[index] = val;
   else arr.push(val);
-  closeCommentModal(); history.render();
+  closeCommentModal(); history.render();checkpoint();
 }
 function deleteComment() {
   if (!commentTarget || commentTarget.index == null) { closeCommentModal(); return; }
   const { node, phase, index } = commentTarget;
   (phase === 'before' ? node.commentsBefore : node.commentsAfter).splice(index, 1);
-  closeCommentModal(); history.render();
+  closeCommentModal(); history.render();checkpoint();
 }
 commentModal.addEventListener('click', (e) => { if (e.target === commentModal || e.target.closest('[data-close]')) closeCommentModal(); });
 $('#comment-apply').addEventListener('click', applyComment);
@@ -766,7 +778,7 @@ document.querySelectorAll('#ann-group [data-ann]').forEach((btn) => {
     const sym = btn.dataset.ann;
     node.annotation = (node.annotation === sym) ? '' : sym;
     history.render();
-    updateAnnButtons();
+    updateAnnButtons();checkpoint();
   });
 });
 function updateAnnButtons() {
@@ -789,13 +801,15 @@ $('#btn-delete-move').addEventListener('click', () => {
 });
 
 /* ── загрузка/сохранение PDN ── */
-function loadPDNText(text,{restore=false}={}) {
-  const parsed = parsePDN(text);
+function loadPDNText(text,{restore=false,parsed=null,recovered=false}={}) {
+  parsed ||= parsePDN(text,{strict:!restore});
   if(mode==='play')leavePlay(false);
+  if(mode==='setup')exitSetup();
   if(!restore)try{localStorage.removeItem(LEGACY_RESEARCH_GAME);}catch{}
   setCaptureSep(parsed.headers.GameType?sepForGameType(parsed.headers.GameType):':');
   gameHeaders = {...parsed.headers};
   if(parsed.result)gameHeaders.Result=parsed.result;
+  if(recovered)gameHeaders.XRecovered='1';
   history.loadFromTree(parsed.rootState, parsed.tree);
   syncMetaPanel();
   const skipped = parsed.skipped || [];
@@ -807,10 +821,10 @@ function loadPDNText(text,{restore=false}={}) {
   }
 }
 let replacementPending=null;
-function confirmReplacement(source){
+function confirmReplacement(source,title=null){
  if(history.isEmpty)return Promise.resolve(true);
  if(replacementPending)return Promise.resolve(false);
- const modal=$('#replace-modal');$('#replace-title').textContent='Открыть партию из '+source+'?';modal.hidden=false;
+ const modal=$('#replace-modal');$('#replace-title').textContent=title||'Открыть партию из '+source+'?';modal.hidden=false;
  return new Promise(resolve=>{
    const finish=yes=>{modal.hidden=true;replacementPending=null;modal.removeEventListener('click',click);document.removeEventListener('keydown',key);resolve(yes);};
    const click=e=>{if(e.target.closest('#replace-accept'))finish(true);else if(e.target===modal||e.target.closest('[data-cancel]'))finish(false);};
@@ -820,12 +834,19 @@ function confirmReplacement(source){
 }
 async function loadSelectedGame(pdn,ply,source){
  const root=history.root;
- if(!await confirmReplacement(source)||history.root!==root)return false;
- try{
-   if(mode==='setup')exitSetup();loadPDNText(pdn);
+ try{const parsed=parsePDN(pdn,{strict:true});
+   if(!await confirmReplacement(source)||history.root!==root)return false;
+   loadPDNText(pdn,{parsed});
    let node=history.root;for(let i=0;i<ply&&node.children[0];i++)node=node.children[0];
    history.goToNode(node);if(source==='библиотеки')openPanel('notation-panel');return true;
  }catch(e){showToast(e.message,'error');return false;}
+}
+async function loadDirect(text,source,recover=false){
+ const root=history.root;
+ const parsed=parsePDN(text,{strict:!recover});
+ if(recover&&(!parsed.tree.length||!confirm('Восстановить неполную запись? Пропущено ходов: '+parsed.skipped.length+'; предупреждений: '+parsed.warnings.length+'. Она будет помечена как восстановленная и не войдёт в статистику.')))return false;
+ if(!await confirmReplacement(source)||history.root!==root)return false;
+ loadPDNText(text,{parsed,recovered:recover});return true;
 }
 function currentPDN() { return generatePDN(history, gameHeaders); }
 // Migrate a previously backed-up R26 game once, without the research UI.
@@ -836,9 +857,9 @@ function leavePlay(refresh=true){
  if(previousPlayTab){$('#side-right').dataset.activeTab=previousPlayTab;previousPlayTab=null;}
  if(refresh)sync();
 }
-function startPlay(kind){
+async function startPlay(kind){
  if(!validMode(kind))return;
- if(mode==='setup'&&!applySetupPosition())return;
+ if(mode==='setup'&&!await applySetupPosition())return;
  if(mode!=='play')previousPlayTab=$('#side-right').dataset.activeTab;
  reviewUI?.stop();stopLiveForReview();
  // Keep the entire tree: starting at any node, even in a variation,
@@ -850,7 +871,7 @@ function startPlay(kind){
  $('#side-right').dataset.activeTab='notation-panel';
  sync();syncMetaPanel();
 }
-function pausePlay(){if(mode!=='play')return;boardUI.cancelGesture();stopAutoCapture();stopAutoStart();pending=null;selected=null;activeHints=null;botGame.pause();renderAnalyze();}
+function pausePlay(){if(mode!=='play')return;boardUI.cancelGesture();stopAutoCapture();stopAutoStart();pending=null;selected=null;activeHints=null;botGame.pause();renderAnalyze();checkpoint();}
 $('#bot-pause').addEventListener('click',()=>{
  if(mode!=='play')return;
  if(botGame.paused){
@@ -863,7 +884,8 @@ $('#bot-pause').addEventListener('click',()=>{
  else pausePlay();
  sync();
 });
-document.addEventListener('visibilitychange',()=>{if(document.hidden)pausePlay();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pausePlay();checkpoint();if(mode==='analyze'&&!reviewUI?.busy){aiSeq++;stopSearch();}}else if(mode==='analyze')scheduleAnalysis();});
+window.addEventListener('pagehide',checkpoint);
 
 /* ── меню и команды ── */
 function closeAllSubmenus() { document.querySelectorAll('.menu-group.open').forEach((g) => g.classList.remove('open')); }
@@ -904,14 +926,14 @@ async function runAction(action) {
       let text;
       try { text = await pickAndReadFile($('#file-input')); } catch (err) { showToast(err.message, 'error'); break; }
       if (text === null) break;
-      try { loadPDNText(text); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text); }
+      try { await loadDirect(text,'файла'); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text); }
       break;
     }
     case 'load-clip': {
       if(mode==='play')pausePlay();
       let text;
       try { text = await readTextFromClipboard(); } catch { showToast('Нет доступа к буферу — вставьте PDN вручную', 'error', 3600); openPasteModal(); break; }
-      try { loadPDNText(text); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text); }
+      try { await loadDirect(text,'буфера обмена'); } catch (err) { showToast(err.message, 'error', 4200); openPasteModal(text); }
       break;
     }
     case 'save-file': if(mode==='play')pausePlay(); pendingSave = 'file'; openSaveModal(); break;
@@ -1028,6 +1050,12 @@ function ensureAi(){
  }catch{aiWorker=null;}
  return aiWorker;
 }
+$('#clear-review-cache')?.addEventListener('click',async()=>{
+ if(!confirm('Удалить сохранённые вычисленные отчёты разбора? Партии, нотация, комментарии и базы останутся.'))return;
+ reviewUI?.stop();reviewUI?.resetForEvaluator();
+ const stack=[history.root];while(stack.length){const n=stack.pop();n.reviewGrade=null;stack.push(...n.children);}history.render();
+ try{await clearReviewCache();showToast('Кеш разбора очищен');}catch(e){showToast(e.message,'error');}
+});
 document.addEventListener('app:settings-open',()=>{if(mode==='play')pausePlay();settingsOpen=true;aiSeq++;stopSearch();});
 document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();});
 function decorateGrade(g,before,move){
@@ -1111,12 +1139,18 @@ function scheduleAnalysis(force=false){
   if(opts.knowledge){
     try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[];}catch(e){console.warn('Статистика:',e);}
     const statsId=aiSeq;
-    getLibraryStats(fen).then(rows=>{if(statsId!==aiSeq)return;lastAi.stats=[...rows,...lastAi.stats];if(lastAi.result)renderAnalysis();}).catch(e=>console.warn('Библиотека:',e));
-    getGamesDbStats(fen).then(rows=>{if(statsId!==aiSeq)return;lastAi.stats=[...lastAi.stats,...rows];if(lastAi.result)renderAnalysis();}).catch(e=>console.warn('База партий:',e));
-  }
-  if(opts.knowledge){
-    const requestId=aiSeq;
-    lookupMaster(fen,0).then(rows=>{if(requestId!==aiSeq)return;lastAi.masters=rows;if(lastAi.result)renderAnalysis();}).catch(()=>{});
+    Promise.all([getLibraryStats(fen).catch(()=>[]),getGamesDbStats(fen).catch(()=>[])]).then(async ([base,personal])=>{
+      const ids=new Set(base.flatMap(g=>g.ids||[])),unique=[];
+      for(const g of personal){
+        const row={...g,w:0,d:0,l:0,unknown:0,total:0};
+        for(const x of g.records||[]){if(ids.has(x.id))continue;row[x.outcome]++;row.total++;}if(row.total)unique.push(row);
+      }
+      for(const g of personal)for(const x of g.records||[])ids.add(x.id);
+      if(statsId!==aiSeq)return;
+      lastAi.stats=[...base,...unique];if(lastAi.result)renderAnalysis();
+      const masters=await lookupMaster(fen,0,ids);
+      if(statsId!==aiSeq)return;lastAi.masters=masters;if(lastAi.result)renderAnalysis();
+    }).catch(e=>console.warn('Статистика:',e));
   }
   const reviewed=!force?reviewUI?.lookup(history.current):null;
   const prior=positionCache.get(pkey),fromReview=reviewed?.result;
@@ -1165,10 +1199,10 @@ function renderAnalysis() {
   const state=history.currentState;
   if(selectedAnalysis&&(!selectedAnalysisSan()||!r.lines?.some(l=>l.san===selectedAnalysisSan())))selectedAnalysis=null;
   const expanded=body.dataset.position===lastAi.position?new Set([...body.querySelectorAll('details[open]')].map(e=>e.dataset.pvKey)):new Set();
-  const p=r.scoreWhite/100;
-  const who=r.over?(r.fact?.source==='clock'?'Ничья по счётчику':('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья'))):r.fact?.verified||Math.abs(r.scoreWhite)>90000?formatOutcome(r.fact,r.scoreWhite):p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
+  const numeric=scoreWithFact(r.fact,r.scoreWhite),p=numeric/100;
+  const who=r.over?(r.fact?.source==='clock'?'Ничья по счётчику':r.fact?.source==='repetition'?'Ничья: повторение позиции':('Партия окончена · '+(r.winner?'победа '+(r.winner==='w'?'белых':'чёрных'):'ничья'))):r.fact?.verified||Math.abs(r.scoreWhite)>90000?formatOutcome(r.fact,r.scoreWhite):p>.35?'лучше у белых':p<-.35?'лучше у чёрных':r.exact&&r.scoreWhite===0?'ничья':'равная борьба';
   let html=`<div class="ai-eval"><span class="ai-who">${who}</span><span class="ai-meta">${r.source==='tablebase'?'точно по базе':r.source==='terminal'?'точный результат':r.depth?'глубина '+r.depth:'статическая оценка'} · ${r.nodes.toLocaleString()} узл. · ${Math.round(r.timeMs)} мс${r.tbHits?' · БД '+r.tbHits:''}${lastAi.refining?'<span data-refine> · '+lastAi.percent+'%</span>':''}</span></div>
-   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${formatOutcome(r.fact,r.scoreWhite,true)}"><div class="position-white" style="width:${whiteShare(r.scoreWhite)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${formatOutcome(r.fact,r.scoreWhite,true)}</span><span class="position-black-label">Ч</span></div>`;
+   <div class="position-balance" role="img" aria-label="Оценка позиции: ${esc(who)}, ${formatOutcome(r.fact,r.scoreWhite,true)}"><div class="position-white" style="width:${whiteShare(numeric)}%"></div><span class="position-white-label">Б</span><span class="ai-score">${formatOutcome(r.fact,r.scoreWhite,true)}</span><span class="position-black-label">Ч</span></div>`;
 
   html += `<div class="ai-lines">` + r.lines.map((l, i) => {
   const mb = (lastAi.book || []).find((b) => b.from === l.move.from && b.to === l.move.to);
@@ -1280,7 +1314,7 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
 
 
 /* ── запуск ── */
-(function boot() {
+(async function boot() {
   let prefs = loadPrefs();
   if (!prefs.orientFix) prefs = savePrefs({ flipped: false, orientFix: 3 });
   if (THEME_IDS.includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
@@ -1301,10 +1335,28 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
   updateBoardMenu();
   libraryUI=initLibraryUI({history,openGame:(pdn,ply)=>loadSelectedGame(pdn,ply,'библиотеки')});
   initGamesDBUI({history,loadPdn:text=>loadSelectedGame(text,0,'базы')});
-  // If the Activity was closed, bring back exactly the researched game,
-  // including pre-existing and previously merged variations. Never replace
-  // a game already opened in the current Activity.
-  try{const saved=localStorage.getItem(LEGACY_RESEARCH_GAME);if(saved&&history.isEmpty){loadPDNText(saved,{restore:true});localStorage.removeItem(LEGACY_RESEARCH_GAME);}}catch{}
+  // Restore before enabling the writer. A restored bot session never starts
+  // an unsolicited move, even if it was thinking when Android closed it.
+  try{
+    const saved=await readSession();
+    if(saved){
+      gameHeaders={...saved.headers};setCaptureSep(gameHeaders.GameType?sepForGameType(gameHeaders.GameType):':');
+      history.loadFromTree(saved.rootState,saved.tree);
+      const cursor=resolvePath(history.root,saved.cursor);
+      if(saved.mode==='play'&&validMode(saved.botMode)){
+        playTip=resolvePath(history.root,saved.tip||saved.cursor);playOwnGame=!!saved.ownGame;previousPlayTab=saved.previousPlayTab;
+        botGame.start(saved.botMode);botGame.paused=true;mode='play';
+      }else if(saved.mode==='setup'&&saved.setup?.board?.length===64&&['w','b'].includes(saved.setup.turn)){
+        mode='setup';setupBoard=saved.setup.board.slice();setupTurn=saved.setup.turn;activeTool=saved.setup.tool||'w';headersSnapshot=saved.setup.headersSnapshot||gameHeaders;
+        previousAnalyzeTab=saved.previousAnalyzeTab;boardUI.setSetupMode(true);fillSetupMetaFields();
+        document.querySelectorAll('[data-turn-choice]').forEach(b=>b.classList.toggle('active',b.dataset.turnChoice===setupTurn));
+        document.querySelectorAll('.tool[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===activeTool));
+      }
+      if(saved.tab)$('#side-right').dataset.activeTab=saved.tab;
+      history.goToNode(cursor);sync();syncMetaPanel();
+    }else{const legacy=localStorage.getItem(LEGACY_RESEARCH_GAME);if(legacy&&history.isEmpty){loadPDNText(legacy,{restore:true});localStorage.removeItem(LEGACY_RESEARCH_GAME);}}
+    sessionReady=true;checkpoint();
+  }catch(e){showToast('Не удалось восстановить черновик: '+e.message,'error',7000);sessionReady=false;}
   const native=globalThis.CheckersAndroid;
   if(native)document.documentElement.classList.add('android-app');
   // Paint only after final layout, no detached panels or delayed fade-in.

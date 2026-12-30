@@ -137,7 +137,7 @@ test('R9 exact tablebase PV reaches legal terminal or modeled draw boundary',asy
  assert(r.lines.some(l=>l.pv.split(' ').length>1));
  for(const l of r.lines){
    let pos=s;for(const san of l.pv.split(' ')){const m=getLegalMoves(pos).find(m=>moveToString(m)===san);assert(m,san);pos=makeMove(pos,m);}
-   assert.equal(l.pvEnd,'draw-limit');assert(pos.reversiblePly>=30);
+   assert.equal(l.pvEnd,'draw-limit');assert(getGameStatus(pos).over&&getGameStatus(pos).winner===null);
  }
  const win=fenToState('W:WK29,K30,K31:BK3');const proof=analyze(win,{depth:64,timeMs:300,lines:1});assert(proof.exact&&proof.scoreWhite>90000);assert.equal(proof.lines[0].pvEnd,'terminal');let pos=win;for(const san of proof.lines[0].pv.split(' ')){const m=getLegalMoves(pos).find(m=>moveToString(m)===san);assert(m);pos=makeMove(pos,m);}assert.equal(getGameStatus(pos).winner,'w');
 });

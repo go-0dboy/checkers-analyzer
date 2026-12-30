@@ -78,6 +78,16 @@ export const verifiedTablebase={
     if(wdl===0)return {score:0,wdl,dtm};
     if(wdl===-1&&dtm===0)return {score:-100000+ply,wdl,dtm};
     if(dtm>30-position.reversiblePly)return null;
+    // A DTM certificate is for a history-free board. If a position has
+    // already occurred twice in the reversible ancestry, a route that
+    // revisits it may draw earlier than DTM. Search with the real history.
+    if(position.reversiblePly>=4&&position._historyPly){
+      const seen=new Set(),n=position._historyPly;
+      for(let i=Math.max(0,n-position.reversiblePly);i<n;i++){
+        const k=position._histKey[i]+':'+position._histKeyHi[i];
+        if(seen.has(k))return null;seen.add(k);
+      }
+    }
     return {score:wdl*(99000-dtm),wdl,dtm};
   }
 };

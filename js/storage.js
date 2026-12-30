@@ -2,6 +2,7 @@
  * @module storage
  * Ввод-вывод, не связанный с игрой: файлы, буфер обмена, локальные настройки.
  */
+import {decodePDNFile} from './pdn-stream.js';
 export function pickAndReadFile(inputEl, accept = '.pdn,.txt') {
   return new Promise((resolve, reject) => {
     inputEl.accept = accept;
@@ -11,7 +12,7 @@ export function pickAndReadFile(inputEl, accept = '.pdn,.txt') {
       const file = inputEl.files?.[0];
       cleanup();
       if (!file) return resolve(null);
-      try { resolve(await file.text()); }
+      try { if(accept.includes('.pdn')){if(file.size>8*1024*1024)throw Error('Для большого файла PDN используйте импорт библиотеки в настройках');resolve(await decodePDNFile(file,document.querySelector('#master-encoding')?.value||'auto'));}else resolve(await file.text()); }
       catch (e) { reject(new Error(`Не удалось прочитать файл: ${e.message}`)); }
     };
     const onCancel = () => { cleanup(); resolve(null); };

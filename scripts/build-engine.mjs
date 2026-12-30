@@ -47,7 +47,16 @@ module.exports.generateAllRoutes=function(board,color){
   const originalSearch=await readFile(searchPath,'utf8');
   const needle='        this.nodes++;';
   if(originalSearch.split(needle).length!==2)throw new Error('Unexpected upstream search checkpoint');
-  await writeFile(searchPath,originalSearch.replace(needle,needle+'\n        if ((this.nodes & 1023) === 0 && this.progressHook) this.progressHook(this.nodes);'));
+  const drawBeforeTerminal = '        if (position.reversiblePly >= 8 && position.isRepetition(3)) return 0;\n        if (position.reversiblePly >= 30) return 0;';
+  if(!originalSearch.includes(drawBeforeTerminal))throw new Error('Unexpected upstream adjudication');
+  // At the draw boundary an immobilized side has already lost. Check only
+  // there, not on every normal search node.
+  const terminalFirst = `        if ((position.reversiblePly >= 8 && position.isRepetition(3)) || position.reversiblePly >= 30) {
+            const terminalMoves = this.lists[ply];
+            generateAllMoves(position, position.sideToMove, terminalMoves);
+            return terminalMoves.count === 0 ? -VALUE_MATE + ply : 0;
+        }`;
+  await writeFile(searchPath,originalSearch.replace(drawBeforeTerminal,terminalFirst).replace(needle,needle+'\n        if ((this.nodes & 1023) === 0 && this.progressHook) this.progressHook(this.nodes);'));
   await writeFile(join(work,'browser-entry.js'),`
 const types=require('./types.js');
 const moves=require('./movegen.js');
@@ -60,5 +69,5 @@ const {popcount,lsb}=require('./bitboard.js');
 module.exports={...types,...moves,Position,Searcher,parsePosition,formatPosition,move64ToString,popcount,lsb,createStrategicEvaluator,createDefaultEvaluator:()=>createStrategicEvaluator(model)};
 `);
   const license=await readFile(join(work,'LICENSE'),'utf8');
-  await build({absWorkingDir:work,entryPoints:['browser-entry.js'],bundle:true,format:'esm',platform:'browser',target:'es2020',outfile:resolve('js/vendor/rd-engine.js'),legalComments:'none',minify:true,banner:{js:'/*! russian_draughts_engine v0.4.2 + ru64 rules rev3, '+revision+'\n'+license+'\n*/'}});
+  await build({absWorkingDir:work,entryPoints:['browser-entry.js'],bundle:true,format:'esm',platform:'browser',target:'es2020',outfile:resolve('js/vendor/rd-engine.js'),legalComments:'none',minify:true,banner:{js:'/*! russian_draughts_engine v0.4.2 + ru64 rules rev3 + R33 adjudication, '+revision+'\n'+license+'\n*/'}});
 } finally { await rm(work,{recursive:true,force:true}); }

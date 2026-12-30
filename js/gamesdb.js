@@ -8,16 +8,16 @@
  * поиск, сортировка, добавить партию (через диалог тегов — канал 'gdb' в main),
  * удалить партию, клик по карточке — загрузить партию в анализатор.
  */
-import { idbGet, idbPut } from './idb.js';
+import { idbGet, idbPut, idbBulkPut } from './idb.js';
 import { downloadText, pickAndReadFile, loadPrefs } from './storage.js';
 import { showToast } from './toast.js';
 import { stateToFEN, moveToString } from './rules.js';
-import { normalizedMove, resultFor } from './master-index.js';
+import { normalizedMove, resultFor,gameIdentity } from './master-index.js';
 import { parsePDN } from './pdn.js';
 
-let gdIndex = new Map(),dbLoad=null,dbWired=false,statsSeq=0;
+let gdIndex = new Map(),dbLoad=null,dbWired=false,statsSeq=0,positionIndex=null,indexGeneration=0;
 let historyRef = null, loadPdnRef = null;
-let db = null, fileHandle = null;
+let db = null, fileHandle = null,committedDb=null,persistQueue=Promise.resolve(),dbVersion=0;
 let currentBaseId = null, selectedId = null;
 let searchStr = '', sortMode = 'date';
 const SORT_NEXT = { date: 'white', white: 'result', result: 'date' };
@@ -27,7 +27,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const real = (v) => typeof v === 'string' && v.trim() !== '' && v.trim() !== '?';
 const safeName = (s) => (s || 'database').replace(/[^\wа-яёА-ЯЁ -]/g, '').trim().replace(/\s+/g, '_') || 'database';
-const serializeDb = () => JSON.stringify({ app: 'ru-checkers-analyzer', kind: 'gamesdb', version: 1, name: db.name, bases: db.bases }, null, 1);
+const serializeDb = (data=db) => JSON.stringify({ app: 'ru-checkers-analyzer', kind: 'gamesdb', version: 1, name: data.name, bases: data.bases }, null, 1);
 
 export function initGamesDBUI({ history, loadPdn }) {
   historyRef = history; loadPdnRef = loadPdn;
@@ -44,11 +44,11 @@ function ensureDb(){
 
 /* ── файловый handle и автосохранение ── */
 async function restoreHandle() {
-  try { const rec = await idbGet('kv', 'gamesdb-handle'); fileHandle = rec?.value || null; }
+  try { const rec = await idbGet('kv', 'gamesdb-handle'); fileHandle = globalThis.CheckersAndroid?null:rec?.value || null; }
   catch { fileHandle = null; }
 }
 async function setFileHandle(h) {
-  fileHandle = h;
+  invalidateBinding();fileHandle = h;
   try { await idbPut('kv', { key: 'gamesdb-handle', value: h }); } catch { }
 }
 async function ensurePermission(h) {
@@ -61,40 +61,76 @@ async function writeToHandle(h, text) {
   const w = await h.createWritable();
   await w.write(text); await w.close();
 }
-let autosaveTimer = null;
-function scheduleAutosave() {
-  if (!loadPrefs().gdbAutosave || !fileHandle) return;
-  clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(async () => {
-    try {
-      if (!(await ensurePermission(fileHandle))) return;
-      await writeToHandle(fileHandle, serializeDb());
-    } catch (e) { console.warn('gamesdb autosave:', e); }
-  }, 500);
+let autosaveTimer=null,bindingEpoch=0,fileWrites=Promise.resolve();
+function invalidateBinding(){clearTimeout(autosaveTimer);autosaveTimer=null;bindingEpoch++;}
+function scheduleAutosave(){
+ clearTimeout(autosaveTimer);autosaveTimer=null;
+ if(globalThis.CheckersAndroid||!loadPrefs().gdbAutosave||!fileHandle)return;
+ // A delayed write owns an immutable snapshot and the old destination.
+ const epoch=bindingEpoch,h=fileHandle,text=serializeDb();
+ autosaveTimer=setTimeout(()=>{
+   autosaveTimer=null;
+   fileWrites=fileWrites.then(async()=>{
+     if(epoch!==bindingEpoch||h!==fileHandle||!loadPrefs().gdbAutosave)return;
+     // Background work may not pop permission prompts.
+     if(h.queryPermission&&await h.queryPermission({mode:'readwrite'})!=='granted')return;
+     if(epoch!==bindingEpoch||h!==fileHandle)return;
+     await writeToHandle(h,text);
+   }).catch(e=>showToast('Автосохранение базы: '+e.message,'error'));
+ },500);
 }
-
+async function replaceDb(next,h=null){
+ // Finish only an already-started write to the old file, and never let the
+ // new database contents reach that destination.
+ invalidateBinding();await persistQueue;invalidateBinding();await fileWrites;
+ const old=committedDb||db,previousHandle=fileHandle;
+ try{
+   await idbBulkPut('kv',[...(old?[{key:'gamesdb-previous',value:old}]:[]),{key:'gamesdb',value:next},{key:'gamesdb-handle',value:h}]);
+ }catch(e){fileHandle=previousHandle;throw e;}
+ db=next;committedDb=JSON.parse(JSON.stringify(next));dbVersion++;fileHandle=h;gdIndex.clear();statsSeq++;positionIndex=null;indexGeneration++;currentBaseId=db.bases[0]?.id??null;selectedId=null;refreshUI();
+}
 /* ── состояние ── */
 async function loadWorking() {
-  gdIndex.clear();statsSeq++;
+  gdIndex.clear();statsSeq++;positionIndex=null;indexGeneration++;
   const rec=await idbGet('kv','gamesdb');
   if(rec&&!Array.isArray(rec.value?.bases)&&!Array.isArray(rec.value?.games))throw Error('Сохранённая база партий имеет неизвестный формат; запись не изменена');
-  db = normalizeDb(rec?.value);
+  db = normalizeDb(rec?.value);committedDb=JSON.parse(JSON.stringify(db));
   if (!rec) await idbPut('kv', { key: 'gamesdb', value: db });
   if (!db.bases.some((b) => b.id === currentBaseId)) currentBaseId = db.bases[0]?.id ?? null;
 }
-function normalizeDb(raw) {
-  if (raw && Array.isArray(raw.bases)) {
-    return {
-      name: raw.name || 'База данных',
-      bases: raw.bases.map((b, i) => ({ id: b.id ?? i + 1, name: b.name || `База ${i + 1}`, games: Array.isArray(b.games) ? b.games : [] })),
-    };
-  }
-  if (raw && Array.isArray(raw.games)) return { name: raw.name || 'База данных', bases: [{ id: 1, name: 'Импортированные партии', games: raw.games }] };
-  return { name: 'Моя база данных', bases: [{ id: 1, name: 'Мои партии', games: [] }] };
+export function normalizeDb(raw,{strict=false}={}){
+ const empty=()=>({name:'Моя база данных',bases:[{id:1,name:'Мои партии',games:[]}]});
+ if(raw==null&&!strict)return empty();
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Не объект базы данных');
+ if(raw.kind!==undefined&&raw.kind!=='gamesdb'||raw.app!==undefined&&raw.app!=='ru-checkers-analyzer'||raw.version!==undefined&&raw.version!==1)throw Error('Неизвестный тип или версия базы');
+ const source=Array.isArray(raw.bases)?raw.bases:Array.isArray(raw.games)?[{id:1,name:'Импортированные партии',games:raw.games}]:null;
+ if(!source)throw Error('Нет списка баз или партий');
+ const ids=new Set();
+ const string=(v,fallback)=>typeof v==='string'?v:v==null?fallback:(()=>{throw Error('Некорректное текстовое поле')})();
+ const bases=source.map((b,i)=>{
+   if(!b||typeof b!=='object'||!Array.isArray(b.games))throw Error('Некорректная база №'+(i+1));
+   const id=Number(b.id??i+1);if(!Number.isSafeInteger(id)||id<1||ids.has(id))throw Error('Повторяющийся или недопустимый ID базы');ids.add(id);
+   const gids=new Set(),games=b.games.map((g,j)=>{
+     if(!g||typeof g!=='object'||typeof g.pdn!=='string'||!g.pdn.trim())throw Error('Нет PDN в партии №'+(j+1));
+     const gid=Number(g.id??j+1);if(!Number.isSafeInteger(gid)||gid<1||gids.has(gid))throw Error('Повторяющийся или недопустимый ID партии');gids.add(gid);
+     if(strict){const parsed=parsePDN(g.pdn,{strict:true});if(!parsed.tree.length&&!parsed.headers.FEN)throw Error('Нет ходов или позиции в партии '+gid);}
+     return {...g,id:gid,white:string(g.white,'?'),black:string(g.black,'?'),event:string(g.event,'?'),site:string(g.site,'?'),date:string(g.date,'?'),round:string(g.round,'?'),result:string(g.result,'*')};
+   });
+   return {id,name:string(b.name,'База '+(i+1)),games};
+ });
+ return {name:string(raw.name,'База данных'),bases:bases.length?bases:[{id:1,name:'Мои партии',games:[]}]};
 }
-async function persist() { 
-  gdIndex.clear();statsSeq++;
-  await idbPut('kv', { key: 'gamesdb', value: db }); scheduleAutosave();
+async function persist(){
+ gdIndex.clear();statsSeq++;positionIndex=null;indexGeneration++;
+ const snapshot=JSON.parse(JSON.stringify(db)),version=++dbVersion;
+ const work=persistQueue.then(async()=>{
+   try{await idbPut('kv',{key:'gamesdb',value:snapshot});committedDb=snapshot;if(version===dbVersion)scheduleAutosave();return true;}
+   catch(e){
+     if(version===dbVersion&&committedDb){db=JSON.parse(JSON.stringify(committedDb));if(!db.bases.some(b=>b.id===currentBaseId))currentBaseId=db.bases[0]?.id??null;selectedId=null;refreshUI();}
+     showToast('Не удалось сохранить рабочую базу: '+e.message,'error');return false;
+   }
+ });
+ persistQueue=work.then(()=>{},()=>{});return work;
 }
 const curBase = () => db?.bases.find((b) => b.id === currentBaseId) || null;
 
@@ -138,40 +174,37 @@ export async function addCurrentToDb(headers, pdn) {
     date: headers.Date || '?', round: headers.Round || '?', result: headers.Result || '*',
     pdn, createdAt: Date.now(),
   };
+  let message='Партия добавлена в базу';
   if (selectedId) {
     const sel = base.games.find((g) => g.id === selectedId);
     if (sel && confirm(`Перезаписать выбранную партию\n«${sel.white} — ${sel.black}»?\n\nОК — перезаписать, Отмена — добавить как новую.`)) {
       rec.id = sel.id; rec.createdAt = sel.createdAt || Date.now();
       base.games = base.games.map((g) => (g.id === sel.id ? rec : g));
-      showToast('Партия перезаписана');
-    } else { base.games.push(rec); showToast('Партия добавлена как новая'); }
-  } else { base.games.push(rec); showToast('Партия добавлена в базу'); }
-  await persist(); renderBaseSelect(); renderList();
+      message='Партия перезаписана';
+    } else { base.games.push(rec); message='Партия добавлена как новая'; }
+  } else { base.games.push(rec); }
+  if(await persist()){renderBaseSelect();renderList();showToast(message);}
 }
 
 function wire() {
   /* файл базы данных */
   $('#gdb-new-db')?.addEventListener('click', async () => {
     if (!confirm('Создать новую пустую базу данных?\nТекущая будет закрыта (её файл на диске не изменяется).')) return;
-    db = { name: 'Новая база данных', bases: [{ id: 1, name: 'Мои партии', games: [] }] };
-    currentBaseId = 1; selectedId = null;
-    await persist(); refreshUI();
-    showToast('Создана новая база данных — сохраните её в файл');
+    try{await replaceDb({name:'Новая база данных',bases:[{id:1,name:'Мои партии',games:[]}]});showToast('Создана новая база данных — сохраните её в файл');}catch(e){showToast(e.message,'error');}
   });
   $('#gdb-open-db')?.addEventListener('click', async () => {
     if (!globalThis.CheckersAndroid && window.showOpenFilePicker) {
       try {
         const [h] = await window.showOpenFilePicker({ types: [{ description: 'База данных партий', accept: { 'application/json': ['.json'] } }] });
         const file = await h.getFile();
-        applyDbText(await file.text());
-        await setFileHandle(h);
+        await applyDbText(await file.text(),h);
         return;
       } catch (e) { if (e?.name === 'AbortError') return; }
     }
     let text;
     try { text = await pickAndReadFile($('#gdb-db-file'), '.json'); } catch (e) { showToast(e.message, 'error'); return; }
     if (text == null) return;
-    applyDbText(text);
+    await applyDbText(text);
   });
   $('#gdb-save-db')?.addEventListener('click', async () => {
     if (!db) return;
@@ -180,7 +213,7 @@ function wire() {
     if (!globalThis.CheckersAndroid && window.showSaveFilePicker) {
       try {
         const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'База данных партий', accept: { 'application/json': ['.json'] } }] });
-        await writeToHandle(h, text);
+        invalidateBinding();await fileWrites;await writeToHandle(h, text);
         await setFileHandle(h);
         showToast('База данных сохранена в файл');
         return;
@@ -195,7 +228,7 @@ function wire() {
   $('#gdb-base-new')?.addEventListener('click', async () => {
     const name = prompt('Название новой базы:', 'Новая база'); if (!name) return;
     const id = db.bases.reduce((m, b) => Math.max(m, b.id || 0), 0) + 1;
-    db.bases.push({ id, name, games: [] }); currentBaseId = id;
+    db.bases.push({ id, name, games: [] }); currentBaseId = id;selectedId=null;
     await persist(); refreshUI();
   });
   $('#gdb-base-rename')?.addEventListener('click', async () => {
@@ -227,8 +260,7 @@ function wire() {
     const base = curBase(); if (!base) return;
     if (!selectedId) { showToast('Сначала выберите партию в списке', 'error'); return; }
     base.games = base.games.filter((g) => g.id !== selectedId); selectedId = null;
-    await persist(); renderBaseSelect(); renderList();
-    showToast('Партия удалена из базы');
+    if(await persist()){renderBaseSelect();renderList();showToast('Партия удалена из базы');}
   });
 
   $('#gdb-list')?.addEventListener('click', async (e) => {
@@ -239,36 +271,38 @@ function wire() {
   });
 }
 
-function applyDbText(text) {
-  try {
-    gdIndex.clear();statsSeq++;
-    db = normalizeDb(JSON.parse(text));
-    currentBaseId = db.bases[0]?.id ?? null; selectedId = null;
-    persist(); refreshUI();
-    showToast(`Открыта база данных «${db.name}»`);
-  } catch (e) { showToast('Файл не является базой данных: ' + e.message, 'error'); }
+async function applyDbText(text,h=null){
+ try{
+   const next=normalizeDb(JSON.parse(text),{strict:true});
+   if(db?.bases.some(b=>b.games.length)&&!confirm('Открыть другую базу? Сохраните текущую в файл при необходимости. Предыдущая рабочая копия будет сохранена.'))return false;
+   await replaceDb(next,h);showToast('Открыта база данных «'+db.name+'»');return true;
+ }catch(e){showToast('Файл не является корректной базой: '+e.message,'error');return false;}
 }
-
-export async function getGamesDbStats(fen){
- await ensureDb();
- if(gdIndex.has(fen))return gdIndex.get(fen);
- const token=++statsSeq,groups=new Map(),side=fen[0].toLowerCase();
- let count=0;
- for(const b of db?.bases||[])for(const game of b.games||[]){
-   if(token!==statsSeq)return [];
+async function buildPersonalIndex(){
+ const version=indexGeneration,source=db,groups=new Map();let count=0;
+ for(const b of source?.bases||[])for(const game of b.games||[]){
+   if(version!==indexGeneration)return null;
    try{
-     const parsed=parsePDN(game.pdn);let node=parsed.tree[0];
+     const parsed=parsePDN(game.pdn,{strict:true});if(parsed.headers.XRecovered)continue;
+     let node=parsed.tree[0],seen=new Set(),line=[],cursor=node;while(cursor){line.push(moveToString(cursor.move));cursor=cursor.children[0];}
+     const h=parsed.headers,id=await gameIdentity({white:h.White,black:h.Black,event:h.Event,date:h.Date,round:h.Round,result:parsed.result,fen:stateToFEN(parsed.rootState),moves:line});
      while(node){
-       if(stateToFEN(node.before)===fen){
-         const mv=normalizedMove(moveToString(node.move));
-         const g=groups.get(mv)||{from:node.move.from,to:node.move.to,mv,w:0,d:0,l:0,unknown:0,total:0};
-         g[resultFor(side,parsed.result||game.result)]++;g.total++;groups.set(mv,g);
+       const fen=stateToFEN(node.before),mv=normalizedMove(moveToString(node.move)),key=fen+'|'+mv;
+       if(!seen.has(key)){
+         seen.add(key);let byMove=groups.get(fen);if(!byMove)groups.set(fen,byMove=new Map());
+         const g=byMove.get(mv)||{from:node.move.from,to:node.move.to,mv,w:0,d:0,l:0,unknown:0,total:0,records:[]};
+         if(!g.records.some(x=>x.id===id)){const outcome=resultFor(fen[0],parsed.result||game.result);g[outcome]++;g.total++;g.records.push({id,outcome});}byMove.set(mv,g);
        }
        node=node.children[0];
      }
    }catch{}
    if(++count%12===0)await new Promise(r=>setTimeout(r,0));
  }
- const result=[...groups.values()];if(token===statsSeq){gdIndex.set(fen,result);while(gdIndex.size>64)gdIndex.delete(gdIndex.keys().next().value);}
- return result;
+ return version===indexGeneration?groups:null;
+}
+export async function getGamesDbStats(fen){
+ await ensureDb();
+ if(!positionIndex)positionIndex=buildPersonalIndex().catch(()=>null);
+ const index=await positionIndex;
+ return index?[...(index.get(fen)?.values()||[])]:[];
 }

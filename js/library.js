@@ -7,20 +7,20 @@
  * Админ (?admin=1): пакетная загрузка PDN (дубликаты — с вопросом о перезаписи),
  * экспорт games.json, удаление, перезагрузка из IndexedDB.
  */
-import { nameToIdx, getLegalMoves, stateToFEN, initialState } from './rules.js';
-import { normalizedMove, resultFor, lookupMaster, masterGame, masterExamples } from './master-index.js';
+import { nameToIdx, getLegalMoves, stateToFEN, initialState,getGameStatus } from './rules.js';
+import { normalizedMove, resultFor, lookupMaster, masterGame, masterExamples,gameIdentity } from './master-index.js';
 import { parsePDNBatch } from './pdn.js';
 import { downloadText, saveFileWithPicker } from './storage.js';
 import { showToast } from './toast.js';
-import { idbAll, idbPut, idbDel, idbBulkPut, idbSeedIfEmpty, idbPage } from './idb.js';
+import { idbAll, idbPut, idbDel, idbBulkPut, idbSeedIfEmpty, forLibraryPosition } from './idb.js';
 
 const ADMIN_KEY = 'ru-checkers-analyzer:admin';
 
 let games = [];
 const lookupCache=new Map();
 let queryToken=0,pendingQuery=null,renderToken=0;
-let adminLoaded=false;
-function invalidate(){queryToken++;lookupCache.clear();pendingQuery=null;}
+let adminLoaded=false;const identityCache=new Map();let masterExcluded=null;
+function invalidate(){queryToken++;lookupCache.clear();identityCache.clear();pendingQuery=null;}
 
 let adminMode = false, historyRef = null;
 let currentList = [], currentExamples=[];
@@ -84,26 +84,21 @@ function lookup(fen){
  if(pendingQuery?.fen===fen)return pendingQuery.promise;
  const token=++queryToken;
  const promise=(async()=>{
-   await idbSeedIfEmpty();
-   let after=null;const groups=new Map(),side=fen[0].toLowerCase();
-   while(token===queryToken){
-     const batch=await idbPage('libraryGames',after,64);
-     if(token!==queryToken)return [];
-     if(!batch.length)break;
-     for(const game of batch){
-       for(let p=0;p<(game.plies||[]).length;p++){
-         const row=game.plies[p];if(row.fen!==fen)continue;
-         const mv=normalizedMove(row.m),sq=mv.split(/[:-]/);
-         const g=groups.get(mv)||{mv,from:nameToIdx(sq[0]),to:nameToIdx(sq[sq.length-1]),w:0,d:0,l:0,unknown:0,total:0,best:null};
-         const c=classify(side,game.result);g[c]++;g.total++;
-         if(!g.best||orderRes(side,game.result)<orderRes(side,g.best.g.result))g.best={g:game,p};
-         groups.set(mv,g);
-       }
+   const groups=new Map(),side=fen[0].toLowerCase();
+   await forLibraryPosition(fen,game=>{
+     if(token!==queryToken)return false;
+     const seen=new Set();
+     for(let p=0;p<(game.plies||[]).length;p++){
+       const row=game.plies[p];if(row.fen!==fen)continue;
+       const mv=normalizedMove(row.m);if(seen.has(mv))continue;seen.add(mv);
+       const sq=mv.split(/[:-]/),g=groups.get(mv)||{mv,from:nameToIdx(sq[0]),to:nameToIdx(sq.at(-1)),w:0,d:0,l:0,unknown:0,total:0,best:null,ids:[]};
+       const c=classify(side,game.result);g[c]++;g.total++;
+       let identity=identityCache.get(game.id);if(!identity){identity=gameIdentity({white:game.white??'?',black:game.black??'?',date:game.date??'?',event:game.event??'?',round:game.round??'?',result:game.result,fen:game.plies[0].fen,moves:game.plies.map(p=>p.m)});identityCache.set(game.id,identity);}g.ids.push(identity);
+       if(!g.best||orderRes(side,game.result)<orderRes(side,g.best.g.result))g.best={g:game,p};groups.set(mv,g);
      }
-     after=batch[batch.length-1].id;
-   }
+   });
    if(token!==queryToken)return [];
-   const result=[...groups.values()];
+   const result=await Promise.all([...groups.values()].map(async g=>({...g,ids:await Promise.all(g.ids||[])})));
    lookupCache.set(fen,result);while(lookupCache.size>64)lookupCache.delete(lookupCache.keys().next().value);
    return result;
  })().finally(()=>{if(pendingQuery?.token===token)pendingQuery=null;});
@@ -141,7 +136,7 @@ async function renderLibrary() {
   if(!rootRequested&&!libraryFilter&&historyRef.isEmpty&&fen===stateToFEN(initialState())){if(cnt)cnt.textContent='0';body.innerHTML='<div class="lib-empty">Выберите вкладку или сделайте ход — покажу партии из библиотеки</div>';return;}
   body.innerHTML='<div class="lib-empty">Читаем библиотеку…</div>';
   let arr;
-  try{const [base,imported]=await Promise.all([lookup(fen),lookupMaster(fen,0)]);const merged=new Map(base.map(g=>[g.mv,{...g}]));for(const g of imported){const old=merged.get(g.move)||{mv:g.move,total:0,w:0,d:0,l:0,unknown:0,best:null};old.imported=g;merged.set(g.move,old);}arr=[...merged.values()];}catch(e){if(token===renderToken)body.textContent='Ошибка библиотеки: '+e.message;return;}
+  try{const base=await lookup(fen),excluded=new Set(base.flatMap(g=>g.ids||[])),imported=await lookupMaster(fen,0,excluded);if(token!==renderToken)return;masterExcluded=excluded;const merged=new Map(base.map(g=>[g.mv,{...g}]));for(const g of imported){const old=merged.get(g.move)||{mv:g.move,total:0,w:0,d:0,l:0,unknown:0,best:null};old.imported=g;merged.set(g.move,old);}arr=[...merged.values()];}catch(e){if(token===renderToken)body.textContent='Ошибка библиотеки: '+e.message;return;}
   if(token!==renderToken||stateToFEN(historyRef.currentState)!==fen)return;
   if(libraryFilter)arr=arr.filter(g=>g.mv===libraryFilter.move);
   arr=arr.slice().sort((a,b)=>(b.w+(b.imported?.w||0)-a.w-(a.imported?.w||0))||(b.total+(b.imported?.total||0)-a.total-(a.imported?.total||0)));
@@ -195,7 +190,7 @@ async function showExamples(btn){
  if(!offset&&target.childElementCount){target.replaceChildren();return;}
  btn.disabled=true;
  try{
-  const fen=stateToFEN(historyRef.currentState),refs=await masterExamples(fen,move,offset,20);
+  const fen=stateToFEN(historyRef.currentState),refs=await masterExamples(fen,move,offset,20,masterExcluded);
   const records=await Promise.all(refs.map(r=>masterGame(r.gameId)));
   if(!target.isConnected||stateToFEN(historyRef.currentState)!==fen)return;
   target.querySelector('[data-library-examples]')?.remove();
@@ -209,6 +204,7 @@ function playLibraryMove(moveStr) {
   if (!historyRef || !moveStr) return;
   const clean = String(moveStr).replace(/^\s*\d+[.…]+\s*/, '').trim();
   const state = historyRef.currentState;
+  if(getGameStatus(state).over){showToast('Партия завершена');return;}
   const squares = clean.toLowerCase().split(/[x:×-]/);
   if (squares.length < 2) return;
   const from = nameToIdx(squares[0]);
@@ -262,15 +258,15 @@ async function validateAndAddBatch(text) {
     if (!line.length) { skipped++; continue; }
     const plies = line.map((n) => ({ m: moveStrOf(n), fen: stateToFEN(n.before) }));
     const h = game.headers;
-    const sig = [h.White, h.Black, h.Date, h.Event, game.result, plies.map((p) => p.m).join(' ')].join('|');
+    const sig = [h.White,h.Black,h.Date,h.Event,h.Round,game.result,plies[0].fen,plies.map(p=>p.m).join(' ')].join('|');
     const rec = { sig, event: h.Event || '?', site: h.Site || '?', date: h.Date || '?', round: h.Round || '?', white: h.White || '?', black: h.Black || '?', result: game.result, gameType: h.GameType || '25', startPly: line[0].before.plies, plies };
     const existing = games.find((g) => g.sig === sig);
     if (existing) { dups.push({ oldId: existing.id, rec }); continue; }
-    newGames.push(rec);
+    if(newGames.some(g=>g.sig===sig)){skipped++;continue;}newGames.push(rec);
   }
   // перезапись дубликатов — с вопросом пользователю
   if (dups.length && confirm(`Найдено совпадающих партий: ${dups.length}. Перезаписать их в библиотеке?`)) {
-    for (const d of dups) { await idbDel('libraryGames', d.oldId); newGames.push(d.rec); }
+    for (const d of dups) newGames.push({...d.rec,id:d.oldId});
   } else if (dups.length) {
     skipped += dups.length;
   }

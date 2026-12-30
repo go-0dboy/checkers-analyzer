@@ -30,16 +30,7 @@ export function childTowardTip(cursor,tip){
  for(let n=tip;n&&n!==cursor;n=n.parent)if(n.parent===cursor)return n;
  return null;
 }
-export function playingStatus(node){
- const s=getGameStatus(node.state);if(s.over)return s;
- // The exact arrangement and side must occur three times on this line.
- const key=node.state.board.join(',');let count=0;
- for(let n=node;n;n=n.parent){
-   if(n.state.turn===node.state.turn&&n.state.board.join(',')===key&&++count===3)return {over:true,winner:null,reason:'Троекратное повторение позиции'};
-   if(n.state.reversiblePly===0)break;
- }
- return s;
-}
+export function playingStatus(node){return getGameStatus(node.state);}
 
 // Own one persistent worker while playing. Terminate on cancellation rather
 // than allow a blocking search to deliver a move into a different game.

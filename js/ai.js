@@ -1,6 +1,6 @@
 /** Analyzer adapter for pinned russian_draughts_engine v0.4.2. */
 import rd from './vendor/rd-engine.js';
-import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode } from './rules.js';
+import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode, getGameStatus } from './rules.js';
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove, stabilizeGrade } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
@@ -42,6 +42,7 @@ function exactChild(p,m){
   try {
     const list=new rd.MoveList();rd.generateAllMoves(p,p.sideToMove,list);
     if(!list.count)return {score:99999,tb:false,fact:exactFact(1,'terminal',1)};
+    if(p.reversiblePly>=8&&p.isRepetition(3))return {score:0,tb:false,fact:exactFact(0,'repetition')};
     if(p.reversiblePly>=30)return {score:0,tb:false,fact:exactFact(0,'clock')};
     const tb=verifiedTablebase.probeScore(p,1);
     return tb?{score:tb.score===0?0:-tb.score,tb:true,fact:exactFact(-tb.wdl,'tablebase',tb.dtm+1)}:null;
@@ -56,7 +57,7 @@ function exactContinuation(state,first){
   while(moves.length<128){
     const pos=toPosition(next),candidates=legalPairs(next);
     if(!candidates.length){end='terminal';break;}
-    if(pos.reversiblePly>=30){end='draw-limit';break;}
+    if(pos.reversiblePly>=30||pos.reversiblePly>=8&&pos.isRepetition(3)){end='draw-limit';break;}
     if(rd.popcount(pos.allPieces())>4)break;
     const k=next.turn+':'+next.board.join(',')+':'+pos.reversiblePly;
     if(seen.has(k))break;seen.add(k);
@@ -77,7 +78,7 @@ function scoreFallback(p,m,evaluator){
   try {return -evaluator(p);}
   finally{p.undoMove();}
 }
-function* analysisSteps(state,options={},single=false,onProgress=null,stream=false){
+function* analysisSteps(state,options={},single=false,onProgress=null,stream=false,singlePartial=null){
   const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines}=opts;
   const start=performance.now(),deadline=start+budget;
   let lastProgress=0,lastPercent=0;
@@ -92,7 +93,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;const completedRounds=[];
   common.rootCount=root.length;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
-  if(p.reversiblePly>=30)return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,'clock'),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
+  if(p.reversiblePly>=30||p.reversiblePly>=8&&p.isRepetition(3))return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,p.reversiblePly>=8&&p.isRepetition(3)?'repetition':'clock'),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
   const base=verifiedTablebase.probeScore(p);
   const direct=base?whiteFact(exactFact(base.wdl,'tablebase',base.dtm),sign):null;
   const resolved=new Map();
@@ -114,15 +115,19 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
   s.progressHook=onProgress?(n)=>report(nodes+n,finalDepth):null;
   // Single-PV uses the engine's native PVS/aspiration search. For move
   // grading and MultiPV, compare all candidates at a completed common depth.
-  if(!stream&&single&&lines===1&&!resolved.size&&!direct&&performance.now()<deadline){
-    const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>report(r.nodes,r.depth)});
-    nodes=r.nodes||0;tbHits=r.tbHits||0;
-    s.progressHook=null;
-    const m=root.find(x=>x.lo===r.moveLo&&x.hi===r.moveHi);
-    if(r.depth&&m){
+  if(single&&lines===1&&!resolved.size&&!direct&&performance.now()<deadline){
+    const resultFor=r=>{
+      const m=root.find(x=>x.lo===r.moveLo&&x.hi===r.moveHi);if(!r.depth||!m)return null;
       const line={move:m.move,san:moveToString(m.move),scoreWhite:sign*r.score||0,fact:scoreFact(sign*r.score||0),pv:pvText(state,r.pv)};
-      return {...common,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:[line],depth:r.depth,nodes,tbHits,timeMs:performance.now()-start};
-    }
+      return {...common,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:[line],depth:r.depth,nodes:r.nodes||0,tbHits:r.tbHits||0,timeMs:performance.now()-start};
+    };
+    let r;
+    try{r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>{
+      report(r.nodes,r.depth);finalDepth=r.depth;
+      const snapshot=resultFor(r);if(snapshot)singlePartial?.(snapshot);
+    }});}finally{s.progressHook=null;}
+    nodes=Math.max(r.nodes||0,s.nodes||0);tbHits=Math.max(r.tbHits||0,s.tbHits||0);
+    const result=resultFor({...r,nodes,tbHits});if(result)return result;
   }
   const snapshot=(final=false)=>{
     const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m,evaluator),pv:[m]})).sort((a,b)=>b.score-a.score);
@@ -167,9 +172,9 @@ function fullAnalysis(state,opts,single,onProgress){
 }
 // One iterative search: no restarting at depth 1 for each preview. The
 // time budget stays the user setting; yield to worker messages periodically.
-export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false){
- const it=analysisSteps(state,opts,false,onProgress,true);
+export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false,single=false){
  let lastYield=performance.now(),lastPartial=-Infinity,first=true;
+ const it=analysisSteps(state,opts,single,onProgress,true,r=>{const now=performance.now();if(!cancelled()&&(first||now-lastPartial>=80)){first=false;lastPartial=now;onPartial?.(r);}});
  const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
  try{
    while(!cancelled()){
@@ -229,7 +234,7 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
      }
    }
    all.lines=all.allLines.slice(0,limit);
-   all.scoreWhite=best.scoreWhite;all.fact=rootOutcome(all.allLines,sign,all.directFact,all.exact);
+   all.scoreWhite=best.scoreWhite;all.fact=rootOutcome(all.allLines,sign,all.directFact,all.allLines.length===all.rootCount);
    grade=gradeFromAnalysis(before,after,all);
    grade.playedPV=actualSan===actual.san?actual.pv:[actualSan,...actual.pv.split(' ').slice(1)].join(' ');
    grade.playedPVEnd=actual.pvEnd;grade.playedSan=actualSan;grade.playedMove=actualMove;
