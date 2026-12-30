@@ -43,6 +43,28 @@ try{
    if(width===390)await p.screenshot({path:'/tmp/r29-menu.png'});
    await p.locator('[data-action="setup"]').click();await check(1);
    assert.equal(await p.locator('#controls').isVisible(),false);
+   if(width===390||width===1280){
+    const click=async el=>width===390?el.tap():el.click();
+    const cell=sq=>p.locator('#board .square[data-sq="'+sq+'"]');
+    const choose=async tool=>click(p.locator('[data-tool="'+tool+'"]'));
+    const type=async sq=>cell(sq).locator('.piece').evaluateAll(es=>es.map(el=>[el.classList.contains('white')?'w':'b',el.classList.contains('king')]).map(([c,k])=>k?c.toUpperCase():c)[0]||null);
+    const fen=()=>p.locator('#setup-fen-text').textContent();
+    const original=await fen();
+    await click(p.locator('#btn-setup-clear'));const empty=await fen();
+    const squares=await p.evaluate(async()=>{const r=await import('/js/rules.js');const dark=Array.from({length:64},(_,i)=>i).filter(r.isDarkSquare);return {middle:dark.find(i=>r.rankOf(i)===3),whiteEnd:dark.find(i=>r.rankOf(i)===7),blackEnd:dark.find(i=>r.rankOf(i)===0),light:Array.from({length:64},(_,i)=>i).find(i=>!r.isDarkSquare(i))};});
+    for(const tool of ['w','b','W','B']){
+      await choose(tool);await click(cell(squares.middle));assert.equal(await type(squares.middle),tool);assert.notEqual(await fen(),empty);
+      await click(cell(squares.middle));assert.equal(await type(squares.middle),null);assert.equal(await fen(),empty);
+    }
+    await choose('w');await click(cell(squares.whiteEnd));assert.equal(await type(squares.whiteEnd),'W');await click(cell(squares.whiteEnd));assert.equal(await type(squares.whiteEnd),null);
+    await choose('b');await click(cell(squares.blackEnd));assert.equal(await type(squares.blackEnd),'B');await click(cell(squares.blackEnd));assert.equal(await type(squares.blackEnd),null);
+    await choose('w');await click(cell(squares.middle));await choose('B');await click(cell(squares.middle));assert.equal(await type(squares.middle),'B');
+    await choose('erase');await click(cell(squares.middle));assert.equal(await type(squares.middle),null);await click(cell(squares.middle));assert.equal(await fen(),empty);
+    await choose('w');await click(cell(squares.light));assert.equal(await fen(),empty);
+    // Initial position still edits normally, Cancel returns the board unchanged.
+    await click(p.locator('#btn-setup-initial'));assert.equal(await fen(),original);
+    console.log('PASS setup toggle, promotion, replacement, eraser, light cells and FEN',width);
+   }
    await p.locator('#btn-setup-cancel').click();await check(6);
    await p.locator('#menu-toggle').click();await p.locator('[data-toggle="play-menu"]').click();await p.locator('[data-action="play-wb"]').click();await check(1);
    assert(await p.locator('#bot-controls').isVisible());

@@ -492,7 +492,9 @@ function paintSetup(sq) {
   let tool = activeTool;
   if (tool === 'w' && rankOf(sq) === SIZE - 1) tool = 'W';
   else if (tool === 'b' && rankOf(sq) === 0) tool = 'B';
-  setupBoard[sq] = tool === 'erase' ? null : tool;
+  // Tapping the already selected piece again removes it. Compare after
+  // automatic promotion, so the end-rank king can be toggled as well.
+  setupBoard[sq] = tool === 'erase' || setupBoard[sq] === tool ? null : tool;
   syncSetup();
 }
 document.querySelectorAll('.tool[data-tool]').forEach((btn) => {
