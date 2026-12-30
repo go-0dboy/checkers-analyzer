@@ -31,16 +31,18 @@ try{
  const sq=await p.evaluate(async()=>{const m=await import('/js/rules.js');return m.getLegalMoves(m.initialState())[0];});
  await p.locator('#board .square[data-sq="'+sq.from+'"]').click();await p.locator('#board .square[data-sq="'+sq.to+'"]').click();await waitCount(2);
  assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');assert.equal(await p.evaluate(()=>window.botJobs[0].state.turn),'b');
- // R31: two half-moves back to the human turn without leaving game mode.
+ // R32: rewind, then play directly on the board, without the resume button.
  const active=()=>p.locator('#movelist .move.active').getAttribute('data-nid');
  const formerTip=await active(),firstMove=await p.locator('#movelist .move').first().getAttribute('data-nid');
- await p.locator('#btn-prev').click();await p.locator('#btn-prev').click();
+ await p.locator('#btn-prev').click();
+ assert.equal(await p.locator('#board .square.movable').count(),0);assert.match(await p.locator('#bot-status').textContent(),/Ход бота/);
+ await p.locator('#btn-prev').click();
  assert.equal(await p.locator('#bot-pause').getAttribute('aria-label'),'Продолжить отсюда');
  const beforeUndo=await count(),jobsBeforeUndo=await p.evaluate(()=>window.botJobs.length);
  await p.waitForTimeout(500);assert.equal(await count(),beforeUndo);assert.equal(await p.evaluate(()=>window.botJobs.length),jobsBeforeUndo);
  await p.locator('#btn-end').click();assert.equal(await active(),formerTip);assert.equal(await p.locator('#bot-pause').getAttribute('aria-label'),'Продолжить');
  assert.equal(await p.locator('#bot-status').textContent(),'Пауза');
- await p.locator('#btn-start').click();await p.locator('#bot-pause').click();assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');
+ await p.locator('#btn-start').click();assert(await p.locator('#board .square.movable').count()>0,'Human pieces must be movable immediately after rewind');
  assert.equal(await p.locator('#movelist .move.active').count(),0);
  const alternate=await p.evaluate(async(sq)=>{const r=await import('/js/rules.js');return r.getLegalMoves(r.initialState()).find(m=>m.from!==sq.from||m.to!==sq.to);},sq);
  await p.locator('#board .square[data-sq="'+alternate.from+'"]').tap();await p.locator('#board .square[data-sq="'+alternate.to+'"]').tap();await waitCount(4);
@@ -51,7 +53,7 @@ try{
  const newFirst=await active();assert.notEqual(newFirst,firstMove);
  await p.locator('#btn-end').click();assert.equal(await active(),newTip);
  // Replay the same move again; the existing child is reused, not duplicated.
- await p.locator('#btn-start').click();await p.locator('#bot-pause').click();
+ await p.locator('#btn-start').click();
  await p.locator('#board .square[data-sq="'+alternate.from+'"]').tap();await p.locator('#board .square[data-sq="'+alternate.to+'"]').tap();
  assert.equal(await active(),newFirst);await p.locator('#bot-pause').click();
  assert.equal(await p.locator('#movelist .move[data-nid="'+newFirst+'"]').count(),1);
@@ -60,7 +62,7 @@ try{
  assert.equal(exported.branches,2);assert.equal(exported.skipped,0);assert(exported.lines.every(n=>n>=1));
  await p.evaluate(()=>window.copied='');
  await menu('analyze');assert.equal(await p.locator('#mode-title').textContent(),'Анализ партии');assert(await count()>=4);
- console.log('PASS resume from selected node, preserve old line, navigate the active branch and reuse identical move');
+ console.log('PASS direct human move after rewind, preserve old line, navigate active branch and reuse identical move');
  // Load a recorded game and start at a selected middle move, not the end.
  await menu('load-clip','load-menu'); // clipboard currently empty -> manual paste modal
  await p.locator('#pdn-text').fill('[Event "Test"]\n[Result "*"]\n\n1. a3-b4 b6-a5 2. c3-d4 *');
@@ -120,12 +122,39 @@ try{
  const finished=await save('1-0');assert.match(finished,/c3:e5:g7/);assert.match(finished,/1-0\s*$/);
  // A recorded result is never rewritten, even if the bot plays on.
  await load(prefix+'[Result "1/2-1/2"]\n\n1... c5-d4 1/2-1/2');await p.locator('#btn-end').click();await finish();
+ assert.equal(await p.locator('.player-result.win').textContent(),'Победа 1-0');
  assert.match(await save('1/2-1/2'),/Игра с ботом: 1-0/);
  // A win on a variation must not finish the original unfinished main line.
  await load(prefix+'[Result "*"]\n\n1... c5-b4 (1... c5-d4) *');
  await p.locator('#movelist .move').filter({hasText:'c5-d4'}).click();await finish();
  const branch=await save('*');assert.match(branch,/Игра с ботом: 1-0/);assert.match(branch,/c5-b4/);
 
+ // Human playing black: rewind to own turn and drag a different move.
+ await load('[Result "*"]\n\n1. a3-b4 b6-a5 2. c3-d4 *');
+ await p.locator('#btn-end').click();await menu('play-bw','play-menu');
+ assert.equal(await p.locator('#bot-status').textContent(),'Ваш ход');
+ await p.locator('#btn-prev').click();assert.equal(await p.locator('#board .square.movable').count(),0);
+ await p.locator('#btn-prev').click();assert.match(await p.locator('#bot-status').textContent(),/можно изменить/);
+ const blackAlt=await p.evaluate(async()=>{const r=await import('/js/rules.js'),s=r.initialState();const n=r.makeMove(s,r.getLegalMoves(s).find(m=>r.moveToString(m)==='a3-b4'));return r.getLegalMoves(n).find(m=>r.moveToString(m)!=='b6-a5');});
+ const dragFrom=await p.locator('#board .square[data-sq="'+blackAlt.from+'"]').boundingBox(),dragTo=await p.locator('#board .square[data-sq="'+blackAlt.to+'"]').boundingBox();
+ await p.mouse.move(dragFrom.x+dragFrom.width/2,dragFrom.y+dragFrom.height/2);await p.mouse.down();await p.mouse.move(dragTo.x+dragTo.width/2,dragTo.y+dragTo.height/2,{steps:8});await p.mouse.up();
+ await p.waitForFunction(()=>document.querySelector('#bot-status').textContent==='Ваш ход',{},{timeout:40000});
+ assert(await count()>=5);assert.equal(await p.locator('#movelist .var-block').count(),1);
+ // A terminal recorded game can be rewound and a different multi-jump
+ // played directly. Intermediate jumps must never start the bot or a branch.
+ await load('[SetUp "1"]\n[FEN "W:WK22,29,32:B11,18"]\n[Result "1-0"]\n\n1. c3:e5:g7 1-0');
+ await p.locator('#btn-end').click();await menu('play-wb','play-menu');
+ await p.locator('#btn-prev').click();assert.match(await p.locator('#bot-status').textContent(),/можно изменить/);
+ await p.evaluate(()=>{const k='ru-checkers-analyzer:prefs';localStorage.setItem(k,JSON.stringify({...JSON.parse(localStorage.getItem(k)),autoCapture:false,autoMove:false}));});
+ const tapSquare=async name=>{const sq=await p.evaluate(async name=>(await import('/js/rules.js')).nameToIdx(name),name);await p.locator('#board .square[data-sq="'+sq+'"]').tap();};
+ const beforeCapture=await count(),beforeCaptureJobs=await p.evaluate(()=>window.botJobs.length);
+ await tapSquare('c3');await tapSquare('e5');assert.equal(await count(),beforeCapture);
+ await tapSquare('h8');assert.equal(await count(),beforeCapture+1);
+ assert.equal(await p.locator('#bot-status').textContent(),'Победа белых');assert.equal(await p.evaluate(()=>window.botJobs.length),beforeCaptureJobs);
+ const capturePDN=await save('1-0');assert.match(capturePDN,/c3:e5:g7/);assert.match(capturePDN,/c3:e5:h8/);
+ // A variation result must be displayed from its own position, not from the
+ // imported original game result.
+ assert.match(await p.locator('.player-result.win').textContent(),/1-0/);
  assert.deepEqual(errors,[]);
  console.log('PASS real worker, all three game modes, arbitrary selected position, original line, pause, ordinary review retained');
 }catch(e){throw e;}finally{await browser.close();}

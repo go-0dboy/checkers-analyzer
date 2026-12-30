@@ -109,6 +109,7 @@ const currentStatus=()=>mode==='play'?playingStatus(history.current):getGameStat
 history.onChange = () => { if(mode==='play'&&playCommitting)playTip=history.current; selected = null; activeHints = null; pending = null; sync(); };
 
 function sync() {
+  boardUI.cancelGesture();
   stopAutoCapture(); stopAutoStart();
   applyModeVisibility();
   if (mode === 'setup') { syncSetup(); drawAiArrow(); return; }
@@ -312,7 +313,8 @@ function configureBar(barEl, color, state, rootState, ctx) {
     let txt = '';
     if (ctx.over) { if (ctx.winner === color) txt = 'Победа'; else if (ctx.winner === null) txt = 'Ничья'; }
     res.hidden = !txt;
-    res.textContent = txt + (txt && isReal(gameHeaders.Result) && gameHeaders.Result !== '*' ? ' ' + gameHeaders.Result : '');
+    const result=mode==='play'&&ctx.over?(ctx.winner==='w'?'1-0':ctx.winner==='b'?'0-1':'1/2-1/2'):gameHeaders.Result;
+    res.textContent = txt + (txt && isReal(result) && result !== '*' ? ' ' + result : '');
     res.className = 'player-result' + (txt === 'Победа' ? ' win' : txt === 'Ничья' ? ' draw' : '');
     res.title = ctx.over && ctx.reason ? ctx.reason : '';
   }
@@ -325,7 +327,7 @@ function handleSquareClick(sq) {
   if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
   const state = history.currentState;
-  if (getGameStatus(state).over) return;
+  if (currentStatus().over) return;
   if (pending) {
     const step = pending.nextSteps.find((s) => s.to === sq);
     if (step) { stopAutoCapture(); performJumpStep(step); maybeAutoCapture(); return; }
@@ -350,7 +352,7 @@ function handleSquareClick(sq) {
 function handleDragDrop(from, to) {
   if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
-  if(getGameStatus(history.currentState).over)return;
+  if(currentStatus().over)return;
   if (pending) {
     if (from === pending.current) { const step = pending.nextSteps.find((s) => s.to === to); if (step) { performJumpStep(step); return; } }
     renderPending(); return;
@@ -445,7 +447,11 @@ function maybeAutoStart() {
   }, autoDelay());
 }
 function commitMove(move,fromBot=false) {
- if(currentStatus().over||mode==='play'&&(!fromBot&&!botGame.canHuman()||fromBot&&!botTurn(botGame.mode,history.currentState.turn)))return;
+ if(currentStatus().over)return;
+ if(mode==='play'){
+   if(fromBot){if(!botGame.atEnd||botGame.paused||!botTurn(botGame.mode,history.currentState.turn))return;}
+   else if(!botGame.prepareHumanMove())return;
+ }
  selected=null;activeHints=null;
  playCommitting=mode==='play';
  try{history.addMove(move);}finally{playCommitting=false;}
@@ -844,7 +850,7 @@ function startPlay(kind){
  $('#side-right').dataset.activeTab='notation-panel';
  sync();syncMetaPanel();
 }
-function pausePlay(){if(mode!=='play')return;stopAutoCapture();stopAutoStart();pending=null;botGame.pause();}
+function pausePlay(){if(mode!=='play')return;boardUI.cancelGesture();stopAutoCapture();stopAutoStart();pending=null;selected=null;activeHints=null;botGame.pause();renderAnalyze();}
 $('#bot-pause').addEventListener('click',()=>{
  if(mode!=='play')return;
  if(botGame.paused){
@@ -939,6 +945,7 @@ $('#btn-next').addEventListener('click',navigateForward);
 $('#btn-end').addEventListener('click',navigateEnd);
 
 function flipBoard() {
+  boardUI.cancelGesture();
   boardUI.toggleFlip(); // синхронно перерисовывает клетки и data-sq
   savePrefs({ flipped: boardUI.flipped });
   syncPlayerBars();

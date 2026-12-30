@@ -94,6 +94,7 @@ toggleFlip() { this.setFlipped(!this.flipped); }
   /** Режим расстановки: клетки кликабельны как холст, фигуры не тащим. */
   setSetupMode(on) { this.setupMode = on; this.boardEl.classList.toggle('setup-mode', on); }
   setInteractive(on) { this.interactive = on; }
+  cancelGesture() { this._cancelGesture(); }
 
   /**
    * Полная перерисовка по состоянию и «виду» (подсветки).
@@ -144,24 +145,25 @@ toggleFlip() { this.setFlipped(!this.flipped); }
     this.boardEl.addEventListener('pointerdown', (e) => this._onPointerDown(e));
     window.addEventListener('pointermove', (e) => this._onPointerMove(e), { passive: false });
     window.addEventListener('pointerup', (e) => this._onPointerUp(e));
-    window.addEventListener('pointercancel', () => this._cancelGesture());
+    window.addEventListener('pointercancel', (e) => { if(this._pending?.pointerId===e.pointerId)this._cancelGesture(); });
     this.boardEl.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   _onPointerDown(e) {
+    if (this._pending || e.isPrimary===false) return;
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
     const squareEl = e.target.closest('.square');
     if (!squareEl) return;
     const sq = Number(squareEl.dataset.sq);
     const pieceEl = squareEl.querySelector('.piece');
     const canDrag = !this.setupMode && this.interactive && Boolean(pieceEl) && squareEl.classList.contains('movable');
-    this._pending = { sq, pieceEl, canDrag, x0: e.clientX, y0: e.clientY, dragging: false, ghost: null };
+    this._pending = { pointerId:e.pointerId, sq, pieceEl, canDrag, x0: e.clientX, y0: e.clientY, dragging: false, ghost: null };
     if (canDrag) e.preventDefault();
   }
 
   _onPointerMove(e) {
     const p = this._pending;
-    if (!p || !p.canDrag) return;
+    if (!p || p.pointerId!==e.pointerId || !p.canDrag) return;
     if (!p.dragging) {
       if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 6) return;
       p.dragging = true;
@@ -178,7 +180,7 @@ toggleFlip() { this.setFlipped(!this.flipped); }
 
   _onPointerUp(e) {
     const p = this._pending;
-    if (!p) return;
+    if (!p || p.pointerId!==e.pointerId) return;
     this._pending = null;
     if (p.dragging) {
       this._teardownDrag(p);

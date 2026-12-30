@@ -60,9 +60,9 @@ test('forward navigation follows the active branch; rebasing never truncates pre
  assert.equal(childTowardTip(main,altReply),null);
  assert.equal(childTowardTip(altReply,altReply),null);
  a.setTip(altReply);a.bot.start('wb');a.bot.update();assert(a.bot.canHuman());
- a.h.goToNode(root);a.bot.update();assert(a.bot.paused);assert(!a.bot.canHuman());
- // Explicit resume from the selected root, not the old end.
- a.setTip(root);a.bot.resume();assert(a.bot.canHuman());
+ a.h.goToNode(root);a.bot.update();assert(a.bot.paused);assert(a.bot.canHuman());
+ // The human can commit directly, without a resume click.
+ assert(a.bot.prepareHumanMove());assert(!a.bot.paused);
  a.setTip(a.h.addMove(moves[1]));assert.equal(a.h.current,alt);assert.equal(root.children.length,2);
  a.bot.update();await wait();assert(a.workers.length===1);
  const stale=a.workers[0],job=stale.posts[0];
@@ -71,4 +71,19 @@ test('forward navigation follows the active branch; rebasing never truncates pre
  assert.equal(a.h.current,root);assert.deepEqual(root.children,[main,alt]);
  assert.equal(main.children[0],mainReply);assert.equal(alt.children[0],altReply);
  a.bot.stop();
+});
+
+test('rewind permits direct human move for both colors, never gives human the bot turn',async()=>{
+ for(const mode of ['wb','bw','bb']){
+  const a=harness(),root=a.h.root,first=a.h.addMove(getLegalMoves(root.state)[0]),second=a.h.addMove(getLegalMoves(first.state)[0]);
+  a.setTip(second);a.bot.start(mode);a.bot.update();
+  const old=a.bot.job;
+  a.h.goToNode(first);a.bot.update();assert(a.bot.paused);
+  assert.equal(a.bot.canHuman(),mode==='bw');assert.equal(a.bot.prepareHumanMove(),mode==='bw');
+  a.h.goToNode(root);a.bot.update();assert(a.bot.paused);
+  assert.equal(a.bot.canHuman(),mode==='wb');assert.equal(a.bot.prepareHumanMove(),mode==='wb');
+  if(old)assert(!a.bot.valid(old));
+  assert.equal(a.tip(),second);assert.equal(first.children[0],second);
+  a.bot.stop();
+ }
 });

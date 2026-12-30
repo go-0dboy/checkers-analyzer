@@ -54,12 +54,21 @@ export class BotGame{
  pause(){if(!this.mode)return;this.paused=true;this.cancel();this.update();}
  resume(){if(!this.mode)return;this.paused=false;this.update();}
  get atEnd(){return this.node()===(this.tip?this.tip():lastMainNode(this.root()));}
- canHuman(){return !!this.mode&&!this.paused&&this.atEnd&&!playingStatus(this.node()).over&&!botTurn(this.mode,this.node().state.turn);}
+ // Browsing pauses only the bot. A human can choose a continuation directly
+ // on their own turn; explicit pause at the live tip still requires resume.
+ canHuman(){return !!this.mode&&(!this.atEnd||!this.paused)&&!playingStatus(this.node()).over&&!botTurn(this.mode,this.node().state.turn);}
+ prepareHumanMove(){
+  if(!this.canHuman())return false;
+  // Stop the old session before committing the alternative. Do not call
+  // resume()/update() at the old node: onChange rebases the tip atomically.
+  if(!this.atEnd){this.cancel();this.paused=false;}
+  return true;
+ }
  emit(text,percent=0){this.onStatus({text,percent,thinking:!!this.job,paused:this.paused});}
  update(){
   if(!this.mode)return;
   const n=this.node(),status=playingStatus(n);
-  if(!this.atEnd){this.paused=true;this.cancel();this.emit(status.over?'Просмотр партии · позиция завершена':'Просмотр партии · продолжить отсюда');return;}
+  if(!this.atEnd){this.paused=true;this.cancel();this.emit(status.over?'Просмотр партии · позиция завершена':this.canHuman()?'Ваш ход · можно изменить':this.mode==='bb'?'Просмотр партии · ▶ продолжить':'Ход бота · назад или ▶');return;}
   if(status.over){if(this.job)this.cancel();this.emit(status.winner?'Победа '+(status.winner==='w'?'белых':'чёрных'):'Ничья · '+status.reason,100);return;}
   if(this.paused){this.emit('Пауза');return;}
   if(!botTurn(this.mode,n.state.turn)){if(this.job)this.cancel();this.emit('Ваш ход');return;}
