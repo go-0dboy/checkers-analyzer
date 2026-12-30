@@ -2,13 +2,13 @@
  * @module idb
  * IndexedDB-обёртка + хранилища анализатора.
  * Stores:
- *  libraryGames — партии «Библиотеки» (сид из data/ по манифесту);
+ *  libraryGames/masterGames/masterPositions/masterStats — прежние данные, оставлены из осторожности, не используются RDG-библиотекой;
  *  openings     — база дебютов (сид из data/ по манифесту);
  *  kv           — рабочая копия пользовательской «Базы партий»
  *                 (ключ 'gamesdb'); теряется при очистке кеша —
  *                 первоисточник это файл пользователя (сохранить/открыть).
  * Поставка: data/manifest.json перечисляет файлы баз, доступные по умолчанию;
- * при отсутствии манифеста используются games.json / openings.json.
+ * RDG-библиотека хранится отдельно, данные дебютов — openings.json.
  */
 const DB_NAME = 'checkers-analyzer';
 export const DB_VERSION = 6;
@@ -79,52 +79,8 @@ async function fetchJson(url) {
   return r && r.ok ? await r.json() : null;
 }
 
-let manifestPromise=null, librarySeed=null, openingSeed=null;
+let manifestPromise=null, openingSeed=null;
 function manifest(){if(!manifestPromise)manifestPromise=fetchJson('data/manifest.json').then(v=>v||{});return manifestPromise;}
-const SEED_KEY='builtin-library-seed-v5';
-// The packaged library is available even before lazy seeding. Existing user
-// databases (including an edited or empty completed database) remain authoritative.
-export async function idbLibraryCount(){
- const [count,marker,m]=await Promise.all([idbCount('libraryGames'),idbGet('kv',SEED_KEY),manifest()]);
- if(marker?.value?.complete||(!marker&&count>0))return count;
- return Math.max(count,Number(m.libraryCount)||0);
-}
-
-// Each APK library chunk and its progress marker commit atomically. A crash
-// cannot leave a partly seeded library mistaken for a complete one.
-async function seedChunk(games,next,files,offset=0){
- const db=await idb();
- return new Promise((resolve,reject)=>{
-   const t=db.transaction(['libraryGames','kv'],'readwrite'),store=t.objectStore('libraryGames');
-   for(const {id,...g} of games)store.put(indexedGame(g));
-   t.objectStore('kv').put({key:SEED_KEY,value:{next,offset,files,complete:next===files.length}});
-   t.oncomplete=()=>resolve();t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);
- });
-}
-export function idbSeedIfEmpty(){
- if(!librarySeed)librarySeed=seedLibrary().catch(e=>{librarySeed=null;throw e;});
- return librarySeed;
-}
-async function seedLibrary(){
- const prior=(await idbGet('kv',SEED_KEY))?.value;
- if(prior?.complete||(!prior&&await idbCount('libraryGames')>0))return;
- const m=await manifest(),files=m.library?.length?m.library:['games.json'];
- if(prior&&JSON.stringify(prior.files)!==JSON.stringify(files))throw Error('Формат незавершённого импорта библиотеки изменился');
- const fresh=!prior&&await idbCount('libraryGames')===0;
- let next=prior?.next||0;
- for(;next<files.length;next++){
-   const f=files[next];
-   // Only local files from the package manifest.
-   if(!/^[a-zA-Z0-9_.-]+$/.test(f))throw Error('Некорректный файл библиотеки');
-   const d=await fetchJson('data/'+f);
-   if(!Array.isArray(d?.games))throw Error('Не удалось прочитать часть библиотеки: '+f);
-   const begin=next===prior?.next?(prior.offset||0):0;
-   if(begin>d.games.length)throw Error('Некорректный маркер библиотеки');
-   if(!d.games.length||begin===d.games.length)await seedChunk([],next+1,files);
-   for(let offset=begin;offset<d.games.length;offset+=128){const end=Math.min(d.games.length,offset+128);await seedChunk(d.games.slice(offset,end),end===d.games.length?next+1:next,files,end===d.games.length?0:end);await new Promise(r=>setTimeout(r,0));}
- }
- if(fresh)await idbPut('kv',{key:INDEX_KEY,value:{complete:true}});
-}
 export function idbSeedOpenings(){
  if(!openingSeed)openingSeed=(async()=>{
    if(await idbCount('openings'))return;
@@ -141,46 +97,6 @@ export function idbGetMany(store,keys){
    keys.forEach((key,i)=>{const r=s.get(key);r.onsuccess=()=>{out[i]=r.result;};});
    t.oncomplete=()=>resolve(out);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);
  }));
-}
-
-// Lazy, resumable v5 -> v6 enrichment. Reads and writes each bounded batch
-// within one transaction; a deleted game cannot be resurrected by migration.
-let libraryIndexPromise=null;
-const INDEX_KEY='library-fens-index-v6';
-async function enrichLibrary(){
- await idbSeedIfEmpty();
- const database=await idb();
- let marker=(await idbGet('kv',INDEX_KEY))?.value;
- if(marker?.complete)return;
- let after=marker?.after??null;
- for(;;){
-   const batch=await new Promise((resolve,reject)=>{
-     const tx=database.transaction(['libraryGames','kv'],'readwrite'),store=tx.objectStore('libraryGames'),kv=tx.objectStore('kv');
-     const q=store.openCursor(after===null?undefined:IDBKeyRange.lowerBound(after,true));
-     let n=0,last=after,complete=false;
-     q.onsuccess=()=>{
-       const c=q.result;
-       if(!c||n>=128){complete=!c;kv.put({key:INDEX_KEY,value:{after:last,complete}});return;}
-       last=c.primaryKey;n++;if(!Array.isArray(c.value.fens))c.update(indexedGame(c.value));c.continue();
-     };
-     tx.oncomplete=()=>resolve({after:last,complete});tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
-   });
-   after=batch.after;if(batch.complete)return;
-   await new Promise(resolve=>setTimeout(resolve,0));
- }
-}
-export function ensureLibraryIndex(){
- if(!libraryIndexPromise)libraryIndexPromise=enrichLibrary().catch(e=>{libraryIndexPromise=null;throw e;});
- return libraryIndexPromise;
-}
-export async function forLibraryPosition(fen,visit){
- await ensureLibraryIndex();
- const database=await idb();
- return new Promise((resolve,reject)=>{
-   const tx=database.transaction('libraryGames','readonly'),q=tx.objectStore('libraryGames').index('fens').openCursor(IDBKeyRange.only(fen));
-   q.onsuccess=()=>{const c=q.result;if(!c)return;if(visit(c.value)!==false)c.continue();};
-   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
- });
 }
 
 export async function clearReviewCache(){

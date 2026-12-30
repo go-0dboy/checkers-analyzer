@@ -1,14 +1,4 @@
-// All built-in Library entries must be reopenable at the exact recorded FEN.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import {libraryPDN} from '../js/library.js';
-import {parsePDN} from '../js/pdn.js';
-import {stateToFEN,moveToString} from '../js/rules.js';
-const games=JSON.parse(fs.readFileSync(new URL('../data/games.json',import.meta.url),'utf8')).games;
-let plies=0;
-for(const g of games){
- const p=parsePDN(libraryPDN(g),{strict:true});let n=p.tree[0],i=0;
- while(n){assert.equal(stateToFEN(n.before),g.plies[i].fen,g.id+' FEN '+i);assert.equal(moveToString(n.move),g.plies[i].m,g.id+' move '+i);i++;n=n.children[0];}
- assert.equal(i,g.plies.length);assert.equal(p.skipped.length,0);plies+=i;
-}
-console.log({games:games.length,plies});
+import fs from 'node:fs';import assert from 'node:assert/strict';import {Database} from '../js/rdg/database.js';import {toPDN,parseGame} from '../js/rdg/codec.js';import {pdnRecords} from '../js/rdg/pdn-stream.js';
+if(!process.argv[2])throw Error('Usage: node tests/verify-library-pdn.mjs <RDG2 file>');
+const db=(await Database.open(new Blob([fs.readFileSync(process.argv[2])]))).db;let seen=0;
+for(let at=0;at<db.records.length;at+=256){const pdn=new Blob(db.records.slice(at,at+256).map((r,j)=>toPDN(r,db.metadata[at+j])));for await(const x of pdnRecords(pdn)){const {record,metadata}=parseGame(x.headers,x.text,x.ending);assert.deepEqual(record,db.records[seen]);assert.deepEqual(metadata,db.metadata[seen++]);}}assert.equal(seen,db.records.length);console.log({games:seen,plies:db.plies});

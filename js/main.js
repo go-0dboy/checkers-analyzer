@@ -38,7 +38,8 @@ import {BotGame,botTurn,playingStatus,lastMainNode,childTowardTip,validMode} fro
 import {clearReviewCache} from './idb.js';
 import {encodeSession,readSession,saveSession,nodePath,resolvePath} from './working-session.js';
 import { initMasterUI } from './master-ui.js';
-import { lookupMaster, normalizedMove } from './master-index.js';
+import { normalizedMove } from './master-index.js';
+import {rdgRequest} from './rdg-library-service.js';
 
 const $ = (sel) => document.querySelector(sel);
 const boardUI = new BoardUI({
@@ -1148,16 +1149,14 @@ function scheduleAnalysis(force=false){
     try{lastAi.book=getOpeningBook().get(fen)||[];lastAi.stats=[];}catch(e){console.warn('Статистика:',e);}
     const statsId=aiSeq;
     Promise.all([getLibraryStats(fen).catch(()=>[]),getGamesDbStats(fen).catch(()=>[])]).then(async ([base,personal])=>{
-      const ids=new Set(base.flatMap(g=>g.ids||[])),unique=[];
+      const personalIds=[...new Set(personal.flatMap(g=>(g.records||[]).map(x=>x.id)))];
+      const ids=new Set(personalIds.length?await rdgRequest('has',{ids:personalIds}):[]),unique=[];
       for(const g of personal){
         const row={...g,w:0,d:0,l:0,unknown:0,total:0};
         for(const x of g.records||[]){if(ids.has(x.id))continue;row[x.outcome]++;row.total++;}if(row.total)unique.push(row);
       }
-      for(const g of personal)for(const x of g.records||[])ids.add(x.id);
       if(statsId!==aiSeq)return;
-      lastAi.stats=[...base,...unique];if(lastAi.result)renderAnalysis();
-      const masters=await lookupMaster(fen,0,ids);
-      if(statsId!==aiSeq)return;lastAi.masters=masters;if(lastAi.result)renderAnalysis();
+      lastAi.stats=[...base,...unique];lastAi.masters=[];if(lastAi.result)renderAnalysis();
     }).catch(e=>console.warn('Статистика:',e));
   }
   const reviewed=!force?reviewUI?.lookup(history.current):null;

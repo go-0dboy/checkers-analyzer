@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve,extname } from 'node:path';
 import assert from 'node:assert/strict';
 const root=resolve('.');
+const rdgCount=JSON.parse(await readFile(resolve(root,'data/rdg-library/manifest.json'),'utf8')).games;
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip','.bin':'application/octet-stream'};
 const server=createServer(async(req,res)=>{
   try{let p=new URL(req.url,'http://localhost').pathname;if(p==='/')p='/index.html';const f=resolve(root,'.'+p);if(!f.startsWith(root+'/'))throw Error('bad path');const b=await readFile(f);res.writeHead(200,{'Content-Type':mime[extname(f)]||'application/octet-stream'});res.end(b);}catch{res.writeHead(404);res.end();}
@@ -96,13 +97,13 @@ try{
  await page.waitForFunction(()=>document.querySelector('#review-progress-label').textContent.includes('Разбор завершён'));
  assert.equal(await page.evaluate(()=>window.reviewRequests),reviewCount);
  console.log('PASS separate whole-game review tab, four categories, text-only notation and cached report');
- // Master database: two unique games and one duplicate, comment/variation retained.
+ // Completed PDN main lines into RDG2: two records, one duplicate.
  if(await page.locator('#btn-start').isEnabled())await page.locator('#btn-start').click();await page.locator('#settings-toggle').click();
  const sample='[Event "Мастера A"]\n[White "Иванов"]\n[Black "Петров"]\n[Result "1-0"]\n\n1. a3-b4 {note} (1. c3-d4) b6-a5 1-0\n';
- const second='[Event "Мастера B"]\n[White "Сидоров"]\n[Black "Орлов"]\n[Result "*"]\n\n1. a3-b4 b6-a5 *\n';
+ const second='[Event "Мастера B"]\n[White "Сидоров"]\n[Black "Орлов"]\n[Result "1/2-1/2"]\n\n1. a3-b4 b6-a5 1/2-1/2\n';
  await page.locator('#master-file').setInputFiles({name:'masters.pdn',mimeType:'text/plain',buffer:Buffer.from(sample+second+sample)});
  await page.waitForFunction(()=>document.querySelector('#master-status').textContent.includes('Готово:'),{},{timeout:30000});
- await page.waitForFunction(()=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===11370);
+ await page.waitForFunction(n=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===n,rdgCount+2);
  assert((await page.locator('#master-status').textContent()).includes('Готово: 2 · дубли 1'));
  if(process.env.MASTER_STRESS){
    const start=Date.now();
@@ -119,18 +120,18 @@ try{
  await page.locator('[data-library-reset]').click();
  if(await page.locator('#btn-start').isEnabled())await page.locator('#btn-start').click();
  await page.locator('[data-library-examples="a3-b4"]').first().waitFor({timeout:45000});
- assert((await page.locator('[data-library-examples="a3-b4"]').first().textContent()).includes('1–0–0 · ? 1'));
- await page.locator('[data-library-examples="a3-b4"]').first().click();await page.locator('[data-master-game]').first().waitFor();
- assert((await page.locator('[data-master-game]').first().textContent()).includes('Иванов')||(await page.locator('[data-master-game]').first().textContent()).includes('Сидоров'));
+ assert((await page.locator('[data-library-examples="a3-b4"]').first().textContent()).includes('2'));
+ await page.locator('[data-library-examples="a3-b4"]').first().click();await page.locator('.lib-examples [data-rdg-game]').first().waitFor();
+ assert((await page.locator('.lib-examples [data-rdg-game]').first().textContent()).includes('Иванов')||(await page.locator('.lib-examples [data-rdg-game]').first().textContent()).includes('Сидоров'));
  // Custom replacement dialog: cancel preserves the original tree, confirm loads.
  let nativeDialogs=0;page.on('dialog',d=>{nativeDialogs++;d.accept();});
  const originalTree=await page.locator('#movelist').innerHTML();
- await page.locator('[data-master-game]').first().click();await page.locator('#replace-modal').waitFor();
+ await page.locator('.lib-examples [data-rdg-game]').first().click();await page.locator('#replace-modal').waitFor();
  assert.match(await page.locator('#replace-title').textContent(),/библиотеки/);
  await page.locator('#replace-modal .modal-foot [data-cancel]').click();
  assert.equal(await page.locator('#movelist').innerHTML(),originalTree);
  // Load a master game, then save it to the personal game database.
- await page.locator('[data-master-game]').first().click();await page.locator('#replace-accept').click();
+ await page.locator('.lib-examples [data-rdg-game]').first().click();await page.locator('#replace-accept').click();
  await page.locator('#replace-modal').waitFor({state:'hidden'});await page.locator('[data-tab="gamesdb-panel"]').click();
  await page.locator('#gdb-add').click();await page.locator('#save-f-white').fill('R9 тест');await page.locator('#save-apply').click();
  await page.locator('.gdb-card').first().waitFor();
@@ -144,7 +145,7 @@ try{
  assert.match(await page.locator('#movelist').innerText(),/a3-b4/);
  console.log('PASS custom library/database confirmations, cancellation and empty-game direct loading');
  await page.locator('[data-tab="analysis-panel"]').click();
- console.log('PASS streaming master import, duplicate/unknown-result handling and game references');
+ console.log('PASS streaming master import, duplicate/result handling and game references');
  assert.equal(await page.locator('#tb-import,#tb-clear4,#tb-status,[data-pref="aiTablebase"]').count(),0);
  await page.locator('#menu-toggle').click();await page.locator('[data-toggle="load-menu"]').click();
  const tbChooser=page.waitForEvent('filechooser');await page.locator('[data-action="load-file"]').click();
@@ -153,7 +154,7 @@ try{
  assert((await page.locator('.ai-meta').textContent()).includes('0 узл.'));
  console.log('PASS automatically loaded 4-piece web base, exact root without search');
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
- await page.waitForFunction(async()=>{const c=await caches.open('checkers-v38-branch-r37');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
+ await page.waitForFunction(async()=>{const c=await caches.open('checkers-v39-branch-r38');return Boolean(await c.match('./js/vendor/rd-engine.js'))&&Boolean(await c.match('./data/rd-tb-123.gz'))&&Boolean(await c.match('./data/rd-tb-4.gz'));});
  await ctx.setOffline(true);await page.reload();await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:15000});
  assert(await page.locator('.ai-line').count()>0);console.log('PASS offline app + worker + bundled engine');
  assert.deepEqual(errors,[]);

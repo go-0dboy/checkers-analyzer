@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import assert from 'node:assert/strict';
 const root = resolve(process.argv[2] || 'android/build/stage/web');
+const libraryManifest=JSON.parse(await readFile(resolve(root,'data/rdg-library/manifest.json'),'utf8'));
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip'};
 const browser = await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
@@ -46,7 +47,7 @@ try {
  assert.equal(await page.evaluate(()=>window.nativeError),null);assert(await page.evaluate(()=>document.documentElement.classList.contains('android-app')));
  assert(!requested.some(p=>p.includes('rd-tb-4.pack')||p.includes('/data/library-')));
  await page.locator('#settings-toggle').click();
- await page.waitForFunction(()=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===11368);
+ await page.waitForFunction(n=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===n,libraryManifest.games);
  assert(!requested.some(p=>p.includes('/data/library-')));
  if(process.env.R8_SETTINGS_SCREENSHOT){await page.locator('#library-import-settings').scrollIntoViewIfNeeded();await page.screenshot({path:process.env.R8_SETTINGS_SCREENSHOT});}
  await page.locator('#settings-modal [data-close]').click();

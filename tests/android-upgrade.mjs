@@ -67,7 +67,7 @@ try{
   assert.equal(migrated.prefs.theme,'forest');assert.equal(migrated.prefs.flipped,true);
   if(oldVersion===5)assert.equal(migrated.master.white,'Saved master');
   await page.locator('#settings-toggle').click();
-  await page.waitForFunction(n=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===n,oldVersion===5?2:1);
+  await page.waitForFunction(n=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===n,JSON.parse(await readFile(resolve(root,'data/rdg-library/manifest.json'),'utf8')).games);
   await page.locator('#settings-modal [data-close]').click();
   await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:30000});
   assert(seen.some(p=>p.includes('rd-tb-4.pack')));assert(!seen.some(p=>p.includes('/data/library-')));

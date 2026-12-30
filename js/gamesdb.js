@@ -285,7 +285,7 @@ async function buildPersonalIndex(){
    try{
      const parsed=parsePDN(game.pdn,{strict:true});if(parsed.headers.XRecovered)continue;
      let node=parsed.tree[0],seen=new Set(),line=[],cursor=node;while(cursor){line.push(moveToString(cursor.move));cursor=cursor.children[0];}
-     const h=parsed.headers,id=await gameIdentity({white:h.White,black:h.Black,event:h.Event,date:h.Date,round:h.Round,result:parsed.result,fen:stateToFEN(parsed.rootState),moves:line});
+     const h=parsed.headers,id=await gameIdentity({white:h.White,black:h.Black,event:h.Event,site:h.Site,date:h.Date,round:h.Round,result:parsed.result,fen:stateToFEN(parsed.rootState),moves:line});
      while(node){
        const fen=stateToFEN(node.before),mv=normalizedMove(moveToString(node.move)),key=fen+'|'+mv;
        if(!seen.has(key)){

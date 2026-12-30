@@ -67,13 +67,12 @@ try{
  {
   const {c,p,errors}=await create(true);
   const r=await p.evaluate(async()=>{
-    const I=await import('/js/idb.js'),M=await import('/js/master-index.js'),L=await import('/js/library.js'),R=await import('/js/rules.js');
-    const pdn='[White "A"]\n[Black "B"]\n[Date "2026.12.30"]\n[Event "Test"]\n[Round "1"]\n[Result "1-0"]\n1. a3-b4 1-0',record=await M.makeMasterRecord(pdn),fen=R.stateToFEN(R.initialState());
-    await I.idbPut('libraryGames',{id:1,white:'A',black:'B',date:'2026.12.30',event:'Test',round:'1',result:'1-0',plies:[{fen,m:'a3-b4'}]});
-    await M.commitMasterBatch([record]);
-    const base=await L.getLibraryStats(fen),master=await M.lookupMaster(fen,0),filtered=await M.lookupMaster(fen,0,new Set(base.flatMap(g=>g.ids)));
-    return {base:base[0].total,master:master[0].total,filtered:filtered.length,hasIndex:(await I.idb()).transaction('libraryGames','readonly').objectStore('libraryGames').indexNames.contains('fens')};
+    const I=await import('/js/idb.js'),L=await import('/js/library.js'),S=await import('/js/rdg-library-service.js'),R=await import('/js/rules.js');
+    const fen=R.stateToFEN(R.initialState()),before=await L.getLibraryStats(fen),n=await S.rdgRequest('count');
+    await I.idbPut('libraryGames',{id:1,white:'Legacy',black:'B',result:'1-0',plies:[{fen,m:'a3-b4'}]});
+    await I.idbPut('masterGames',{id:'old-master',pdn:'1. a3-b4 1-0'});
+    const after=await S.rdgRequest('query',{fen});return {before,after,n,afterCount:await S.rdgRequest('count')};
   });
-  assert.deepEqual(r,{base:1,master:1,filtered:0,hasIndex:true});assert.deepEqual(errors,[]);console.log('PASS indexed library search and cross-source duplicate exclusion');await c.close();
+  assert.deepEqual(r.before,r.after);assert.equal(r.n,r.afterCount);assert.deepEqual(errors,[]);console.log('PASS legacy library excluded from RDG index and count');await c.close();
  }
 }finally{await browser.close();}

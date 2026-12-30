@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Copy repository web resources, replacing network-only HTML features for Android."""
-import gzip, hashlib, json, pathlib, re, shutil, struct, sys
+import gzip, hashlib, json, pathlib, re, shutil, struct, sys, os
 root = pathlib.Path(__file__).resolve().parent.parent
 out = pathlib.Path(sys.argv[1]).resolve()
 expected = "dcd0f1a5c32bffffe66e1a4d8a1244645e9348b1453addd52a53c5ed898315f5"
@@ -36,24 +36,19 @@ assert len(compact)==18411520 and hashlib.sha256(compact).hexdigest()=="58555bff
 (out / "data/rd-tb-4.pack").write_bytes(compact)
 (out / "data/rd-tb-4.gz").unlink()
 del raw,compact
-# Split the 48 MB built-in game archive into bounded JSON assets. This is
-# packaging-only; the original repository archive is unchanged.
-manifest=json.loads((root / "data/manifest.json").read_text())
-new_files=[]
-library_count=0
-for f in manifest["library"]:
-    original=root / "data" / f
-    games=json.loads(original.read_text())["games"]
-    library_count+=len(games)
-    for start in range(0,len(games),128):
-        name=f"library-{len(new_files):04d}.json"
-        (out/"data"/name).write_text(json.dumps({"games":games[start:start+128]},ensure_ascii=False,separators=(",",":")))
-        new_files.append(name)
-    (out/"data"/f).unlink()
-    del games
-assert manifest["libraryCount"]==library_count
-manifest["library"]=new_files
-(out/"data/manifest.json").write_text(json.dumps(manifest,ensure_ascii=False))
+# The old JSON library is never packaged. A private prevalidated RDG
+# library is supplied separately; repository builds use an empty manifest.
+old=out/"data"/"games.json"
+if old.exists(): old.unlink()
+base=os.environ.get("RDG_LIBRARY_ASSETS")
+if base:
+    source=pathlib.Path(base).resolve()
+    m=json.loads((source/"manifest.json").read_text())
+    assert m["version"]==2 and (source/m["base"]).is_file()
+    assert (source/m["identities"]).is_file()
+    destination=out/"data"/"rdg-library"
+    shutil.rmtree(destination,ignore_errors=True)
+    shutil.copytree(source,destination)
 html = (root / "index.html").read_text()
 html = re.sub(r'(?m)^.*<link[^>]*https://fonts\.[^>]*>\s*$', '', html)
 html, n = re.subn(r'<script>\s*if \(\'serviceWorker\' in navigator\).*?</script>', '', html, flags=re.S)

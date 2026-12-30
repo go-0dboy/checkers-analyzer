@@ -1,32 +1,23 @@
-import {idbLibraryCount} from './idb.js';
-import {masterCount} from './master-index.js';
-import {downloadText} from './storage.js';
+import {rdgRequest,cancelRDG} from './rdg-library-service.js';
+import {downloadBlob,downloadText} from './storage.js';
 import {showToast} from './toast.js';
 const $=s=>document.querySelector(s);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function initMasterUI({onUpdate}){
- const status=$('#master-status'),input=$('#master-file'),progress=$('#master-progress');
- let worker=null,importErrors=[],errorTotal=0;
- let countToken=0,lastCount=0;
- async function count(){const token=++countToken;try{const [builtIn,added]=await Promise.all([idbLibraryCount(),masterCount()]);if(token===countToken)$('#master-count').textContent=(builtIn+added).toLocaleString('ru-RU');}catch{}}
- function showStatus(value){status.hidden=false;status.textContent=value;}
- function showErrors(d){importErrors=d.errors||[];errorTotal=d.invalid||0;$('#master-errors-download').hidden=!importErrors.length;}
- $('#master-errors-download').addEventListener('click',async()=>{try{await downloadText('PDN-import-errors.txt','Ошибок: '+errorTotal+'\n'+importErrors.join('\n')+(errorTotal>importErrors.length?'\nЖурнал ограничен первыми 10000 ошибками.':''),'text/plain');}catch(e){showToast(e.message,'error');}});
+ const status=$('#master-status'),input=$('#master-file'),progress=$('#master-progress');let busy=false,errors=[],errorTotal=0,countToken=0,lastCount=0;
+ async function count(){const token=++countToken;try{const n=await rdgRequest('count');if(token===countToken)$('#master-count').textContent=n.toLocaleString('ru-RU');}catch(e){if(token===countToken)$('#master-count').textContent='Ошибка';showStatus(e.message);}}
+ function showStatus(s){status.hidden=false;status.textContent=s;}
+ function setBusy(v){busy=v;$('#master-import').disabled=v;$('#master-save').disabled=v;$('#master-stop').disabled=!v;}
+ function update(d){progress.max=Math.max(1,d.total);progress.value=d.bytes;showStatus(d.stage==='export'?'Упаковка RDG: '+Math.round(d.bytes/progress.max*100)+'%':'Импорт: '+d.added+' · дубли '+d.duplicates+' · пропущено '+d.invalid);if(Date.now()-lastCount>1000){lastCount=Date.now();count();}}
  $('#settings-toggle').addEventListener('click',count);
  $('#master-import').addEventListener('click',()=>input.click());
- input.addEventListener('change',()=>{
-   const file=input.files?.[0];input.value='';if(!file||worker)return;
-   importErrors=[];errorTotal=0;$('#master-errors-download').hidden=true;
-   worker=new Worker('js/master-import-worker.js',{type:'module'});$('#master-import').disabled=true;$('#master-stop').disabled=false;progress.value=0;
-   const finish=()=>{worker?.terminate();worker=null;$('#master-import').disabled=false;$('#master-stop').disabled=true;count();onUpdate?.();};
-   worker.onerror=e=>{showStatus('Ошибка импорта: '+e.message);finish();};
-   worker.onmessage=e=>{const d=e.data;
-     if(d.type==='progress'){progress.max=Math.max(1,d.total);progress.value=d.bytes;showStatus('Импорт: '+d.added+' · дубли '+d.duplicates+' · пропущено '+d.invalid);if(Date.now()-lastCount>400){lastCount=Date.now();count();}}
-     else if(d.type==='done'){showErrors(d);progress.value=progress.max;showStatus('Готово: '+d.added+' · дубли '+d.duplicates+' · пропущено '+d.invalid+(d.errors.length?' ('+d.errors[0]+')':''));finish();}
-     else if(d.type==='error'){showErrors(d);showStatus('Ошибка: '+d.error+' · сохранено '+d.added);finish();}
-   };
-   worker.postMessage({type:'import',file,encoding:$('#master-encoding').value});
+ input.addEventListener('change',async()=>{
+  const file=input.files?.[0];input.value='';if(!file||busy)return;
+  errors=[];errorTotal=0;$('#master-errors-download').hidden=true;setBusy(true);progress.value=0;
+  try{const d=await rdgRequest('import',{file,encoding:$('#master-encoding').value},update);errors=d.errors||[];errorTotal=d.invalid||0;$('#master-errors-download').hidden=!errors.length;showStatus((d.error?'Ошибка: '+d.error+' · ':d.cancelled?'Остановлено · ':'Готово: ')+d.added+' · дубли '+d.duplicates+' · пропущено '+d.invalid);if(!d.cancelled&&!d.error)progress.value=progress.max;}
+  catch(e){showStatus('Ошибка: '+e.message);}finally{setBusy(false);count();onUpdate?.();}
  });
- $('#master-stop').addEventListener('click',()=>{if(!worker)return;worker.terminate();worker=null;$('#master-import').disabled=false;$('#master-stop').disabled=true;showStatus('Импорт остановлен. Сохранённые партии остаются.');count();onUpdate?.();});
+ $('#master-save').addEventListener('click',async()=>{if(busy)return;setBusy(true);progress.value=0;try{const blob=await rdgRequest('export',{},update);if(!blob){showStatus('Сохранение отменено');return;}$('#master-stop').disabled=true;const r=await downloadBlob('Checkers-Base.rdg',blob);showStatus(r?'RDG сохранён · '+blob.size.toLocaleString('ru-RU')+' Б · без индекса':'Сохранение отменено');}catch(e){showStatus('Ошибка: '+e.message);}finally{setBusy(false);}});
+ $('#master-stop').addEventListener('click',()=>{if(busy){cancelRDG();$('#master-stop').disabled=true;showStatus('Останавливаем…');}});
+ $('#master-errors-download').addEventListener('click',async()=>{try{await downloadText('PDN-import-errors.txt','Ошибок: '+errorTotal+'\n'+errors.join('\n')+(errorTotal>errors.length?'\nЖурнал ограничен первыми 10000 ошибками.':''),'text/plain');}catch(e){showToast(e.message,'error');}});
  return {count};
 }
