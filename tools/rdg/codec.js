@@ -1,6 +1,7 @@
-/** RDG v1: exact routes, deterministic R19 rules. No evaluation/search. */
-import {initialState,createState,pdnSquareToIdx,nameToIdx,isDarkSquare,squareName,getLegalMoves,makeMove,stateToFEN} from '../../js/rules.js';
-export const RULE='ru64-r19-full-route-ascii-v1', RESULT=['1-0','1/2-1/2','0-1'];
+/** RDG v2: exact routes, deterministic JS 0.4.2 rev2 rules. No evaluation/search. */
+import {metadataFromHeaders,META_FIELDS} from './metadata.js';
+import {initialState,createState,pdnSquareToIdx,nameToIdx,isDarkSquare,squareName,getLegalMoves,makeMove,stateToFEN} from './rules.js';
+export const RULE='ru64-js042-rev2-full-route-ascii-v2', RESULT=['1-0','1/2-1/2','0-1'];
 const pieces=[null,'w','W','b','B'], sq=Array.from({length:32},(_,i)=>pdnSquareToIdx(i+1)), standard=stateToFEN(initialState());
 export const MAX_PLIES=10000, MAX_RECORD=65536;
 export const san=m=>m.path.map(squareName).join(m.isCapture?':':'-');
@@ -60,6 +61,7 @@ export function parseGame(headers,text,ending){
  const result=er>=0?er:hr;if(result<0)throw Error('Нет результата партии');
  if(headers.SetUp==='1'&&!headers.FEN)throw Error('Нет FEN для расстановки');
  const start=headers.FEN?strictFEN(headers.FEN):initialState();let s=start,n=0,b=new Bits(),expanded=0,last=0;
+ text=text.replace(/[–—−]/g,'-').replace(/…/g,'...');
  const re=/\d+\.+|\$\d+|[!?]+|(?:[a-h][1-8]|\d{1,2})(?:[-:x×](?:[a-h][1-8]|\d{1,2}))+/gi;
  for(const m of text.matchAll(re)){
   if(text.slice(last,m.index).trim())throw Error('Неизвестная запись: '+text.slice(last,m.index).trim().slice(0,40));last=m.index+m[0].length;
@@ -74,6 +76,6 @@ export function parseGame(headers,text,ending){
   const m0=exact[0];if(m0.path.length!==p.length)expanded++;putRank(b,all.indexOf(m0),all.length);if(++n>MAX_PLIES)throw Error('Слишком длинная партия');s=makeMove(s,m0);
  }
  if(text.slice(last).trim())throw Error('Неизвестная запись в конце партии');
- return {record:recordFromBits(start,n,result,b),expanded};
+ return {record:recordFromBits(start,n,result,b),expanded,metadata:metadataFromHeaders(headers)};
 }
-export function toPDN(a){const g=decodeGame(a),root=strictFEN(g.start),result=RESULT[g.result];let lines=['[GameType "25"]','[Result "'+result+'"]'];if(g.start!==standard)lines.push('[SetUp "1"]','[FEN "'+g.start+'"]');let text=g.route.map((m,i)=>{const ply=i+(root.turn==='b'?1:0);return (ply%2===0?Math.floor(ply/2)+1+'. ':i===0?'1... ':'')+m;}).join(' ');return lines.join('\n')+'\n\n'+text+' '+result+'\n\n';}
+export function toPDN(a,metadata=null){const g=decodeGame(a),root=strictFEN(g.start),result=RESULT[g.result];let lines=['[GameType "25"]','[Result "'+result+'"]'];if(metadata){for(let i=0;i<META_FIELDS.length;i++)if(metadata[i]!==null&&metadata[i]!==undefined)lines.push('['+META_FIELDS[i]+' "'+metadata[i].replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"]');}if(g.start!==standard)lines.push('[SetUp "1"]','[FEN "'+g.start+'"]');let text=g.route.map((m,i)=>{const ply=i+(root.turn==='b'?1:0);return (ply%2===0?Math.floor(ply/2)+1+'. ':i===0?'1... ':'')+m;}).join(' ');return lines.join('\n')+'\n\n'+text+' '+result+'\n\n';}

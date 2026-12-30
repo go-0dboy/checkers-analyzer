@@ -1,7 +1,7 @@
 import {BoardUI} from '../../js/board.js';
-import {initialState,createState,stateToFEN,isDarkSquare,nameToIdx} from '../../js/rules.js';
+import {initialState,createState,stateToFEN,isDarkSquare,nameToIdx} from './rules.js';
 import {strictFEN,RESULT} from './codec.js';
-import {downloadBlob} from '../../js/storage.js';
+import {downloadBlob} from './storage.js';
 const $=id=>document.getElementById(id),fmt=n=>Number(n||0).toLocaleString('ru-RU'),outcomes=['Белые победили','Ничья','Чёрные победили'];
 let info={games:0,plies:0,index:false},ready=false,busy=false,unsaved=false,current=null,ply=0,boardState=initialState(),setup=false,selectedPiece='w',gOffset=0,sOffset=0,gTotal=0,sTotal=0,searchActive=false,fileMode='open',seq=0,worker;
 const queue=new Map(),limit=50;
@@ -14,9 +14,10 @@ function enable(){for(const id of ['import','open','merge','build','save','expor
  $('progress-row').hidden=!busy;$('cancel').disabled=!busy;
 }
 const board=new BoardUI({boardEl:$('board'),frameEl:$('board-frame'),coords:{top:$('ct'),bottom:$('cb'),left:$('cl'),right:$('cr')}});board.setInteractive(false);
+const filters=()=>({player:$('filter-player').value,event:$('filter-event').value,site:$('filter-site').value,date:$('filter-date').value});
 function updateBoard(){
- if(!setup&&current){boardState=strictFEN(current.states[ply]);const p=ply?current.route[ply-1].split(/[-:]/):null;board.render(boardState,{lastMove:p?{from:nameToIdx(p[0]),to:nameToIdx(p.at(-1))}:null});$('game-title').textContent='Партия № '+fmt(current.game+1)+' · '+RESULT[current.result];}
- else{board.render(boardState);$('game-title').textContent=setup?'Расстановка позиции':'Позиция';}
+ if(!setup&&current){boardState=strictFEN(current.states[ply]);const p=ply?current.route[ply-1].split(/[-:]/):null;board.render(boardState,{lastMove:p?{from:nameToIdx(p[0]),to:nameToIdx(p.at(-1))}:null});$('game-title').textContent='Партия № '+fmt(current.game+1)+' · '+RESULT[current.result];const m=current.metadata||[];$('game-meta').textContent=[m[0]||'?',m[1]||'?'].join(' — ')+[m[2],m[3],m[4],m[5]&&'Тур '+m[5]].filter(v=>v&&v!=='?').map(v=>' · '+v).join('');}
+ else{board.render(boardState);$('game-title').textContent=setup?'Расстановка позиции':'Позиция';$('game-meta').textContent='';}
  $('turn').textContent=boardState.turn==='w'?'Ход белых':'Ход чёрных';$('ply-label').textContent=current&&!setup?fmt(ply)+' / '+fmt(current.route.length):'0 / 0';
  $('notation').querySelectorAll('button').forEach((b,i)=>b.classList.toggle('active',i+1===ply&&!setup));
  const active=$('notation').querySelector('.active');if(active&&$('notation').scrollHeight>$('notation').clientHeight){const box=$('notation'),r=active.getBoundingClientRect(),b=box.getBoundingClientRect();if(r.top<b.top)box.scrollTop+=r.top-b.top;else if(r.bottom>b.bottom)box.scrollTop+=r.bottom-b.bottom;}
@@ -28,7 +29,7 @@ function showGame(g,p=0){current=g;ply=Math.min(g.route.length,Math.max(0,p));se
 function setPosition(s){setup=false;board.setSetupMode(false);$('setup-panel').hidden=true;current=null;ply=0;boardState=s;$('notation').replaceChildren();updateBoard();}
 board.on('squareclick',({sq})=>{if(!setup||busy||!isDarkSquare(sq))return;const b=boardState.board.slice();b[sq]=selectedPiece||null;boardState=createState(b,boardState.turn);board.render(boardState);$('fen').value=stateToFEN(boardState);});
 function clearSearch(){searchActive=false;sOffset=0;sTotal=0;$('match-count').textContent='';$('stats').replaceChildren();$('matches').replaceChildren();$('move-filter').replaceChildren(new Option('Все ходы','*'));$('search-page').textContent='';enable();}
-function row(el,one,fn){const b=document.createElement('button');b.className='rdg-row';const left=document.createElement('span');left.textContent='№ '+fmt(one.game+1)+(one.move!==undefined?' · '+(one.move||'Конец партии'):'');const right=document.createElement('small');right.textContent=RESULT[one.result]+' · '+fmt(one.ply)+(one.move===undefined?' пх.':' пх.');b.append(left,right);b.onclick=fn;el.append(b);}
+function row(el,one,fn){const b=document.createElement('button');b.className='rdg-row';const left=document.createElement('span');left.textContent='№ '+fmt(one.game+1)+(one.move!==undefined?' · '+(one.move||'Конец партии'):'');const right=document.createElement('small');right.textContent=RESULT[one.result]+' · '+fmt(one.ply)+(one.move===undefined?' пх.':' пх.');const m=one.metadata||[];const detail=document.createElement('small');detail.className='rdg-row-meta';detail.textContent=[(m[0]||'?')+' — '+(m[1]||'?'),m[2],m[3],m[4],m[5]&&'Тур '+m[5]].filter(v=>v&&v!=='?').join(' · ');b.append(left,right,detail);b.onclick=fn;el.append(b);}
 function pagesText(offset,total){return total?fmt(offset+1)+'–'+fmt(Math.min(offset+limit,total))+' из '+fmt(total):'0';}
 function renderList(r){gTotal=r.total;$('games-list').replaceChildren();for(const one of r.rows)row($('games-list'),one,safety(()=>openGame(one.game,0)));$('games-page').textContent=pagesText(gOffset,gTotal);enable();}
 function renderMatches(r){sTotal=r.total;$('matches').replaceChildren();for(const one of r.rows)row($('matches'),one,safety(()=>openGame(one.game,one.ply)));$('search-page').textContent=pagesText(sOffset,sTotal);enable();}
@@ -42,7 +43,7 @@ function countsText(c){return 'Добавлено '+fmt(c.added)+' · дубли
 async function operation(type,data={}){
  busy=true;$('progress').value=0;enable();try{const v=await rpc(type,data);infoUpdate(v.info);return v;}finally{busy=false;enable();}
 }
-async function refreshList(){renderList(await rpc('list',{offset:gOffset,limit,result:+$('list-result').value}));}
+async function refreshList(){renderList(await rpc('list',{offset:gOffset,limit,result:+$('list-result').value,filters:filters()}));}
 async function refreshMatches(){if(!searchActive)return;const move=$('move-filter').value;renderMatches(await rpc('queryPage',{offset:sOffset,limit,move:move==='*'?null:move,result:+$('search-result').value}));}
 async function openGame(game,at){const g=await operation('view',{game});showGame(g,at);if(innerWidth<=760)$('board-frame').scrollIntoView({block:'center',behavior:'smooth'});}
 async function save(name,blob){if(!blob)return;busy=true;enable();try{status('Сохранение файла…');const v=await downloadBlob(name,blob);if(v){status('Файл подготовлен: '+name+' · '+fmt(blob.size)+' Б');return true;}status('Сохранение отменено');return false;}finally{busy=false;enable();}}
@@ -61,6 +62,8 @@ $('export-pdn').onclick=safety(async()=>{const v=await operation('exportPDN');if
 $('save-game').onclick=safety(async()=>{if(!current)return;const v=await operation('exportGame',{game:current.game});await save('Game-'+(current.game+1)+'.pdn',v.blob);});
 $('clear-db').onclick=safety(async()=>{if(!confirmDiscard()||!confirm('Создать пустую базу? Текущая рабочая копия будет удалена.'))return;await operation('clear');unsaved=false;clearSearch();setPosition(initialState());gOffset=0;await refreshList();status('Создана пустая база');});
 $('cancel').onclick=()=>{worker.postMessage({type:'cancel'});$('cancel').disabled=true;status('Остановка после текущего шага…');};
+for(const k of ['filter-player','filter-event','filter-site','filter-date'])$(k).onchange=safety(async()=>{gOffset=0;await refreshList();if(searchActive){const v=await operation('query',{fen:$('fen').value,limit,filters:filters()});sOffset=0;$('search-result').value='-1';renderStats(v.stats);renderMatches(v);}});
+$('clear-filters').onclick=safety(async()=>{for(const k of ['filter-player','filter-event','filter-site','filter-date'])$(k).value='';gOffset=0;await refreshList();if(searchActive){const v=await operation('query',{fen:$('fen').value,limit});sOffset=0;$('search-result').value='-1';renderStats(v.stats);renderMatches(v);}});
 $('list-result').onchange=safety(async()=>{gOffset=0;await refreshList();});$('gp').onclick=safety(async()=>{gOffset=Math.max(0,gOffset-limit);await refreshList();});$('gn').onclick=safety(async()=>{gOffset+=limit;await refreshList();});
 $('go-game').onclick=safety(async()=>{const n=+$('game-number').value;if(!Number.isInteger(n)||n<1||n>info.games)throw Error('Номер партии вне диапазона');await openGame(n-1,0);});
 $('game-number').onkeydown=e=>{if(e.key==='Enter')$('go-game').click();};
@@ -74,7 +77,7 @@ $('palette').querySelectorAll('[data-piece]').forEach(b=>b.onclick=()=>{selected
 $('setup-turn').onchange=()=>{boardState=createState(boardState.board,$('setup-turn').value);$('fen').value=stateToFEN(boardState);updateBoard();};
 $('empty').onclick=()=>{boardState=createState(Array(64).fill(null),$('setup-turn').value);$('fen').value=stateToFEN(boardState);updateBoard();};$('initial').onclick=()=>{boardState=initialState();$('setup-turn').value='w';$('fen').value=stateToFEN(boardState);updateBoard();};
 $('apply-setup').onclick=safety(()=>{setPosition(strictFEN(stateToFEN(boardState)));$('fen').value=stateToFEN(boardState);});
-$('search').onclick=safety(async()=>{const s=strictFEN($('fen').value||stateToFEN(boardState));setPosition(s);$('fen').value=stateToFEN(s);$('search-result').value='-1';const v=await operation('query',{fen:$('fen').value,limit});searchActive=true;sOffset=0;renderStats(v.stats);renderMatches(v);status('Поиск завершён');});
+$('search').onclick=safety(async()=>{const s=strictFEN($('fen').value||stateToFEN(boardState));setPosition(s);$('fen').value=stateToFEN(s);$('search-result').value='-1';const v=await operation('query',{fen:$('fen').value,limit,filters:filters()});searchActive=true;sOffset=0;renderStats(v.stats);renderMatches(v);status('Поиск завершён');});
 $('move-filter').onchange=$('search-result').onchange=safety(async()=>{sOffset=0;await refreshMatches();});$('sp').onclick=safety(async()=>{sOffset=Math.max(0,sOffset-limit);await refreshMatches();});$('sn').onclick=safety(async()=>{sOffset+=limit;await refreshMatches();});
 for(const [id,attr] of [['theme','theme'],['skin','board']]){let value='';try{value=localStorage.getItem('rdg-'+id)||'';}catch{}if([...$(id).options].some(o=>o.value===value))$(id).value=value;document.documentElement.dataset[attr]=$(id).value;$(id).onchange=()=>{document.documentElement.dataset[attr]=$(id).value;try{localStorage.setItem('rdg-'+id,$(id).value);}catch{}};}
 window.addEventListener('beforeunload',e=>{if(unsaved||busy){e.preventDefault();e.returnValue='';}});

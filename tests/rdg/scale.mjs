@@ -1,5 +1,5 @@
 /* Synthetic stress test; game results are artificial, not evidence of strength. */
-import assert from 'node:assert/strict';import {initialState,makeMove} from '../../js/rules.js';import {moves,san,encodeGame} from '../../tools/rdg/codec.js';import {Database} from '../../tools/rdg/database.js';
+import assert from 'node:assert/strict';import {initialState,makeMove} from '../../tools/rdg/rules.js';import {moves,san,encodeGame} from '../../tools/rdg/codec.js';import {Database} from '../../tools/rdg/database.js';
 const N=Number(process.argv[2]||110000),max=Number(process.argv[3]||48),db=new Database();let seed=0x67acba23;
 function rand(n){seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return (seed>>>0)%n;}
 let t=performance.now();while(db.records.length<N){let s=initialState(),route=[];for(let p=0;p<max;p++){const ms=moves(s);if(!ms.length)break;const m=ms[rand(ms.length)];route.push(san(m));s=makeMove(s,m);}if(!route.length)continue;db.add(encodeGame(initialState(),route,1),false);if(db.records.length%10000===0)console.log('synthetic games',db.records.length,'plies',db.plies,'seconds',((performance.now()-t)/1000).toFixed(1));}
