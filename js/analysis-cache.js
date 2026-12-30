@@ -1,7 +1,8 @@
 import {stateToFEN,moveToString} from './rules.js';
+import {adjudicationKey} from './adjudication.js';
 import {normalizeAnalysisOptions} from './analysis-options.js';
-export const ANALYSIS_REV='rd042-rules2-r34-continuation';
-export function positionKey(s){return stateToFEN(s)+'|'+(s.reversiblePly||0)+'|'+(s.repetitionKeys||[]).map(k=>k.join('.')).join(',');}
+export const ANALYSIS_REV='rd042-rules2-r35-adjudication';
+export function positionKey(s){return stateToFEN(s)+'|'+(s.reversiblePly||0)+'|'+(s.repetitionKeys||[]).map(k=>k.join('.')).join(',')+'|'+adjudicationKey(s);}
 export function optionKey(o){const n=normalizeAnalysisOptions(o);return [ANALYSIS_REV,n.depth,n.timeMs,n.lines,n.hashMb,n.evalModel].join(':');}
 export function analysisKey(s,o){return positionKey(s)+'|'+optionKey(o);}
 export function gradeKey(before,after,o){return positionKey(before)+'>'+positionKey(after)+'|'+optionKey(o);}

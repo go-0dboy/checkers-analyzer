@@ -1,6 +1,7 @@
 /** Analyzer adapter for pinned russian_draughts_engine v0.4.2. */
 import rd from './vendor/rd-engine.js';
 import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode, getGameStatus } from './rules.js';
+import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js';
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove, stabilizeGrade } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
@@ -24,7 +25,7 @@ function pvText(state,pv,max=32){
   let s=state;const out=[];
   for(const {lo,hi} of pv.slice(0,max)){
     const m=legalMoveMap(s).get(key(lo,hi));if(!m)break;
-    out.push(moveToString(m));s=makeMove(s,m);
+    out.push(moveToString(m));s=makeMove(s,m);if(specialDraw(s))break;
   }
   return out.join(' ');
 }
@@ -37,14 +38,17 @@ function getSearcher(opts,clock){
   return searcher;
 }
 // Score a child directly, without creating a searcher or touching its TT.
-function exactChild(p,m){
+function exactChild(p,m,state){
   p.doMove64(m.lo,m.hi);
   try {
     const list=new rd.MoveList();rd.generateAllMoves(p,p.sideToMove,list);
     if(!list.count)return {score:99999,tb:false,fact:exactFact(1,'terminal',1)};
     if(p.reversiblePly>=8&&p.isRepetition(3))return {score:0,tb:false,fact:exactFact(0,'repetition')};
+    const child=rd.popcount(p.allPieces())<=4?makeMove(state,m.move):null;
+    const special=child&&specialDraw(child);
+    if(special)return {score:0,tb:false,fact:exactFact(0,special.source)};
     if(p.reversiblePly>=30)return {score:0,tb:false,fact:exactFact(0,'clock')};
-    const tb=verifiedTablebase.probeScore(p,1);
+    const raw=verifiedTablebase.probeScore(p,1),tb=child?admissibleTablebase(child,raw):raw;
     return tb?{score:tb.score===0?0:-tb.score,tb:true,fact:exactFact(-tb.wdl,'tablebase',tb.dtm+1)}:null;
   }finally{p.undoMove();}
 }
@@ -57,12 +61,12 @@ function exactContinuation(state,first){
   while(moves.length<128){
     const pos=toPosition(next),candidates=legalPairs(next);
     if(!candidates.length){end='terminal';break;}
-    if(pos.reversiblePly>=30||pos.reversiblePly>=8&&pos.isRepetition(3)){end='draw-limit';break;}
+    if(specialDraw(next)||pos.reversiblePly>=30||pos.reversiblePly>=8&&pos.isRepetition(3)){end='draw-limit';break;}
     if(rd.popcount(pos.allPieces())>4)break;
-    const k=next.turn+':'+next.board.join(',')+':'+pos.reversiblePly;
+    const k=next.turn+':'+next.board.join(',')+':'+pos.reversiblePly+':'+adjudicationKey(next);
     if(seen.has(k))break;seen.add(k);
-    const current=verifiedTablebase.probeScore(pos);
-    const ranked=candidates.map(m=>({...m,known:exactChild(pos,m)}));
+    const current=admissibleTablebase(next,verifiedTablebase.probeScore(pos));
+    const ranked=candidates.map(m=>({...m,known:exactChild(pos,m,next)}));
     const allKnown=ranked.every(m=>m.known);
     const safe=ranked.filter(m=>m.known&&(allKnown||current&&outcome(m.known.score)===current.wdl));
     if(!safe.length)break;
@@ -71,8 +75,8 @@ function exactContinuation(state,first){
   }
   return {pv:moves.join(' '),pvEnd:end};
 }
-function scoreFallback(p,m,evaluator){
-  const exact=exactChild(p,m);
+function scoreFallback(p,m,evaluator,state){
+  const exact=exactChild(p,m,state);
   if(exact)return exact.score;
   p.doMove64(m.lo,m.hi);
   try {return -evaluator(p);}
@@ -93,14 +97,15 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;const completedRounds=[];
   common.rootCount=root.length;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
-  if(p.reversiblePly>=30||p.reversiblePly>=8&&p.isRepetition(3))return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,p.reversiblePly>=8&&p.isRepetition(3)?'repetition':'clock'),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
-  const base=verifiedTablebase.probeScore(p);
+  const drawSource=p.reversiblePly>=8&&p.isRepetition(3)?'repetition':specialDraw(state)?.source||(p.reversiblePly>=30?'clock':null);
+  if(drawSource)return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,drawSource),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
+  const base=admissibleTablebase(state,verifiedTablebase.probeScore(p));
   const direct=base?whiteFact(exactFact(base.wdl,'tablebase',base.dtm),sign):null;
   const resolved=new Map();
   // Terminal and clock outcomes can occur with ANY number of figures.
   // The base lookup itself safely rejects positions outside coverage.
   for(const m of root){
-    const exact=exactChild(p,m);
+    const exact=exactChild(p,m,state);
     if(exact)resolved.set(key(m.lo,m.hi),exact);
   }
   if(resolved.size===root.length){
@@ -130,7 +135,7 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
     const result=resultFor({...r,nodes,tbHits});if(result)return result;
   }
   const snapshot=(final=false)=>{
-    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m,evaluator),pv:[m]})).sort((a,b)=>b.score-a.score);
+    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m,evaluator,state),pv:[m]})).sort((a,b)=>b.score-a.score);
     const allLines=rankRecommendations(ranking.map(r=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,fact:r.fact?whiteFact(r.fact,sign):resolved.has(key(r.lo,r.hi))?whiteFact(resolved.get(key(r.lo,r.hi)).fact,sign):scoreFact(sign*r.score||0),pv:pvText(state,r.pv)})),sign,direct);
     if(final)for(const l of allLines.slice(0,lines)){
       const packed=encode(state,l.move);

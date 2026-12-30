@@ -2,6 +2,7 @@
  * are provided by the pinned upstream Russian Draughts engine.
  */
 import rd from './vendor/rd-engine.js';
+import {advanceAdjudication,specialDraw} from './adjudication.js';
 
 export const SIZE = 8;
 export const WHITE = 'w';
@@ -40,7 +41,7 @@ export const pieceChar = (color, king) => (king ? color.toUpperCase() : color);
  * @param {string} turn WHITE | BLACK
  */
 export function createState(board, turn = WHITE) {
-  return { board: board.slice(), turn, plies: turn === WHITE ? 0 : 1, reversiblePly:0, repetitionKeys:[] };
+  return { board: board.slice(), turn, plies: turn === WHITE ? 0 : 1, reversiblePly:0, repetitionKeys:[],smallMaterialPly:0,roadMoves:0 };
 }
 
 /** Стандартная начальная расстановка. */
@@ -59,7 +60,7 @@ export function initialState() {
 
 /** Поверхностная копия состояния (доска клонируется). */
 export function cloneState(state) {
-  return { board: state.board.slice(), turn: state.turn, plies: state.plies || 0, reversiblePly:state.reversiblePly||0,repetitionKeys:(state.repetitionKeys||[]).map(k=>k.slice()) };
+  return { board: state.board.slice(), turn: state.turn, plies: state.plies || 0, reversiblePly:state.reversiblePly||0,repetitionKeys:(state.repetitionKeys||[]).map(k=>k.slice()),smallMaterialPly:state.smallMaterialPly||0,roadMoves:state.roadMoves||0 };
 }
 
 const squares=rd.SQUARE_NAMES.map(nameToIdx);
@@ -90,7 +91,7 @@ export function fromPosition(p){
   const board=new Array(64).fill(null);
   for(let i=0;i<32;i++)board[squares[i]]=pieces[p.getPiece(i)];
   const repetitionKeys=[];for(let i=Math.max(0,p._historyPly-Math.min(30,p.reversiblePly));i<p._historyPly;i++)repetitionKeys.push([p._histKey[i]>>>0,p._histKeyHi[i]>>>0]);
-  return {board,turn:p.sideToMove===rd.WHITE?'w':'b',plies:0,reversiblePly:p.reversiblePly,repetitionKeys};
+  return {board,turn:p.sideToMove===rd.WHITE?'w':'b',plies:0,reversiblePly:p.reversiblePly,repetitionKeys,smallMaterialPly:0,roadMoves:0};
 }
 export function encode(state,move){
   return rd.encodeMove64(reverse[move.from],reverse[move.to],move.isCapture,
@@ -115,7 +116,7 @@ export function makeMove(state,move){
   p.doMove64(lo,hi);
   const next=fromPosition(p);
   next.plies=(state.plies||0)+1;
-  return next;
+  return advanceAdjudication(state,next,move);
 }
 
 /**
@@ -124,13 +125,14 @@ export function makeMove(state,move){
  * Даже две дамки могут иметь немедленное обязательное взятие;
  * оценка окончания принадлежит поиску/проверенной базе, а не счётчику фигур.
  * NOTE: модель 30 обратимых полуходов согласована с движком;
- *       специальные правила окончаний НЕ реализованы (см. docs/TECHNICAL.md, «Известные ограничения»).
+ *       два специальных пятиходовых правила реализованы отдельно в adjudication.js; остальные правила окончаний не реализованы.
  */
 export function getGameStatus(state) {
   if (getLegalMoves(state).length === 0) {
     return { over: true, winner: opposite(state.turn), reason: 'сторона, которой ходить, не имеет легальных ходов' };
   }
   if ((state.reversiblePly||0)>=8&&scratch.isRepetition(3)) return {over:true,winner:null,reason:'Троекратное повторение позиции'};
+  const special=specialDraw(state);if(special)return {over:true,winner:null,...special};
   if ((state.reversiblePly||0)>=30) return {over:true,winner:null,reason:'ничья по счётчику 30 обратимых полуходов'};
   return { over: false, winner: null, reason: null };
 }

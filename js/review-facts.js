@@ -1,10 +1,11 @@
 /** Structured outcome metadata and bounded, deterministic review certificates.
  * Scores are White-relative. A heuristic zero is never a proved draw.
  * Distances count half-moves from the position BEFORE the candidate move.
- * All proofs use the engine's current reversible-clock model, not a complete
- * implementation of tournament repetition and special endgame draw rules.
+ * Proofs use the existing clock/repetition model and the R35 five-move
+ * adjudication rules. Other tournament rules remain outside this model.
  */
 import {getLegalMoves,makeMove,moveToString,stateToFEN,toPosition,colorOf,isKingPiece} from './rules.js';
+import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js';
 import {verifiedTablebase} from './verified-tablebase.js';
 const winnerName=wdl=>wdl>0?'белых':'чёрных';
 export function scoreFact(scoreWhite){
@@ -168,7 +169,7 @@ export function tacticalContextFor(nodes,i){
 export function formatOutcome(fact,score,compact=false){
  const f=fact||scoreFact(score);
  if(f.verified){
-   if(f.wdl===0)return compact?'½':'Ничья'+(f.source==='tablebase'?' по базе':f.source==='clock'?' по счётчику':' (проверено)');
+   if(f.wdl===0)return compact?'½':'Ничья'+(f.source==='tablebase'?' по базе':f.source==='clock'||f.source==='small-endgame'?' по счётчику':f.source==='main-diagonal'?' по правилу большой дороги':' (проверено)');
    const dist=f.plies===null?'':(f.shortest?' за ':' не более ')+f.plies+' полух.';
    const shortDist=f.plies===null?'':(f.shortest?'':'≤')+f.plies+'п';
    return compact?(f.wdl>0?'Б+':'Ч+')+shortDist:'Выигрыш '+winnerName(f.wdl)+dist+(f.source==='tablebase'?' · база':f.source==='proof'?' · проверено':'');
@@ -258,11 +259,11 @@ export function proveWithin(state,winner,h,ctx,memo=new Map()){
  if(!spend(ctx))return null;
  const legal=getLegalMoves(state);
  if(!legal.length)return state.turn!==winner;
- if((state.reversiblePly||0)>=30||state.reversiblePly>=8&&toPosition(state).isRepetition(3))return false;
- const tb=verifiedTablebase.probeScore(toPosition(state));
+ if(specialDraw(state)||(state.reversiblePly||0)>=30||state.reversiblePly>=8&&toPosition(state).isRepetition(3))return false;
+ const tb=admissibleTablebase(state,verifiedTablebase.probeScore(toPosition(state)));
  if(tb)return (state.turn===winner?tb.wdl:-tb.wdl)===1&&tb.dtm<=h;
  if(h===0)return false;
- const key=stateToFEN(state)+'|'+(state.reversiblePly||0)+'|'+(state.repetitionKeys||[]).map(k=>k.join('.')).join(',')+'|'+h;
+ const key=stateToFEN(state)+'|'+(state.reversiblePly||0)+'|'+(state.repetitionKeys||[]).map(k=>k.join('.')).join(',')+'|'+adjudicationKey(state)+'|'+h;
  if(memo.has(key))return memo.get(key);
  const maximizing=state.turn===winner;
  let unknown=false;
@@ -281,7 +282,7 @@ function proofWitness(state,winner,h,ctx,memo){
    if(!spend(ctx))return null;
    const legal=getLegalMoves(s);
    if(!legal.length)return s.turn!==winner?pv:null;
-   if(!remaining||(s.reversiblePly||0)>=30||s.reversiblePly>=8&&toPosition(s).isRepetition(3))return null;
+   if(!remaining||specialDraw(s)||(s.reversiblePly||0)>=30||s.reversiblePly>=8&&toPosition(s).isRepetition(3))return null;
    let chosen=null;
    if(s.turn===winner){
      for(let d=0;d<remaining&&!chosen;d++){
