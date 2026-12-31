@@ -37,14 +37,14 @@ export function initLibraryUI({history,openGame}){
  historyRef=history;openGameRef=openGame;
  document.addEventListener('rdg:index-progress',e=>{indexProgress=e.detail;const body=$('#library-body');if(body&&!$('#library-panel')?.hidden&&indexProgress.stage==='index'){body.innerHTML='<div class="lib-empty"></div>';body.firstChild.textContent=indexProgress.text+' · '+Math.floor(indexProgress.done/Math.max(1,indexProgress.total)*100)+'%';}if(indexProgress.stage==='warning')showToast(indexProgress.text,'error');});
  $('#library-body')?.addEventListener('click',async e=>{
-  if(e.target.closest('[data-library-reset]')){libraryFilter=null;renderLibrary();return;}
+  if(e.target.closest('[data-library-reset]')){libraryFilter=null;$('#library-body').scrollTop=0;renderLibrary();return;}
   const more=e.target.closest('[data-library-examples]');if(more){await examples(more);return;}
   const btn=e.target.closest('[data-rdg-game]');if(btn){btn.disabled=true;try{const g=await rdgRequest('game',{gameId:btn.dataset.rdgGame,ply:Number(btn.dataset.rdgPly)});await openGameRef(g.pdn,g.ply);}catch(err){showToast(err.message,'error');}finally{btn.disabled=false;}return;}
   const mv=e.target.closest('.lib-move');if(mv){const s=historyRef.currentState;if(getGameStatus(s).over){showToast('Партия завершена');return;}const m=getLegalMoves(s).find(m=>normalizedMove(moveToString(m))===normalizedMove(mv.dataset.move));if(m)historyRef.addMove(m);}
  });
  document.addEventListener('click',e=>{if(e.target.closest('[data-tab="library-panel"]')){rootRequested=true;renderLibrary();}});
  document.addEventListener('app:sync',renderLibrary);renderLibrary();
- return {showMove(move){rootRequested=true;libraryFilter={fen:stateToFEN(historyRef.currentState),move:normalizedMove(move)};renderLibrary();},refresh(){cache.clear();renderLibrary();}};
+ return {showMove(move){rootRequested=true;libraryFilter={fen:stateToFEN(historyRef.currentState),move:normalizedMove(move)};$('#library-body').scrollTop=0;renderLibrary();},refresh(){cache.clear();renderLibrary();}};
 }
 // Historical record converter retained for tests and migration tools; never used to seed the old library.
 export function libraryPDN(game){

@@ -71,8 +71,8 @@
             <button class="tool" data-tool="b" title="Чёрная шашка"><span class="piece black mini"></span></button>
             <button class="tool" data-tool="B" title="Чёрная дамка"><span class="piece black king mini"></span></button>
             <span class="setup-camera-gap" aria-hidden="true"></span>
-            <button class="tool" data-tool="erase" title="Ластик · двойное нажатие — очистить доску" aria-label="Ластик; двойное нажатие очищает доску">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 12 4l8 8-8 8zM9 17l-5-5M20 20H9"/></svg>
+            <button class="tool icon-tool" id="btn-setup-clear" title="Очистить доску" aria-label="Очистить доску">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg>
             </button>
             <button class="tool icon-tool" id="btn-setup-initial" title="Начальная расстановка">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1.7" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1.7" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1.7" fill="currentColor" stroke="none"/></svg>
@@ -512,8 +512,7 @@
         </section>
         
 <section class="set-section">
-  <h4>Движок · Russian Draughts JS 0.4.2</h4>
-  <div class="set-hint">По умолчанию оценка обучена на базе партий. Классическая оценка переключает движок на прежнюю функцию. Полнооконный MultiPV, таблица транспозиций. Фактическая глубина зависит от лимита времени.</div>
+  <h4>Движок</h4>
   <label class="set-check"><input type="checkbox" data-pref="analysisOn"> Включить анализ позиции</label>
   <label class="set-check"><input type="checkbox" data-pref="aiClassicEval"> Классическая оценка</label>
   <label class="set-check"><input type="checkbox" data-pref="aiOpeningBook"> Учитывать книгу при расчёте хода бота</label>

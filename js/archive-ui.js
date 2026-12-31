@@ -20,9 +20,22 @@ export function initArchiveUI({openGame}){
  function filters(){return {q:val('search'),player:val('player'),opponent:val('opponent'),event:val('event'),from:val('from'),to:val('to'),result:val('result'),sort:val('sort-order'),playerExact,opponentExact};}
  function resultOptions(){const has=!!val('player').trim(),s=$('archive-result');if(!s.value)s.value='all';for(const o of s.options)if(o.value==='win'||o.value==='loss')o.disabled=!has;if(!has&&['win','loss'].includes(s.value))s.value='all';$('archive-filter').classList.toggle('active-filter',['player','opponent','event','from','to'].some(k=>val(k).trim())||s.value!=='all');}
  function sortTitle(){const s=$('archive-sort-order'),b=$('archive-sort');if(!s.value)s.value='year-desc';b.title='Сортировка: '+s.selectedOptions[0].textContent;b.setAttribute('aria-label',b.title);}
+ function controlsOpen(){return !$('archive-filter-box').hidden||!$('archive-sort-box').hidden||!suggestions.hidden;}
+ // Opening a fixed header must align the first partially visible game with
+ // the top of the result area. Preserve its index, not a clipped pixel offset.
+ let alignTimer=null;
+ function alignList(){
+  if(!visible||!indices?.length)return;
+  const max=Math.max(0,list.scrollHeight-list.clientHeight);
+  const top=Math.floor((Math.min(list.scrollTop,max)+.5)/ROW)*ROW;
+  if(Math.abs(list.scrollTop-top)>.5)list.scrollTop=top;
+  position=list.scrollTop;paint(true);save();
+ }
+ function queueAlignment(){clearTimeout(alignTimer);if(controlsOpen())alignTimer=setTimeout(()=>{if(controlsOpen())alignList();},100);}
  function toggle(id,force){const b=$(id),container=$(id+'-box'),show=force??container.hidden;container.hidden=!show;b.setAttribute('aria-expanded',String(show));if(id==='archive-filter')$('archive-reset').hidden=!show;}
  function clearSuggestions(){suggestSeq++;clearTimeout(suggestTimer);suggestions.hidden=true;suggestions.replaceChildren();}
  function closeControls(){
+  clearTimeout(alignTimer);
   if(!$('archive-filter-box').hidden||!$('archive-sort-box').hidden||!suggestions.hidden){
    clearSuggestions();toggle('archive-filter',false);toggle('archive-sort',false);
    if(panel.contains(document.activeElement)&&document.activeElement?.matches('input,select'))document.activeElement.blur();
@@ -45,7 +58,7 @@ export function initArchiveUI({openGame}){
   if(!total){track=box=null;list.innerHTML='<div class="lib-empty">Партии не найдены</div>';position=0;return;}
   if(!track||!track.isConnected){track=document.createElement('div');track.className='archive-track';box=document.createElement('div');box.className='archive-window';track.append(box);list.replaceChildren(track);}
   track.style.height=(total*ROW)+'px';start=end=-1;
-  if(visible){position=Math.min(position,Math.max(0,total*ROW-list.clientHeight));list.scrollTop=position;position=list.scrollTop;paint(true);}
+  if(visible){position=Math.min(position,Math.max(0,total*ROW-list.clientHeight));list.scrollTop=position;position=list.scrollTop;if(controlsOpen())alignList();else paint(true);}
  }
  async function load(){
   const seq=++request;
@@ -77,7 +90,7 @@ export function initArchiveUI({openGame}){
   clearSuggestions();const q=val(k),kind=k==='search'?'all':k==='event'?'event':'player';if(q.trim().length<2)return;
   const seq=suggestSeq;
   suggestTimer=setTimeout(async()=>{try{const a=await rdgRequest('archive-suggest',{query:q,kind});if(seq!==suggestSeq||!visible||document.activeElement!==$('archive-'+k)||q!==val(k))return;
-    suggestions.innerHTML=a.map(x=>'<button type="button" class="set-opt" data-archive-suggestion="'+esc(x.label)+'" data-kind="'+x.kind+'" data-field="'+k+'"><span>'+esc(x.label)+'</span><small>'+(x.kind==='player'?'Игрок':'Турнир')+'</small></button>').join('');suggestions.hidden=!a.length;
+    suggestions.innerHTML=a.map(x=>'<button type="button" class="set-opt" data-archive-suggestion="'+esc(x.label)+'" data-kind="'+x.kind+'" data-field="'+k+'"><span>'+esc(x.label)+'</span><small>'+(x.kind==='player'?'Игрок':'Турнир')+'</small></button>').join('');suggestions.hidden=!a.length;if(a.length)alignList();
    }catch{}},150);
  }
  for(const k of fields){
@@ -86,8 +99,8 @@ export function initArchiveUI({openGame}){
   el.addEventListener(el.tagName==='SELECT'?'change':'input',change);
   if(['search','player','opponent','event'].includes(k))el.addEventListener('focus',()=>askSuggestions(k));
  }
- $('archive-filter').addEventListener('click',()=>{clearSuggestions();toggle('archive-sort',false);toggle('archive-filter');paint();});
- $('archive-sort').addEventListener('click',()=>{clearSuggestions();toggle('archive-filter',false);toggle('archive-sort');paint();});
+ $('archive-filter').addEventListener('click',()=>{clearSuggestions();toggle('archive-sort',false);toggle('archive-filter');if(controlsOpen())alignList();else paint();});
+ $('archive-sort').addEventListener('click',()=>{clearSuggestions();toggle('archive-filter',false);toggle('archive-sort');if(controlsOpen())alignList();else paint();});
  $('archive-sort-order').addEventListener('change',()=>toggle('archive-sort',false));
  $('archive-reset').addEventListener('click',()=>{for(const k of fields)if(k!=='sort-order')$('archive-'+k).value=k==='result'?'all':'';playerExact=opponentExact=false;clearSuggestions();resultOptions();refresh();});
  suggestions.addEventListener('pointerdown',e=>e.preventDefault());
@@ -108,13 +121,13 @@ export function initArchiveUI({openGame}){
  for(const event of ['pointerup','pointercancel','pointerleave'])list.addEventListener(event,()=>{mouseY=null;});
  list.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(e.key)){closeControls();paint();}});
 
- list.addEventListener('scroll',()=>{if(!visible||!indices)return;if(mouseY!==null&&Math.abs(list.scrollTop-position)>0.5)closeControls();position=list.scrollTop;paint();clearTimeout(saveTimer);saveTimer=setTimeout(save,180);},{passive:true});
+ list.addEventListener('scroll',()=>{if(!visible||!indices)return;if(mouseY!==null&&Math.abs(list.scrollTop-position)>0.5)closeControls();position=list.scrollTop;paint();queueAlignment();clearTimeout(saveTimer);saveTimer=setTimeout(save,180);},{passive:true});
  list.addEventListener('click',async e=>{if(e.target.closest('[data-archive-retry]')){refresh(false);return;}const b=e.target.closest('[data-archive-game]');if(!b||selectionBusy||dirty)return;
   selectionBusy=true;clearSuggestions();b.disabled=true;try{const g=await rdgRequest('game',{gameId:b.dataset.archiveGame,ply:0});if(await openGame(g.pdn)){selected=g.id;save();for(const c of list.querySelectorAll('[data-archive-game]'))c.classList.toggle('sel',c.dataset.archiveGame===selected);}}catch(err){showToast(err.message,'error');}finally{b.disabled=false;selectionBusy=false;}
  });
  document.addEventListener('app:sync',sync);
  panel.addEventListener('pointerdown',e=>{if(!e.target.closest('#archive-suggestions, #archive-search, #archive-player, #archive-opponent, #archive-event'))clearSuggestions();});
- window.addEventListener('resize',()=>{if(visible)paint();});
+ window.addEventListener('resize',()=>{if(visible){if(controlsOpen())alignList();else paint();}});
  window.addEventListener('pagehide',save);
  resultOptions();sortTitle();sync();
  return {refresh(){refresh(false);}};

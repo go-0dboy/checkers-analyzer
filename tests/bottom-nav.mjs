@@ -65,7 +65,7 @@ localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',b
     const type=async sq=>cell(sq).locator('.piece').evaluateAll(es=>es.map(el=>[el.classList.contains('white')?'w':'b',el.classList.contains('king')]).map(([c,k])=>k?c.toUpperCase():c)[0]||null);
     const fen=()=>p.locator('#setup-fen-text').textContent();
     const original=await fen();
-    await p.locator('[data-tool=erase]').dblclick();const empty=await fen();
+    await p.locator('#btn-setup-clear').click();const empty=await fen();
     const squares=await p.evaluate(async()=>{const r=await import('/js/rules.js');const dark=Array.from({length:64},(_,i)=>i).filter(r.isDarkSquare);return {middle:dark.find(i=>r.rankOf(i)===3),whiteEnd:dark.find(i=>r.rankOf(i)===7),blackEnd:dark.find(i=>r.rankOf(i)===0),light:Array.from({length:64},(_,i)=>i).find(i=>!r.isDarkSquare(i))};});
     for(const tool of ['w','b','W','B']){
       await choose(tool);await click(cell(squares.middle));assert.equal(await type(squares.middle),tool);assert.notEqual(await fen(),empty);
@@ -74,7 +74,7 @@ localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',b
     await choose('w');await click(cell(squares.whiteEnd));assert.equal(await type(squares.whiteEnd),'W');await click(cell(squares.whiteEnd));assert.equal(await type(squares.whiteEnd),null);
     await choose('b');await click(cell(squares.blackEnd));assert.equal(await type(squares.blackEnd),'B');await click(cell(squares.blackEnd));assert.equal(await type(squares.blackEnd),null);
     await choose('w');await click(cell(squares.middle));await choose('B');await click(cell(squares.middle));assert.equal(await type(squares.middle),'B');
-    await choose('erase');await click(cell(squares.middle));assert.equal(await type(squares.middle),null);await click(cell(squares.middle));assert.equal(await fen(),empty);
+    await click(cell(squares.middle));assert.equal(await type(squares.middle),null);assert.equal(await fen(),empty);
     await choose('w');await click(cell(squares.light));assert.equal(await fen(),empty);
     // Initial position still edits normally, Cancel returns the board unchanged.
     await click(p.locator('#btn-setup-initial'));assert.equal(await fen(),original);

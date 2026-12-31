@@ -18,33 +18,61 @@ try{
   const menu=async(action,sub)=>{await p.locator('#menu-toggle').tap();if(sub)await p.locator('[data-toggle="'+sub+'"]').tap();await p.locator('[data-action="'+action+'"]').tap();};
   const sq=xy=>p.locator('#board [aria-label="'+xy+'"]');
   const center=async el=>{const r=await el.boundingBox();return {x:r.x+r.width/2,y:r.y+r.height/2};};
-  const swipe=async(from,to)=>{
-   const a=await center(sq(from)),b=await center(sq(to));const session=await c.newCDPSession(p);
+  const swipe=async(from,to,fraction=1,offset=0)=>{
+   const a=await center(sq(from)),dest=await center(sq(to));a.x+=offset;const b={x:a.x+(dest.x+offset-a.x)*fraction,y:a.y+(dest.y-a.y)*fraction};const session=await c.newCDPSession(p);
    await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[a]});
    const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
    await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[mid]});
-   if(await p.locator('.drag-ghost').count()){
-    assert.equal(await p.locator('.drag-ghost').evaluate(e=>getComputedStyle(e).transform),'none');
-    assert.equal(await p.locator('.drag-ghost').evaluate(e=>getComputedStyle(e).filter),'none');
+   if(await p.locator('.drag-piece').count()){
+    assert.equal(await p.locator('.drag-piece').evaluate(e=>e.parentElement.getAttribute('aria-label')),from);
+    assert.equal(await p.locator('.drag-piece').evaluate(e=>getComputedStyle(e).transitionDuration),'0s');
+    assert.equal(await p.locator('.drag-ghost').count(),0);
    }
    await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[b]});
    await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
    await session.detach();
   };
   assert(await p.locator('#btn-new').isDisabled());
-  await swipe('c3','d4');await p.waitForFunction(()=>document.querySelector('#movelist .move')!==null);
+  await swipe('c3','d4',.40);await p.waitForFunction(()=>document.querySelector('#movelist .move')!==null);
   assert(await sq('d4').locator('.piece.white').count());assert.equal(await sq('c3').locator('.piece').count(),0);
   assert(await p.locator('#btn-new').isEnabled());
   await p.locator('#btn-new').tap();await p.locator('#replace-modal').waitFor();assert.match(await p.locator('#replace-title').textContent(),/новую партию/);await p.locator('#replace-modal .modal-foot [data-cancel]').tap();assert(await p.locator('#movelist .move').count());
   await p.locator('#btn-new').tap();await p.locator('#replace-accept').tap();await p.waitForFunction(()=>document.querySelector('#btn-new').disabled);
+  if(width===390){
+    // Flipped board maps screen-space direction into the same legal move.
+    await p.locator('#btn-flip').tap();
+    await swipe('c3','d4',.40,7);
+    assert(await sq('d4').locator('.piece.white').count());
+    await p.locator('#btn-new').tap();await p.locator('#replace-accept').tap();
+    await p.locator('#btn-flip').tap();
+    // A nearly horizontal motion and a backward/occupied destination may
+    // never leave a phantom piece or create an illegal move.
+    await swipe('c3','d3',.75);assert.equal(await p.locator('#movelist .move').count(),0);
+    await swipe('c3','b2',.40);assert.equal(await p.locator('#movelist .move').count(),0);
+    // Legal mandatory multi-jump via two actual drag gestures; short flick
+    // cannot cause a quiet move when any capture is mandatory.
+    const fen=await p.evaluate(async()=>{const r=await import('/js/rules.js'),b=Array(64).fill(null);for(const [sq,v] of [['c3','w'],['d4','b'],['f6','b'],['h8','b']])b[r.nameToIdx(sq)]=v;return r.stateToFEN(r.createState(b,'w'));});
+    await p.evaluate(f=>{window.fixture='[SetUp "1"]\n[FEN "'+f+'"]\n[Result "*"]\n*';},fen);
+    await menu('load-clip','load-menu');await p.waitForFunction(()=>document.querySelectorAll('#board .square .piece').length===4);
+    await swipe('c3','b4',.40);assert.equal(await p.locator('#movelist .move').count(),0);
+    await swipe('c3','e5');assert(await sq('e5').locator('.piece.white').count());
+    await swipe('e5','g7');assert(await sq('g7').locator('.piece.white').count());assert.equal(await sq('d4').locator('.piece').count(),0);assert.equal(await sq('f6').locator('.piece').count(),0);
+    assert.match(await p.locator('#movelist').innerText(),/c3:e5:g7/);
+    await p.locator('#btn-new').tap();await p.locator('#replace-accept').tap();await p.waitForFunction(()=>document.querySelector('#btn-new').disabled);
+    console.log('PASS flipped off-center short flick, illegal direction and compulsory two-stage capture');
+  }
   await p.locator('#menu-toggle').tap();
   assert(await p.evaluate(()=>document.querySelector('[data-action=setup]').compareDocumentPosition(document.querySelector('[data-toggle=play-menu]'))&Node.DOCUMENT_POSITION_FOLLOWING));
   await p.locator('[data-action=setup]').tap();await p.locator('#setup-tools').waitFor();
   const gap=await p.locator('.setup-camera-gap').boundingBox();assert(gap.x<=width/2-13&&gap.x+gap.width>=width/2+13,JSON.stringify({width,gap}));
   const count=()=>p.locator('#board .square .piece').count();
   assert.equal(await count(),24);
-  await p.locator('[data-tool=erase]').tap();assert.equal(await count(),24);
-  await p.locator('[data-tool=erase]').tap();assert.equal(await count(),0);
+  assert.equal(await p.locator('[data-tool=erase]').count(),0);
+  const c3=await center(sq('c3'));
+  await p.touchscreen.tap(c3.x,c3.y);assert.equal(await count(),24);
+  await p.touchscreen.tap(c3.x,c3.y);assert.equal(await count(),23);
+  assert.equal(await sq('c3').locator('.piece').count(),0);assert.equal(await sq('e3').locator('.piece').count(),1);
+  await p.locator('#btn-setup-clear').tap();assert.equal(await count(),0);
   await p.locator('[data-tool=w]').tap();await sq('c3').tap();await swipe('c3','e5');assert.equal(await sq('c3').locator('.piece').count(),0);assert.equal(await sq('e5').locator('.piece.white').count(),1);
   await p.locator('#btn-setup-fen-load').tap();await p.locator('#pdn-modal').waitFor();assert.match(await p.locator('#pdn-text').getAttribute('placeholder'),/^W:W/);assert.equal(await p.locator('#pdn-modal-title').textContent(),'Загрузка FEN');
   await p.locator('#pdn-text').fill('W:W22,K30:B11,K4');await p.locator('#pdn-apply').tap();await p.locator('#pdn-modal').waitFor({state:'hidden'});assert.equal(await count(),4);
@@ -61,8 +89,8 @@ try{
   await p.locator('#btn-setup-svg').tap();await p.locator('#choice-modal [data-choice-cancel]').last().tap();assert.equal(await p.evaluate(()=>window.saved.length),2);
   await p.locator('[data-choice-for=sm-f-result]').tap();await p.locator('#choice-modal').waitFor();await p.locator('[data-choice-value="1-0"]').tap();assert.equal(await p.locator('#sm-f-result').inputValue(),'1-0');
   await p.locator('#btn-setup-cancel').tap();
-  await p.locator('#settings-toggle').tap();await p.locator('[data-choice-for=master-encoding]').tap();await p.locator('#choice-modal').waitFor();await p.locator('[data-choice-value=windows-1251]').tap();assert.equal(await p.locator('#master-encoding').inputValue(),'windows-1251');assert(await p.locator('#settings-modal').isVisible());
+  await p.locator('#settings-toggle').tap();assert(await p.locator('h4').filter({hasText:/^Движок$/}).count());assert.equal(await p.locator('h4').filter({hasText:/Russian Draughts/}).count(),0);await p.locator('[data-choice-for=master-encoding]').tap();await p.locator('#choice-modal').waitFor();await p.locator('[data-choice-value=windows-1251]').tap();assert.equal(await p.locator('#master-encoding').inputValue(),'windows-1251');assert(await p.locator('#settings-modal').isVisible());
   await p.locator('#clear-review-cache').tap();await p.locator('#replace-modal').waitFor();await p.keyboard.press('Escape');assert(await p.locator('#settings-modal').isVisible());assert(!(await p.locator('#replace-modal').isVisible()));
-  assert.deepEqual(errors,[]);await c.close();console.log('PASS R46 touch, camera gap, FEN, PNG, SVG, native-dialog replacement, cancel, layout',width);
+  assert.deepEqual(errors,[]);await c.close();console.log('PASS R47 short touch flick, cell double tap, camera gap, FEN, PNG, SVG, dialogs, engine settings',width);
  }
 }finally{await browser.close();}

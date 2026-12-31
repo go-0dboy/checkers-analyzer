@@ -72,6 +72,7 @@ let headersSnapshot = null;
 let setupBoard = null;
 let setupTurn = WHITE;
 let activeTool = 'w';
+let setupTap=null;
 let sessionReady=false,sessionErrorShown=false;
 function checkpoint(){
  if(!sessionReady)return;
@@ -122,6 +123,7 @@ const currentStatus=()=>mode==='play'?playingStatus(history.current):getGameStat
 history.onChange = () => { if(mode==='play'&&playCommitting)playTip=history.current; selected = null; activeHints = null; pending = null; sync(); };
 
 function sync() {
+  setupTap=null;
   boardUI.cancelGesture();
   stopAutoCapture(); stopAutoStart();
   applyModeVisibility();
@@ -342,7 +344,26 @@ function configureBar(barEl, color, state, rootState, ctx) {
 
 /* ── ввод на доске ── */
 boardUI.on('squareclick', ({ sq }) => { if (mode === 'setup') { paintSetup(sq); return; } handleSquareClick(sq); });
-boardUI.on('dragdrop', ({ from, to }) => { if (mode === 'setup') { moveSetupPiece(from,to); return; } handleDragDrop(from, to); });
+boardUI.on('dragdrop', gesture => {
+  const {from,to}=gesture;
+  if(mode==='setup'){
+    const target=to!==null&&to!==from&&isDarkSquare(to)?to:shortSwipeTarget(gesture);
+    if(target!==null)moveSetupPiece(from,target);
+    return;
+  }
+  handleDragDrop(from,to,gesture);
+});
+// A short, fast diagonal flick may end inside the source square on a phone.
+// Interpret only an adjacent diagonal; never invent a long king move or a capture.
+function shortSwipeTarget({from,dx,dy,cell,flipped,fast}){
+  if(!fast||!cell)return null;
+  const ax=Math.abs(dx)/cell,ay=Math.abs(dy)/cell;
+  if(Math.min(ax,ay)<.30||Math.max(ax,ay)>.95||Math.min(ax,ay)/Math.max(ax,ay)<.65)return null;
+  const f=(flipped?-1:1)*Math.sign(dx),r=(flipped?1:-1)*Math.sign(dy);
+  const file=(from&7)+f,rank=(from>>3)+r;
+  return file>=0&&file<8&&rank>=0&&rank<8?rank*8+file:null;
+}
+
 function handleSquareClick(sq) {
   if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
@@ -369,16 +390,21 @@ function handleSquareClick(sq) {
   }
   selected = null; activeHints = null; renderAnalyze();
 }
-function handleDragDrop(from, to) {
+function handleDragDrop(from, to, gesture) {
   if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
   if(currentStatus().over)return;
   if (pending) {
-    if (from === pending.current) { const step = pending.nextSteps.find((s) => s.to === to); if (step) { performJumpStep(step); return; } }
+    if (from === pending.current) { const step = pending.nextSteps.find((s) => s.to === to); if (step) { stopAutoCapture();performJumpStep(step);maybeAutoCapture();return; } }
     renderPending(); return;
   }
   const state = history.currentState;
-  const available=getMovesForPiece(state,from),moves=available.filter(m=>m.to===to);
+  const available=getMovesForPiece(state,from);
+  let moves=available.filter(m=>m.to===to);
+  if(!moves.length&&gesture&&(to===from||to!==null&&!isDarkSquare(to))&&!available[0]?.isCapture){
+    const target=shortSwipeTarget(gesture);
+    if(target!==null){moves=available.filter(m=>m.to===target&&!m.isCapture);if(moves.length===1)to=target;}
+  }
   if(moves.length===1){commitMove(moves[0]);return;}
   if(available[0]?.isCapture&&(moves.length>1||available.some(m=>m.path[1]===to))){
     startCaptureSequence(from);
@@ -491,7 +517,7 @@ function enterSetup() {
   previousAnalyzeTab=$('#side-right').dataset.activeTab;
   clearTimeout(aiTimer);aiSeq++;stopSearch();lastAi.result=null;lastAi.grade=null;drawAiArrow();
   mode = 'setup';
-  eraserTap=null;
+  setupTap=null;
   setupBoard = history.currentState.board.slice();
   setupTurn = history.currentState.turn;
   // ВАЖНО: переключатель «Ход» должен отражать реальную очередь хода,
@@ -517,43 +543,40 @@ function updateSetupFen() {
   if (bar) { bar.classList.add('bump'); clearTimeout(bar._bumpT); bar._bumpT = setTimeout(() => bar.classList.remove('bump'), 220); }
 }
 function paintSetup(sq) {
-  eraserTap=null;
-  if (!isDarkSquare(sq)) return;
-  let tool = activeTool;
-  if (tool === 'w' && rankOf(sq) === SIZE - 1) tool = 'W';
-  else if (tool === 'b' && rankOf(sq) === 0) tool = 'B';
-  // Tapping the already selected piece again removes it. Compare after
-  // automatic promotion, so the end-rank king can be toggled as well.
-  setupBoard[sq] = tool === 'erase' || setupBoard[sq] === tool ? null : tool;
-  syncSetup();
+  if(!isDarkSquare(sq)){setupTap=null;return;}
+  const now=performance.now();
+  if(setupTap?.sq===sq&&now-setupTap.at<=350){
+    setupTap=null;setupBoard[sq]=null;syncSetup();return;
+  }
+  setupTap={sq,at:now};
+  let tool=activeTool;
+  if(tool==='w'&&rankOf(sq)===SIZE-1)tool='W';
+  else if(tool==='b'&&rankOf(sq)===0)tool='B';
+  setupBoard[sq]=tool;syncSetup();
 }
 function moveSetupPiece(from,to) {
-  eraserTap=null;
+  setupTap=null;
   if (!isDarkSquare(to) || !setupBoard[from] || setupBoard[to]) return;
   let piece=setupBoard[from];
   if(piece==='w'&&rankOf(to)===SIZE-1)piece='W';
   else if(piece==='b'&&rankOf(to)===0)piece='B';
   setupBoard[from]=null;setupBoard[to]=piece;syncSetup();
 }
-let eraserTap=null;
-document.querySelectorAll('.tool[data-tool]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const now=performance.now();
-    if(btn.dataset.tool==='erase' && eraserTap!==null && now-eraserTap<=350 && mode==='setup'){
-      eraserTap=null;setupBoard=new Array(64).fill(null);syncSetup();showToast('Доска очищена');
-    }else eraserTap=btn.dataset.tool==='erase'?now:null;
-    activeTool = btn.dataset.tool;
-    document.querySelectorAll('.tool[data-tool]').forEach((b) => b.classList.toggle('active', b === btn));
+document.querySelectorAll('.tool[data-tool]').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    setupTap=null;activeTool=btn.dataset.tool;
+    document.querySelectorAll('.tool[data-tool]').forEach(b=>b.classList.toggle('active',b===btn));
   });
 });
+$('#btn-setup-clear').addEventListener('click',()=>{setupTap=null;setupBoard=new Array(64).fill(null);syncSetup();});
 document.querySelectorAll('[data-turn-choice]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    eraserTap=null;setupTurn = btn.dataset.turnChoice;
+    setupTap=null;setupTurn = btn.dataset.turnChoice;
     document.querySelectorAll('[data-turn-choice]').forEach((b) => b.classList.toggle('active', b === btn));
     syncSetup();
   });
 });
-$('#btn-setup-initial').addEventListener('click', () => { eraserTap=null;setupBoard = initialState().board.slice(); syncSetup(); });
+$('#btn-setup-initial').addEventListener('click', () => { setupTap=null;setupBoard = initialState().board.slice(); syncSetup(); });
 $('#btn-setup-svg').addEventListener('click', saveSetupImage);
 
 /* ── загрузка FEN из буфера (режим расстановки) ── */
@@ -577,7 +600,7 @@ function applyFenText(text) {
 
 /** Сначала буфер обмена; если пусто / нет доступа / не FEN — окно вставки. */
 async function loadFenFromClipboard() {
-  eraserTap=null;
+  setupTap=null;
   let text = null;
   try { text = await readTextFromClipboard(); } catch { text = null; }
   text = (text || '').trim();
@@ -1386,7 +1409,7 @@ for(const [id,source] of [['review-panel','review'],['analysis-panel','analysis'
         playTip=resolvePath(history.root,saved.tip||saved.cursor);playOwnGame=!!saved.ownGame;previousPlayTab=saved.previousPlayTab;
         botGame.start(saved.botMode);botGame.paused=true;mode='play';
       }else if(saved.mode==='setup'&&saved.setup?.board?.length===64&&['w','b'].includes(saved.setup.turn)){
-        mode='setup';setupBoard=saved.setup.board.slice();setupTurn=saved.setup.turn;activeTool=saved.setup.tool||'w';headersSnapshot=saved.setup.headersSnapshot||gameHeaders;
+        mode='setup';setupBoard=saved.setup.board.slice();setupTurn=saved.setup.turn;activeTool=['w','W','b','B'].includes(saved.setup.tool)?saved.setup.tool:'w';headersSnapshot=saved.setup.headersSnapshot||gameHeaders;
         previousAnalyzeTab=saved.previousAnalyzeTab;boardUI.setSetupMode(true);fillSetupMetaFields();
         document.querySelectorAll('[data-turn-choice]').forEach(b=>b.classList.toggle('active',b.dataset.turnChoice===setupTurn));
         document.querySelectorAll('.tool[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===activeTool));

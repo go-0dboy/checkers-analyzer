@@ -48,11 +48,18 @@ function refreshUI(){
  const sel=$('#gdb-base');sel.innerHTML=db.bases.map(b=>'<option value="'+b.id+'" '+(b.id===currentBaseId?'selected':'')+'>'+esc(b.name)+' ('+b.games.length+')</option>').join('');renderList();
 }
 const tag=(g,k)=>g.headers[k]??'?';
-function renderList(){
+function alignPersonalList(){
+ const list=$('#gdb-list');if(!list||list.scrollTop<=0)return;
+ const top=list.getBoundingClientRect().top+list.clientTop;
+ const card=[...list.querySelectorAll('.gdb-card')].find(e=>e.getBoundingClientRect().bottom>top+.5);
+ if(card)list.scrollTop=Math.max(0,list.scrollTop+card.getBoundingClientRect().top-top-(parseFloat(getComputedStyle(list).paddingTop)||0));
+}
+function renderList(reset=false){
  const list=$('#gdb-list');if(!list)return;const games=curBase()?.games||[],q=searchStr.trim().toLowerCase();
  let arr=games.filter(g=>!q||Object.values(g.headers).some(v=>real(v)&&v.toLowerCase().includes(q)));
  arr.sort((a,b)=>sortMode==='white'?tag(a,'White').localeCompare(tag(b,'White'),'ru'):sortMode==='result'?tag(a,'Result').localeCompare(tag(b,'Result')):tag(b,'Date').localeCompare(tag(a,'Date')));
  list.innerHTML=arr.length?arr.map(g=>'<div class="gdb-card'+(g.id===selectedId?' sel':'')+'" data-id="'+g.id+'" title="Открыть партию в анализаторе"><div class="gdb-line1"><span class="gdb-names">'+esc(tag(g,'White'))+' — '+esc(tag(g,'Black'))+'</span><span class="gdb-res">'+esc(tag(g,'Result'))+'</span></div><div class="gdb-line2">'+([tag(g,'Event'),tag(g,'Date')].filter(real).map(esc).join(' · ')||'—')+'</div></div>').join(''):'<div class="lib-empty">'+(q?'Партии не найдены':'В базе пока нет партий')+'</div>';
+ if(reset)list.scrollTop=0;
 }
 // Native prompt/confirm leaks WebView's origin. Use the existing app modal styles.
 function ask({title,message='',value=null,actions=[['yes','Подтвердить']]}) {
@@ -95,12 +102,12 @@ function wire(){
   if(!globalThis.CheckersAndroid&&window.showSaveFilePicker){try{const h=await window.showSaveFilePicker({suggestedName:name,types:[{description:'Личная база RDP',accept:{[RDP_MIME]:['.rdp']}}]});invalidateBinding();await fileWrites;await writeToHandle(h,bytes);await idbPut('kv',{key:HANDLE,value:h});fileHandle=h;showToast('База сохранена');return;}catch(e){if(e.name==='AbortError')return;throw e;}}
   if(await downloadBlob(name,new Blob([bytes],{type:RDP_MIME})))showToast('База сохранена');
  });
- $('#gdb-base').addEventListener('change',e=>{if(busy){refreshUI();return;}currentBaseId=Number(e.target.value);selectedId=null;renderList();});
+ $('#gdb-base').addEventListener('change',e=>{if(busy){refreshUI();return;}currentBaseId=Number(e.target.value);selectedId=null;renderList(true);});
  on('#gdb-base-new',async()=>{const name=await ask({title:'Новая база',value:'',actions:[['yes','Создать']]});if(name){const id=nextId(db.bases);db.bases.push({id,name,games:[]});currentBaseId=id;selectedId=null;if(await persist())showToast('База создана');}});
  on('#gdb-base-rename',async()=>{const b=curBase();if(!b)return;const name=await ask({title:'Название базы',value:b.name,actions:[['yes','Сохранить']]});if(name){b.name=name;if(await persist())showToast('База переименована');}});
  on('#gdb-base-del',async()=>{const b=curBase();if(!b||!await ask({title:'Удалить базу?',message:'«'+b.name+'» · партий '+b.games.length,actions:[['yes','Удалить']]}))return;db.bases=db.bases.filter(x=>x!==b);if(!db.bases.length)db.bases=emptyPersonal().bases;currentBaseId=db.bases[0].id;selectedId=null;if(await persist())showToast('База удалена');});
- $('#gdb-search-btn').addEventListener('click',()=>{const i=$('#gdb-search');i.hidden=!i.hidden;if(!i.hidden)i.focus();else{i.value='';searchStr='';renderList();}});
- $('#gdb-search').addEventListener('input',e=>{searchStr=e.target.value;renderList();});$('#gdb-sort').addEventListener('click',e=>{sortMode=SORT_NEXT[sortMode];e.currentTarget.title=SORT_TITLE[sortMode];renderList();});
+ $('#gdb-search-btn').addEventListener('click',()=>{const i=$('#gdb-search');i.hidden=!i.hidden;if(!i.hidden){alignPersonalList();i.focus();}else{i.value='';searchStr='';renderList(true);}});
+ $('#gdb-search').addEventListener('input',e=>{searchStr=e.target.value;renderList(true);});$('#gdb-sort').addEventListener('click',e=>{sortMode=SORT_NEXT[sortMode];e.currentTarget.title=SORT_TITLE[sortMode];renderList(true);});
  $('#gdb-add').addEventListener('click',()=>{if(!busy)document.dispatchEvent(new CustomEvent('app:gdb-add'));});
  on('#gdb-del',async()=>{const b=curBase(),g=b?.games.find(x=>x.id===selectedId);if(!g){showToast('Сначала выберите партию');return;}if(!await ask({title:'Удалить партию?',message:tag(g,'White')+' — '+tag(g,'Black'),actions:[['yes','Удалить']]}))return;b.games=b.games.filter(x=>x!==g);selectedId=null;if(await persist())showToast('Партия удалена');});
  $('#gdb-list').addEventListener('click',e=>{const card=e.target.closest('.gdb-card');if(!card)return;operation(async()=>{const g=curBase()?.games.find(x=>x.id===Number(card.dataset.id));if(g&&await loadGameRef(g)){selectedId=g.id;renderList();}});});

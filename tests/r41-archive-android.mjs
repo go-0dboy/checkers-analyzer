@@ -21,6 +21,20 @@ try{
   await p.locator('#settings-toggle').click();const order=await p.locator('#set-analyze-rows [data-panel]').evaluateAll(x=>x.map(e=>e.dataset.panel));assert.equal(order.indexOf('archive'),order.indexOf('library')+1);await p.locator('#settings-modal [data-close]').click();
   await p.locator('[data-tab="archive-panel"]').click();await p.waitForFunction(n=>document.querySelector('#archive-list').dataset.total===String(n),manifest.games);
   assert.equal(await p.locator('#archive-count').count(),0);
+    // Opening filter and sort after fast scrolling should never leave a clipped
+    // card tucked under a header; preserve the first partial row as the full first.
+    for(const button of ['#archive-filter','#archive-sort']){
+      await p.evaluate(()=>{document.querySelector('#archive-list').scrollTop=56*200+21;});
+      await p.waitForFunction(()=>document.querySelector('#archive-list').scrollTop===56*200+21);
+      await p.locator(button).click();
+      await p.waitForFunction(()=>document.querySelector('#archive-list').scrollTop===56*200);
+      const aligned=await p.evaluate(()=>{
+       const list=document.querySelector('#archive-list'),box=list.getBoundingClientRect(),first=[...list.querySelectorAll('.gdb-card')].find(e=>e.getBoundingClientRect().bottom>box.top+list.clientTop+.5);
+       return {card:first?.getBoundingClientRect().top,top:box.top+list.clientTop};
+      });
+      assert(Math.abs(aligned.card-aligned.top)<1,JSON.stringify(aligned));
+      await p.locator(button).click();
+    }
   await p.locator('#archive-filter').click();assert(await p.locator('#archive-reset').isVisible());
   const rects=await p.locator('#archive-filter-box input, #archive-filter-box select').evaluateAll(x=>x.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,width:r.width,height:r.height};}));
   for(let i=0;i<6;i++){assert(Math.abs(rects[i].x-rects[i%2].x)<1);assert(Math.abs(rects[i].width-rects[0].width)<1);assert.equal(rects[i].height,rects[0].height);}

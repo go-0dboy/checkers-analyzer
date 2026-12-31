@@ -1,4 +1,4 @@
-import {chromium} from 'playwright-core';import {readFile} from 'node:fs/promises';import {resolve,extname} from 'node:path';import assert from 'node:assert/strict';import {decodePersonal} from '../js/rdg/personal.js';
+import {chromium} from 'playwright-core';import {readFile} from 'node:fs/promises';import {resolve,extname} from 'node:path';import assert from 'node:assert/strict';import {decodePersonal,encodePersonal} from '../js/rdg/personal.js';
 const root=resolve(process.argv[2]||'android/build/stage/web'),host='https://appassets.androidplatform.net',mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png'};
 const browser=await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});const c=await browser.newContext({viewport:{width:390,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'});
 try{
@@ -36,6 +36,16 @@ try{
  await p.locator('.gdb-card').last().click();await p.locator('#replace-accept').click();await p.locator('.gdb-card.sel').waitFor();await p.locator('#gdb-del').click();await choice('yes');await p.waitForFunction(()=>document.querySelectorAll('.gdb-card').length===1);
  await p.reload();await p.waitForFunction(()=>window.nativeReady===1);await p.locator('[data-tab="gamesdb-panel"]').click();await p.locator('#gdb-base').selectOption('2');assert.equal(await p.locator('.gdb-card').count(),1);
  await p.locator('#gdb-base-del').click();await choice('cancel');assert.equal(await p.locator('.gdb-card').count(),1);await p.locator('#gdb-base-del').click();await choice('yes');await p.waitForFunction(()=>document.querySelectorAll('#gdb-base option').length===1);
+ // R47: open the search bar while the first visible personal game is clipped.
+ const many=decodePersonal(file);many.bases[1].games=Array.from({length:40},(_,i)=>({...rec,id:i+1,headers:{...rec.headers,White:'Игрок '+i}}));
+ await upload(Buffer.from(encodePersonal(many)),'many.rdp');await p.waitForFunction(()=>document.querySelectorAll('#gdb-base option').length===2);
+ await p.locator('#gdb-base').selectOption('2');await p.waitForFunction(()=>document.querySelectorAll('#gdb-list .gdb-card').length===40);
+ const firstId=await p.evaluate(()=>{const l=document.querySelector('#gdb-list');l.scrollTop=304;const top=l.getBoundingClientRect().top+l.clientTop;return [...l.querySelectorAll('.gdb-card')].find(e=>e.getBoundingClientRect().bottom>top+.5).dataset.id;});
+ await p.locator('#gdb-search-btn').click();
+ const aligned=await p.evaluate(id=>{const l=document.querySelector('#gdb-list'),card=l.querySelector('[data-id="'+id+'"]'),top=l.getBoundingClientRect().top+l.clientTop+parseFloat(getComputedStyle(l).paddingTop);return Math.abs(card.getBoundingClientRect().top-top)<1;},firstId);assert(aligned);
+ await p.locator('#gdb-search').fill('Игрок 1');await p.waitForFunction(()=>document.querySelector('#gdb-list').scrollTop===0);assert(await p.locator('#gdb-list .gdb-card').count()>0);
+ await p.locator('#gdb-sort').click();assert.equal(await p.locator('#gdb-list').evaluate(e=>e.scrollTop),0);
+ console.log('PASS personal database search aligns first visible card; filtering and sort reset list');
  assert.equal(await p.evaluate(()=>window.unexpectedDialog),0);assert.equal(await p.evaluate(async()=>{const {idbGet}=await import('/js/idb.js');return (await idbGet('kv','gamesdb')).value.name;}),'OLD JSON');assert.deepEqual(errors,[]);
  console.log('PASS RDP creation, all seven tags, branch/comment, binary export/import, corrupted file leaves original, cancel/new/delete, persistence, old JSON untouched, no native dialogs');
 }finally{await browser.close();}

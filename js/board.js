@@ -115,14 +115,14 @@ toggleFlip() { this.setFlipped(!this.flipped); }
       el.setAttribute('aria-label', squareName(sq));
       el.classList.toggle('sq-dark', isDarkSquare(sq));
       el.classList.toggle('sq-light', !isDarkSquare(sq));
-      el.classList.remove('selected', 'last-from', 'last-to', 'hint-move', 'hint-capture', 'movable', 'drag-source');
+      el.classList.remove('selected', 'last-from', 'last-to', 'hint-move', 'hint-capture', 'movable');
 
       const piece = state.board[sq];
       let pieceEl = el.querySelector('.piece');
       if (piece) {
         if (!pieceEl) { pieceEl = document.createElement('div'); el.appendChild(pieceEl); }
         const cls = 'piece ' + (colorOf(piece) === WHITE ? 'white' : 'black') + (isKingPiece(piece) ? ' king' : '');
-        if (pieceEl.className !== cls && !pieceEl.classList.contains('drag-ghost')) pieceEl.className = cls;
+        if (pieceEl.className !== cls && !pieceEl.classList.contains('drag-piece')) pieceEl.className = cls;
       } else if (pieceEl) {
         pieceEl.remove();
       }
@@ -138,65 +138,99 @@ toggleFlip() { this.setFlipped(!this.flipped); }
   }
 
   _bindPointer() {
-    this.boardEl.addEventListener('pointerdown', (e) => this._onPointerDown(e));
-    window.addEventListener('pointermove', (e) => this._onPointerMove(e), { passive: false });
-    window.addEventListener('pointerup', (e) => this._onPointerUp(e));
-    window.addEventListener('pointercancel', (e) => { if(this._pending?.pointerId===e.pointerId)this._cancelGesture(); });
-    this.boardEl.addEventListener('lostpointercapture',e=>{if(this._pending?.pointerId===e.pointerId)this._cancelGesture();});
-    this.boardEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    // WebView touch input uses one event family only. touchend's changedTouches
+    // is the actual lifted finger even if no final pointermove was delivered.
+    this.boardEl.addEventListener('touchstart',e=>{
+      e.preventDefault();
+      if(e.touches.length!==1){this._cancelGesture();return;}
+      const t=e.changedTouches[0];
+      this._begin(t.clientX,t.clientY,t.identifier,'touch',t.target);
+    },{passive:false});
+    window.addEventListener('touchmove',e=>{
+      const p=this._pending;if(p?.kind!=='touch')return;
+      e.preventDefault();
+      if(e.touches.length!==1){this._cancelGesture();return;}
+      const t=Array.from(e.changedTouches).find(t=>t.identifier===p.id);
+      if(t)this._move(t.clientX,t.clientY);
+    },{passive:false});
+    window.addEventListener('touchend',e=>{
+      const p=this._pending;if(p?.kind!=='touch')return;
+      e.preventDefault();
+      const t=Array.from(e.changedTouches).find(t=>t.identifier===p.id);
+      if(t)this._finish(t.clientX,t.clientY);
+    },{passive:false});
+    window.addEventListener('touchcancel',e=>{
+      if(this._pending?.kind==='touch')this._cancelGesture();
+    });
+    this.boardEl.addEventListener('pointerdown',e=>{
+      if(e.pointerType==='touch'||e.isPrimary===false||e.button!==0)return;
+      if(this._begin(e.clientX,e.clientY,e.pointerId,'pointer',e.target)){
+        e.preventDefault();try{this.boardEl.setPointerCapture(e.pointerId);}catch{}
+      }
+    });
+    window.addEventListener('pointermove',e=>{
+      const p=this._pending;if(p?.kind==='pointer'&&p.id===e.pointerId){e.preventDefault();this._move(e.clientX,e.clientY);}
+    },{passive:false});
+    window.addEventListener('pointerup',e=>{
+      const p=this._pending;if(p?.kind==='pointer'&&p.id===e.pointerId)this._finish(e.clientX,e.clientY);
+    });
+    window.addEventListener('pointercancel',e=>{const p=this._pending;if(p?.kind==='pointer'&&p.id===e.pointerId)this._cancelGesture();});
+    this.boardEl.addEventListener('lostpointercapture',e=>{const p=this._pending;if(p?.kind==='pointer'&&p.id===e.pointerId&&e.target===this.boardEl)this._cancelGesture();});
+    // Ignore synthesized context menus and clear gestures when the app is hidden.
+    this.boardEl.addEventListener('contextmenu', e => e.preventDefault());
+    window.addEventListener('blur',()=>this._cancelGesture());
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)this._cancelGesture();});
   }
 
-  _onPointerDown(e) {
-    if (this._pending || e.isPrimary===false) return;
-    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
-    const squareEl = e.target.closest('.square');
-    if (!squareEl) return;
-    const sq = Number(squareEl.dataset.sq);
-    const pieceEl = squareEl.querySelector('.piece');
-    const canDrag = this.interactive && Boolean(pieceEl) && (this.setupMode || squareEl.classList.contains('movable'));
-    this._pending = { pointerId:e.pointerId, sq, pieceEl, canDrag, x0: e.clientX, y0: e.clientY, dragging: false, ghost: null };
-    if (canDrag) {e.preventDefault();try{this.boardEl.setPointerCapture(e.pointerId);}catch{}}
+  _begin(x,y,id,kind,target) {
+    if(this._pending)return false;
+    const squareEl=target?.closest?.('.square');
+    if(!squareEl||!this.boardEl.contains(squareEl))return false;
+    const sq=Number(squareEl.dataset.sq),pieceEl=squareEl.querySelector('.piece');
+    const canDrag=this.interactive&&!!pieceEl&&(this.setupMode||squareEl.classList.contains('movable'));
+    const r=squareEl.getBoundingClientRect();
+    this._pending={id,kind,sq,pieceEl,canDrag,x0:x,y0:y,cx:r.x+r.width/2,cy:r.y+r.height/2,cell:r.width,started:performance.now(),dragging:false};
+    return true;
   }
 
-  _onPointerMove(e) {
-    const p = this._pending;
-    if (!p || p.pointerId!==e.pointerId || !p.canDrag) return;
-    if (!p.dragging) {
-      if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 3) return;
-      p.dragging = true;
+  _move(x,y) {
+    const p=this._pending;if(!p?.canDrag)return;
+    const dx=x-p.x0,dy=y-p.y0;
+    if(!p.dragging){
+      if(Math.hypot(dx,dy)<3)return;
+      p.dragging=true;
+      // Move the original piece at its original size, without an elevated
+      // overlay or clone. No shadow, zoom or transition is added.
+      p.pieceEl.classList.add('drag-piece');
       document.body.classList.add('is-dragging');
-      const r=p.pieceEl.getBoundingClientRect();
-      p.ghost = p.pieceEl.cloneNode(true);
-      p.ghost.style.width=r.width+'px';
-      p.left=r.left;p.top=r.top;
-      p.ghost.classList.add('drag-ghost');
-      document.body.appendChild(p.ghost);
-      p.pieceEl.closest('.square')?.classList.add('drag-source');
     }
-    e.preventDefault();
-    p.ghost.style.left = (p.left+e.clientX-p.x0) + 'px';
-    p.ghost.style.top = (p.top+e.clientY-p.y0) + 'px';
+    p.pieceEl.style.transform=`translate3d(${dx}px,${dy}px,0)`;
   }
 
-  _onPointerUp(e) {
-    const p = this._pending;
-    if (!p || p.pointerId!==e.pointerId) return;
-    this._pending = null;
-    if (p.dragging || (p.canDrag && Math.hypot(e.clientX-p.x0,e.clientY-p.y0)>=3)) {
-      this._teardownDrag(p);
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      const squareEl = under?.closest('#board .square');
-      const to = squareEl ? Number(squareEl.dataset.sq) : null;
-      if (to !== null && to !== p.sq) this._emit('dragdrop', { from: p.sq, to });
-      return;
+  _sqAt(x,y){
+    // Hit-test the fixed cells, not the translated piece that is under the finger.
+    for(const el of this.squares){
+      const r=el.getBoundingClientRect();
+      if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom)return Number(el.dataset.sq);
     }
-    if(Math.hypot(e.clientX-p.x0,e.clientY-p.y0)<6)this._emit('squareclick', { sq: p.sq });
+    return null;
+  }
+
+  _finish(x,y) {
+    const p=this._pending;if(!p)return;
+    this._pending=null;
+    const dx=x-p.x0,dy=y-p.y0,distance=Math.hypot(dx,dy);
+    this._teardownDrag(p);
+    if(p.dragging||(p.canDrag&&distance>=3)){
+      const to=this._sqAt(p.cx+dx,p.cy+dy);
+      this._emit('dragdrop',{from:p.sq,to,dx,dy,cell:p.cell,flipped:this.flipped,fast:p.kind==='touch'&&performance.now()-p.started<=450});
+    }else if(distance<6)this._emit('squareclick',{sq:p.sq});
   }
 
   _teardownDrag(p) {
     document.body.classList.remove('is-dragging');
-    p.ghost?.remove();
-    p.pieceEl?.closest('.square')?.classList.remove('drag-source');
+    p.pieceEl?.classList.remove('drag-piece');
+    if(p.dragging&&p.pieceEl)p.pieceEl.style.removeProperty('transform');
   }
-  _cancelGesture() { if (this._pending) { this._teardownDrag(this._pending); this._pending = null; } }
+  _cancelGesture(){if(this._pending){const p=this._pending;this._pending=null;this._teardownDrag(p);}}
 }
