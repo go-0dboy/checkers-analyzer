@@ -33,7 +33,6 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Toast;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -138,7 +137,7 @@ public final class MainActivity extends Activity {
         web.addJavascriptInterface(files, "CheckersAndroid");
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                return asset(r.getUrl(), r.getMethod());
+                return asset(MainActivity.this, r.getUrl(), r.getMethod());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
@@ -236,7 +235,9 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
             if (info != null) provider = info.packageName + " " + info.versionName;
         } catch (RuntimeException | LinkageError ignored) {}
-        return "R18 / Android API " + Build.VERSION.SDK_INT + " / " + provider +
+        String version="unknown";
+        try { version=getPackageManager().getPackageInfo(getPackageName(),0).versionName; } catch(Exception ignored) {}
+        return version + " / Android API " + Build.VERSION.SDK_INT + " / " + provider +
             "\nЭтап: " + bootStage + "\n" + description;
     }
 
@@ -276,15 +277,15 @@ public final class MainActivity extends Activity {
         setContentView(layout);
     }
 
-    private static boolean local(Uri u) {
+    static boolean local(Uri u) {
         return "https".equals(u.getScheme()) && HOST.equals(u.getHost()) &&
             u.getPort() == -1 && u.getUserInfo() == null;
     }
-    private static WebResourceResponse denied(int code, String reason) {
+    static WebResourceResponse denied(int code, String reason) {
         return new WebResourceResponse("text/plain", "UTF-8", code, reason,
             Collections.emptyMap(), new ByteArrayInputStream(reason.getBytes(StandardCharsets.UTF_8)));
     }
-    private WebResourceResponse asset(Uri uri, String method) {
+    static WebResourceResponse asset(Context context, Uri uri, String method) {
         // A WebView may use content URIs for selected file inputs internally.
         if (!local(uri) || !"GET".equals(method)) return denied(403, "Forbidden");
         String path = uri.getPath();
@@ -299,7 +300,7 @@ public final class MainActivity extends Activity {
         else if (path.endsWith(".svg")) mime = "image/svg+xml";
         else if (path.endsWith(".gz")) mime = "application/gzip";
         try {
-            InputStream stream = getAssets().open("web" + path, android.content.res.AssetManager.ACCESS_STREAMING);
+            InputStream stream = context.getAssets().open("web" + path, android.content.res.AssetManager.ACCESS_STREAMING);
             Map<String,String> headers = new HashMap<>();
             headers.put("Cache-Control", "no-store");
             headers.put("X-Content-Type-Options", "nosniff");
@@ -368,9 +369,9 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(!pageReady)showRecovery("Ошибка запуска интерфейса",brief);});
         }
         @JavascriptInterface public boolean copy(String value) {
-            if (value == null || value.length() > 1024 * 1024) return false;
+            if (value == null || value.length() > 200000) return false;
             ClipboardManager clips = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            clips.setPrimaryClip(ClipData.newPlainText("Шашки", value)); return true;
+            try { clips.setPrimaryClip(ClipData.newPlainText("Шашки", value)); return true; } catch (RuntimeException e) { return false; }
         }
         @JavascriptInterface public String paste() {
             ClipboardManager clips = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -408,7 +409,7 @@ public final class MainActivity extends Activity {
                     i.addCategory(Intent.CATEGORY_OPENABLE);
                     i.setType(mime); i.putExtra(Intent.EXTRA_TITLE, filename);
                     startActivityForResult(i, SAVE);
-                } catch (Exception e) { complete(null); }
+                } catch (Exception e) { complete(null, true); }
             });
             return true;
         }
@@ -419,11 +420,12 @@ public final class MainActivity extends Activity {
             if (temp != null) temp.delete();
             temp = null;
         }
-        void complete(Uri target) {
+        void complete(Uri target) { complete(target,false); }
+        void complete(Uri target, boolean pickerError) {
             final File source;
             synchronized (this) { source = temp; }
             new Thread(() -> {
-                String result = target == null ? "cancel" : "saved";
+                String result = pickerError ? "error" : target == null ? "cancel" : "saved";
                 if (target != null) {
                     try (InputStream input = new FileInputStream(source);
                          OutputStream output = getContentResolver().openOutputStream(target, "w")) {

@@ -157,7 +157,7 @@ button { font-family: inherit; color: inherit; }
 .coords-bottom { grid-area: bottom; padding: 7px 0 5px; }
 .coords-left   { grid-area: left;   flex-direction: column; padding: 0 7px 0 4px; }
 .coords-right  { grid-area: right;  flex-direction: column; padding: 0 4px 0 7px; }
-.board { grid-area: board; display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); aspect-ratio: 1; width: 100%; border: 2px solid #241305; box-shadow: 0 0 0 1px rgba(255,220,160,.1), inset 0 0 14px rgba(0,0,0,.35); user-select: none; touch-action: manipulation; }
+.board { grid-area: board; display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); aspect-ratio: 1; width: 100%; border: 2px solid #241305; box-shadow: 0 0 0 1px rgba(255,220,160,.1), inset 0 0 14px rgba(0,0,0,.35); user-select: none; touch-action: none; }
 
 /* ── 6. Клетки и фигуры ─────────────────────────────────────────── */
 .square { position: relative; display: flex; align-items: center; justify-content: center; transition: background .4s ease; }
@@ -171,8 +171,7 @@ button { font-family: inherit; color: inherit; }
 .piece.king::before { content: var(--king-glyph); position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; font-size: var(--king-size); line-height: 1; color: var(--king-color); text-shadow: 0 0 7px rgba(243, 199, 99, .7), 0 1px 2px rgba(0,0,0,.6); transition: color .4s ease; }
 .piece.black.king::before { color: var(--king-color-b); }
 .piece.mini { width: 24px; }
-.piece.drag-ghost { position: fixed; z-index: 200; pointer-events: none; width: 52px; transform: translate(-50%, -58%) scale(1.08); filter: drop-shadow(0 10px 14px rgba(0,0,0,.5)); }
-.piece.drop-in { animation: dropIn .22s ease; }
+.piece.drag-piece { z-index: 20; pointer-events: none; transition:none !important; animation:none; will-change:transform; }
 
 /* ── 7. Подсветки ───────────────────────────────────────────────── */
 .square.last-from::before, .square.last-to::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: rgba(226, 166, 62, .26); }
@@ -182,7 +181,7 @@ button { font-family: inherit; color: inherit; }
 .square.selected { box-shadow: inset 0 0 0 3px var(--accent-2), inset 0 0 20px rgba(245, 199, 101, .5); }
 .square.movable { cursor: pointer; }
 .square.movable .piece { cursor: grab; }
-.square.movable:hover .piece { transform: translateY(-5%) scale(1.05); }
+
 .square.hint-move::after { content: ''; position: absolute; z-index: 2; width: 27%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #c4efa8, #57a344 72%); box-shadow: 0 0 9px rgba(130, 205, 105, .6), inset 0 -2px 3px rgba(0,0,0,.3); animation: hintPop .18s ease; }
 .square.hint-capture::after { content: ''; position: absolute; z-index: 2; inset: 7%; border-radius: 50%; border: 3px solid var(--danger); box-shadow: 0 0 13px rgba(226, 86, 59, .75), inset 0 0 11px rgba(226, 86, 59, .5); animation: capturePulse 1s ease-in-out infinite; }
 
@@ -194,8 +193,7 @@ button { font-family: inherit; color: inherit; }
 .ctrl-btn:active { transform: translateY(1px); box-shadow: 0 1px 0 rgba(0,0,0,.35); }
 .ctrl-btn:disabled { opacity: .35; pointer-events: none; }
 .ctrl-sep { width: 1px; height: 26px; background: var(--line); margin: 0 .35rem; }
-.ctrl-new svg { transition: transform .32s cubic-bezier(.3, 1.3, .5, 1); }
-.ctrl-new:hover svg { transform: rotate(90deg); }
+
 
 /* ── 9. Панели и нотация ────────────────────────────────────────── */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 10px 26px var(--shadow); animation: fadeUp .5s ease backwards; }
@@ -489,10 +487,8 @@ button { font-family: inherit; color: inherit; }
 @keyframes hintPop { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes capturePulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.9); opacity: .55; } }
 @keyframes badgePulse { 0%, 100% { box-shadow: 0 0 8px rgba(226,86,59,.4); } 50% { box-shadow: 0 0 20px rgba(226,86,59,.85); } }
-@keyframes dropIn { from { transform: scale(1.14); } to { transform: scale(1); } }
 body.is-dragging { cursor: grabbing !important; user-select: none; }
 body.is-dragging * { cursor: grabbing !important; }
-.square.drag-source .piece { opacity: .35; }
 .board.setup-mode .square { cursor: cell; }
 .board.setup-mode .piece { pointer-events: none; }
 .board.setup-mode .sq-light { cursor: not-allowed; filter: brightness(.9) saturate(.85); }
@@ -1011,3 +1007,210 @@ body.compact .col-tab { padding: .3rem .55rem; }
 .review-entry .review-outcome{color:var(--text-dim)}
 .review-entry .review-pv-content{font-family:var(--font-mono);font-size:.68rem;line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--text-dim);padding:.15rem 0 .3rem .75rem}
 .review-entry .review-pv-row details[open] summary{white-space:normal}
+
+.review-mode-content {display:flex;flex-direction:column;gap:.35rem}
+.review-mode-content[hidden]{display:none}
+
+/* Game uses the existing compact toolbar and progress styling. */
+#bot-controls {width:100%;max-width:var(--board-size, 100%);gap:.45rem;padding:0 .25rem}
+#bot-controls[hidden]{display:none}
+.bot-status-wrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:.2rem}
+#bot-status{white-space:normal;overflow-wrap:anywhere}
+#bot-progress{width:100%;height:.35rem}
+
+/* R29: bottom navigation uses the same palette as the rest of the app.
+   The bar occupies its own layout row, not an overlay on scrollable panels. */
+:root { --bottom-nav-height: 58px; }
+body, body.setup-mode {
+  height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;
+}
+body.compact .app, body.compact.setup-mode .app {
+  flex:1 1 auto;min-height:0;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);gap:.35rem;
+  padding:calc(.4rem + env(safe-area-inset-top,0px)) calc(.4rem + env(safe-area-inset-right,0px)) .35rem calc(.4rem + env(safe-area-inset-left,0px));
+}
+html.android-app body.compact .app {padding-top:.4rem}
+body .board-zone {min-width:0;gap:.3rem}
+body .board-zone > * {flex-shrink:0}
+body #side-right {min-height:0;min-width:0;overflow:hidden;gap:0}
+body #side-right .panel:not([hidden]) {flex:1 1 auto;max-height:none;min-height:0;overflow:hidden}
+.bottom-nav {
+  position:relative;z-index:60;flex:0 0 auto;
+  display:flex;align-items:stretch;justify-content:space-between;
+  min-height:var(--bottom-nav-height);
+  padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+  background:linear-gradient(180deg,var(--bar-hi),var(--bar-lo));
+  border-top:1px solid var(--line);box-shadow:0 -5px 18px var(--shadow);
+}
+html.android-app .bottom-nav{padding-bottom:0}
+.bottom-tabs {display:flex;flex:6 1 0;min-width:0;justify-content:center;align-items:stretch}
+.bottom-item {
+  flex:1 1 0;min-width:0;max-width:110px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  position:relative;border:0;border-radius:0;background:transparent;
+  color:var(--text-dim);padding:6px 0 5px;cursor:pointer;touch-action:manipulation;
+  font-family:var(--font-body);-webkit-tap-highlight-color:transparent;
+}
+.bottom-item svg {width:23px;height:23px;flex:none}
+.bottom-label {font-size:clamp(8px,2.2vw,11px);font-weight:500;line-height:1.2;white-space:nowrap}
+.bottom-item.active,.bottom-item.open {color:var(--accent-2)}
+.bottom-item.active .bottom-label,.bottom-item.open .bottom-label {font-weight:700}
+.bottom-tab.active::before {
+  position:absolute;content:"";top:0;left:25%;right:25%;height:2px;background:var(--accent);
+  border-radius:0 0 2px 2px;
+}
+.bottom-item:active {background:var(--line-soft)}
+.bottom-item:focus-visible{outline-offset:-3px}
+.bottom-tab.review-blocked{opacity:.45;cursor:not-allowed}
+.bottom-menu,.bottom-settings {flex:1 1 0}
+.bottom-menu.open svg {color:var(--accent-2)}
+/* Open upward from the left edge above the bottom bar. Submenus stay in
+   the same scrollable card so nothing can run below the screen. */
+#main-menu.menu {
+  position:absolute;left:.4rem;right:auto;top:auto;bottom:calc(100% + .35rem);
+  width:min(320px,calc(100vw - .8rem));max-height:calc(100dvh - var(--bottom-nav-height) - 1rem);
+  flex-direction:column;align-items:stretch;justify-content:flex-start;
+  gap:0;padding:.35rem .6rem .45rem;margin:0;overflow-y:auto;
+  background:var(--bg-elev);border:1px solid var(--line);border-radius:13px;
+  box-shadow:0 -6px 24px var(--shadow);transform:none;transition:none;visibility:hidden;
+}
+#main-menu.menu.open {visibility:visible;transform:none}
+.menu-mode {font-family:var(--font-display);font-weight:700;color:var(--accent-2);font-size:.68rem;line-height:1.4;padding:.65rem .8rem;border-bottom:1px solid var(--line)}
+#main-menu .menu-btn {width:100%;text-align:left;padding:.75rem .65rem;border-radius:0;border-bottom:1px solid var(--line-soft);font-size:.86rem}
+#main-menu .menu-btn:hover{transform:none}
+#main-menu .menu-btn .caret {margin-left:auto}
+#main-menu .menu-group .submenu {
+  position:static;opacity:1;visibility:visible;transform:none;
+  box-shadow:none;border:none;background:none;padding:.15rem 0 .25rem 1rem;display:none;
+}
+#main-menu .menu-group.open .submenu{display:block}
+.toast {bottom:calc(var(--bottom-nav-height) + 10px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 1rem)}
+/* Limit board size on shorter devices to leave a scrollable content area.
+   On ordinary portrait phones it still fills the same available width. */
+body:not(.setup-mode) .board-frame,
+body.compact.no-coordinates:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(180px,calc(100dvh - 234px)));
+}
+body.players-visible:not(.setup-mode) .board-frame,
+body.compact.no-coordinates.players-visible:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(160px,calc(100dvh - 328px)));
+}
+body.play-mode:not(.setup-mode) .board-frame,
+body.compact.no-coordinates.play-mode:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(160px,calc(100dvh - 280px)));
+}
+body.players-visible.play-mode:not(.setup-mode) .board-frame,
+body.compact.no-coordinates.players-visible.play-mode:not(.setup-mode) .board-frame {
+  width:min(100%,620px,max(150px,calc(100dvh - 374px)));
+}
+body.setup-mode .board-frame,body.compact.setup-mode.no-coordinates .board-frame {
+  width:min(100%,620px,max(150px,calc(100dvh - 355px)));
+}
+#setup-tools{gap:.28rem}
+#setup-tools .tool{width:36px;height:36px}
+#setup-tools .tool-sep{display:none}
+@media(max-width:360px){#setup-tools .tool{width:31px;height:34px}.bottom-item{gap:3px}.bottom-item svg{width:21px;height:21px}}
+@media(min-width:921px) {
+  body.compact .app, body.compact.setup-mode .app {
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:.8rem;
+    padding:.6rem clamp(.7rem,2vw,2rem);
+  }
+  .bottom-nav{justify-content:center;padding-inline:clamp(.7rem,2vw,2rem)}
+  .bottom-tabs{max-width:660px}
+  .bottom-label{font-size:11px}
+}
+@media(max-width:920px){
+  .bottom-nav .bottom-menu{flex:.9 1 0}
+  .bottom-nav .bottom-settings{flex:1.2 1 0}
+  .bottom-tabs [data-tab="library-panel"]{flex:1.4 1 0}
+  .bottom-tabs [data-tab="notation-panel"]{flex:1.08 1 0}
+}
+
+/* Replacement confirmation stays above the PDN editor. */
+#replace-modal{z-index:110}
+
+#pdn-error{color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere;max-height:6rem;overflow:auto}
+
+/* R37: Android's fullscreen WebView can extend under a centered punch-hole.
+   Keep the middle of the history toolbar empty, without introducing
+   vertical top padding, resizing the board or changing button order. */
+@media (max-width:920px) and (orientation:portrait) {
+  html.android-app #controls {
+    --history-button-width:40px;
+    display:grid;
+    grid-template-columns:var(--history-button-width) 1px var(--history-button-width) var(--history-button-width) minmax(40px,1fr) var(--history-button-width) var(--history-button-width) 1px var(--history-button-width);
+    gap:4px;
+    width:100%;
+    max-width:420px;
+    align-self:center;
+  }
+  html.android-app #controls .ctrl-btn {width:var(--history-button-width)}
+  html.android-app #controls .ctrl-sep {margin:0}
+  html.android-app #controls #btn-next {grid-column:6}
+  @media(max-width:359px){
+    html.android-app #controls {--history-button-width:36px;gap:3px}
+  }
+  @media(max-width:310px){
+    html.android-app #controls {--history-button-width:32px;gap:2px}
+  }
+}
+
+#gdb-dialog{z-index:112}
+#gdb-dialog-input{width:100%;box-sizing:border-box;font-family:var(--font-body)}
+#gdb-dialog .modal-foot{flex-wrap:wrap} #gdb-dialog .modal-foot button{min-width:0;flex:1 1 auto}
+
+/* Archive uses the personal database cards and existing toolbar controls.
+   Fixed row pitch permits a bounded virtual window over the full RDG catalogue. */
+.archive-toolbar {flex:none;flex-wrap:nowrap;justify-content:flex-start}
+.archive-toolbar .nt-btn,.archive-extra .nt-btn {flex:none}
+.archive-toolbar .nt-btn[aria-expanded="true"] {border-color:var(--accent);color:var(--text)}
+.archive-extra {flex:none;padding-bottom:.45rem;border-bottom:1px dashed var(--line)}
+#archive-filter-box .gdb-base-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#archive-filter-box .gdb-base-row > input, #archive-filter-box .gdb-base-row > select {box-sizing:border-box;width:100%;min-width:0;max-width:none;height:28px}
+#archive-filter-box .gdb-base-select {font:500 .74rem/1.2 var(--font-mono);padding:.35rem .55rem}
+#archive-sort-box .gdb-base-select {max-width:none;width:100%}
+.archive-suggestions {flex:none;max-height:min(25vh,190px);overflow-y:auto;padding:.25rem .8rem;border-bottom:1px dashed var(--line)}
+.archive-suggestions button {display:flex;align-items:center;justify-content:space-between;gap:.5rem;width:100%;text-align:left;margin:.15rem 0;padding:.3rem .5rem}
+.archive-suggestions small {color:var(--text-faint);font-size:.65rem;flex:none}
+.archive-list {display:block;overflow-anchor:none;padding-top:0;padding-bottom:0;border-top:6px solid transparent}
+.archive-list .gdb-card {box-sizing:border-box;display:block;width:100%;height:49px;margin:0 0 7px;text-align:left;font-family:inherit}
+.archive-list .gdb-card:first-of-type {margin-top:0}
+.archive-list .gdb-card:hover {transform:none}
+.archive-list .gdb-line2 {display:block}
+.archive-toolbar .active-filter {background:var(--accent);color:var(--accent-ink)}
+.archive-track {position:relative;min-width:0;overflow-anchor:none}
+.archive-window {position:absolute;left:0;right:0;overflow-anchor:none}
+@media(max-width:920px){
+ .bottom-nav.has-archive .bottom-tabs{flex:7 1 0}
+ .bottom-nav.has-archive .bottom-label{font-size:clamp(7px,2vw,10px)}
+}
+
+/* R46: centered camera gap, same flat gesture and app dialog vocabulary. */
+#setup-tools { --setup-tool-width:36px; display:grid; grid-template-columns:repeat(4,var(--setup-tool-width)) minmax(var(--setup-tool-width),1fr) repeat(4,var(--setup-tool-width)); gap:4px; width:100%; max-width:420px; align-self:center; }
+#setup-tools[hidden]{display:none}
+#setup-tools .tool{width:var(--setup-tool-width)}
+.setup-camera-gap{min-width:var(--setup-tool-width);height:1px}
+@media(max-width:380px){#setup-tools{--setup-tool-width:31px;gap:3px}}
+@media(max-width:320px){#setup-tools{--setup-tool-width:28px;gap:2px}}
+#choice-modal{z-index:115}
+#choice-list{display:flex;flex-direction:column;gap:.45rem;overflow:auto;max-height:55dvh}
+#choice-list .choice-option{text-align:left;white-space:normal;width:100%;min-height:38px}
+#choice-list .choice-option.selected{border-color:var(--accent);color:var(--accent-2)}
+#choice-list .choice-option:disabled{opacity:.35;pointer-events:none}
+
+.choice-field{position:relative;display:inline-grid;min-width:0;max-width:100%}
+.field .choice-field{width:100%}
+.choice-field.gdb-base-select{padding:0;border:0;background:none;max-width:46%}
+.choice-field > select{width:100%;max-width:none;min-width:0;pointer-events:none}
+.gdb-base-row .choice-field.gdb-base-select{flex:1 1 auto;max-width:none}
+#archive-filter-box .gdb-base-row > .choice-field{width:100%;height:28px;max-width:none}
+#archive-sort-box .choice-field{width:100%;max-width:none}
+.choice-trigger{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;color:transparent;cursor:pointer;border-radius:inherit;padding:0}
+.choice-trigger:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.choice-trigger:disabled{cursor:default}
+.choice-field{box-sizing:border-box;display:block}
+.choice-field > select{display:block;box-sizing:border-box;max-width:none;width:100%}
+#archive-filter-box .gdb-base-row > .choice-field > select{box-sizing:border-box;height:28px;width:100%;min-width:0;max-width:none}
+button{touch-action:manipulation}
+#setup-tools .tool:disabled{opacity:.35;pointer-events:none}
+#archive-filter-box .gdb-base-row > .choice-field{padding:0;border:0}

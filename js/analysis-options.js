@@ -8,6 +8,6 @@ export function normalizeAnalysisOptions(o={}){
     lines:integer(o.lines,8,1,12),evalModel:o.evalModel==='rdg'?'rdg':'standard',hashMb:HASH_SIZES.includes(hash)?hash:8};
 }
 export function analysisPrefs(p={}){
-  return {...normalizeAnalysisOptions({depth:p.analysisDepth,timeMs:p.aiTime,lines:p.aiLines,hashMb:p.aiHashMb,evalModel:p.aiRdgEval?'rdg':'standard'}),
-    enabled:p.analysisOn!==false,grade:p.aiGrade!==false,arrow:p.aiArrow!==false,knowledge:p.aiKnowledge!==false};
+  return {...normalizeAnalysisOptions({depth:p.analysisDepth,timeMs:p.aiTime,lines:p.aiLines,hashMb:p.aiHashMb,evalModel:p.aiClassicEval===true?'standard':'rdg'}),
+    enabled:p.analysisOn!==false,grade:p.aiGrade!==false,arrow:p.aiArrow!==false,knowledge:p.aiKnowledge!==false,openingBook:p.aiOpeningBook!==false};
 }

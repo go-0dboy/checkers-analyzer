@@ -111,7 +111,7 @@ export class GameHistory {
 
   /** Validate the complete route before mutation. Review never extends the
    * recorded main line; explicit insertion from Analysis may extend a leaf. */
-  addAnalysisLine(start,pv,{allowExtend=false,preserveRecordedTail=false}={}) {
+  addAnalysisLine(start,pv,{allowExtend=false,preserveRecordedTail=false,notify=true}={}) {
     if(!start||this._byNid.get(start.nid)!==start)throw new Error('Позиция больше не существует');
     const tokens=String(pv||'').trim().split(/\s+/).filter(Boolean);
     if(!tokens.length)throw new Error('Нет продолжения');
@@ -121,7 +121,7 @@ export class GameHistory {
     const plan=[];
     for(let i=0;i<tokens.length;i++){
       const matches=getLegalMoves(state).filter(m=>canon(moveToString(m))===canon(tokens[i]));
-      if(matches.length!==1)throw new Error('Недопустимый или неоднозначный ход: '+tokens[i]);
+      if(!matches.length||matches.some(m=>!same(m,matches[0])))throw new Error('Недопустимый или неоднозначный ход: '+tokens[i]);
       const move=matches[0];state=makeMove(state,move);plan.push({move,state});
       if(firstDifferent<0&&!atLeaf){
         if(!actual.children[0]){atLeaf=true;tailIndex=i;if(allowExtend){firstDifferent=i;extended=true;}}
@@ -147,7 +147,7 @@ export class GameHistory {
         if(!child){child=new HistoryNode(step.move,node,step.state);node.children.push(child);this._byNid.set(child.nid,child);changed=true;}
         node=child;
       }
-      this.current=alt;this._notify();
+      if(notify){this.current=alt;this._notify();}
       return {node:alt,changed,alternative:true,extended:false,analysisTail:true};
     }
     if(firstDifferent<0)return {node:start,changed:false,alternative:false,extended:false};
@@ -158,7 +158,7 @@ export class GameHistory {
       if(!child){child=new HistoryNode(move,node,state);node.children.push(child);this._byNid.set(child.nid,child);changed=true;}
       node=child;if(i===firstDifferent)first=node;
     }
-    this.current=first;this._notify();
+    if(notify){this.current=first;this._notify();}
     return {node:first,changed,alternative:!extended,extended};
   }
 

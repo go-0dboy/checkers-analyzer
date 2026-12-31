@@ -1,9 +1,12 @@
 /** Analyzer adapter for pinned russian_draughts_engine v0.4.2. */
 import rd from './vendor/rd-engine.js';
-import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode } from './rules.js';
+import { getLegalMoves, makeMove, moveToString, toPosition, fromPosition, encode, getGameStatus } from './rules.js';
+import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js';
 import { verifiedTablebase, tablebaseRevision } from './verified-tablebase.js';
 import { classifyMove, stabilizeGrade } from './move-quality.js';
 import { normalizeAnalysisOptions } from './analysis-options.js';
+import {bookEligible,bookOrderHint} from './engine-book.js';
+import {detectCombinations} from './combination.js';
 import {scoreFact,exactFact,whiteFact,factForLine,makeReviewBudget,captureCertificate,proveMove,rankRecommendations,rootOutcome,isCombination} from './review-facts.js';
 export { toPosition, fromPosition, encode };
 const defaultEvaluator=rd.createDefaultEvaluator();
@@ -24,7 +27,7 @@ function pvText(state,pv,max=32){
   let s=state;const out=[];
   for(const {lo,hi} of pv.slice(0,max)){
     const m=legalMoveMap(s).get(key(lo,hi));if(!m)break;
-    out.push(moveToString(m));s=makeMove(s,m);
+    out.push(moveToString(m));s=makeMove(s,m);if(specialDraw(s))break;
   }
   return out.join(' ');
 }
@@ -37,13 +40,17 @@ function getSearcher(opts,clock){
   return searcher;
 }
 // Score a child directly, without creating a searcher or touching its TT.
-function exactChild(p,m){
+function exactChild(p,m,state){
   p.doMove64(m.lo,m.hi);
   try {
     const list=new rd.MoveList();rd.generateAllMoves(p,p.sideToMove,list);
     if(!list.count)return {score:99999,tb:false,fact:exactFact(1,'terminal',1)};
+    if(p.reversiblePly>=8&&p.isRepetition(3))return {score:0,tb:false,fact:exactFact(0,'repetition')};
+    const child=rd.popcount(p.allPieces())<=4?makeMove(state,m.move):null;
+    const special=child&&specialDraw(child);
+    if(special)return {score:0,tb:false,fact:exactFact(0,special.source)};
     if(p.reversiblePly>=30)return {score:0,tb:false,fact:exactFact(0,'clock')};
-    const tb=verifiedTablebase.probeScore(p,1);
+    const raw=verifiedTablebase.probeScore(p,1),tb=child?admissibleTablebase(child,raw):raw;
     return tb?{score:tb.score===0?0:-tb.score,tb:true,fact:exactFact(-tb.wdl,'tablebase',tb.dtm+1)}:null;
   }finally{p.undoMove();}
 }
@@ -56,12 +63,12 @@ function exactContinuation(state,first){
   while(moves.length<128){
     const pos=toPosition(next),candidates=legalPairs(next);
     if(!candidates.length){end='terminal';break;}
-    if(pos.reversiblePly>=30){end='draw-limit';break;}
+    if(specialDraw(next)||pos.reversiblePly>=30||pos.reversiblePly>=8&&pos.isRepetition(3)){end='draw-limit';break;}
     if(rd.popcount(pos.allPieces())>4)break;
-    const k=next.turn+':'+next.board.join(',')+':'+pos.reversiblePly;
+    const k=next.turn+':'+next.board.join(',')+':'+pos.reversiblePly+':'+adjudicationKey(next);
     if(seen.has(k))break;seen.add(k);
-    const current=verifiedTablebase.probeScore(pos);
-    const ranked=candidates.map(m=>({...m,known:exactChild(pos,m)}));
+    const current=admissibleTablebase(next,verifiedTablebase.probeScore(pos));
+    const ranked=candidates.map(m=>({...m,known:exactChild(pos,m,next)}));
     const allKnown=ranked.every(m=>m.known);
     const safe=ranked.filter(m=>m.known&&(allKnown||current&&outcome(m.known.score)===current.wdl));
     if(!safe.length)break;
@@ -70,14 +77,14 @@ function exactContinuation(state,first){
   }
   return {pv:moves.join(' '),pvEnd:end};
 }
-function scoreFallback(p,m,evaluator){
-  const exact=exactChild(p,m);
+function scoreFallback(p,m,evaluator,state){
+  const exact=exactChild(p,m,state);
   if(exact)return exact.score;
   p.doMove64(m.lo,m.hi);
   try {return -evaluator(p);}
   finally{p.undoMove();}
 }
-function* analysisSteps(state,options={},single=false,onProgress=null,stream=false){
+function* analysisSteps(state,options={},single=false,onProgress=null,stream=false,singlePartial=null){
   const opts=normalizeAnalysisOptions(options),{depth:top,timeMs:budget,lines}=opts;
   const start=performance.now(),deadline=start+budget;
   let lastProgress=0,lastPercent=0;
@@ -88,18 +95,19 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
   };
   const p=toPosition(state),sign=state.turn==='w'?1:-1;
   const evaluator=chooseEvaluator(opts);
-  const common={engine:'Russian Draughts JS 0.4.2',evaluator:opts.evalModel==='rdg'?'rdg-hce-experimental':'strategic',hashMb:opts.hashMb};
+  const common={turn:state.turn,engine:'Russian Draughts JS 0.4.2',evaluator:opts.evalModel==='rdg'?'rdg-hce-experimental':'strategic',hashMb:opts.hashMb};
   let root=legalPairs(state),best=null,finalDepth=0,nodes=0,tbHits=0;const completedRounds=[];
   common.rootCount=root.length;
   if(!root.length)return {...common,over:true,winner:state.turn==='w'?'b':'w',exact:true,source:'terminal',scoreWhite:-sign*100000,fact:exactFact(-sign,'terminal',0),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
-  if(p.reversiblePly>=30)return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,'clock'),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
-  const base=verifiedTablebase.probeScore(p);
+  const drawSource=p.reversiblePly>=8&&p.isRepetition(3)?'repetition':specialDraw(state)?.source||(p.reversiblePly>=30?'clock':null);
+  if(drawSource)return {...common,over:true,winner:null,exact:true,source:'terminal',scoreWhite:0,fact:exactFact(0,drawSource),lines:[],allLines:[],depth:0,nodes:0,tbHits:0,timeMs:0};
+  const base=admissibleTablebase(state,verifiedTablebase.probeScore(p));
   const direct=base?whiteFact(exactFact(base.wdl,'tablebase',base.dtm),sign):null;
   const resolved=new Map();
   // Terminal and clock outcomes can occur with ANY number of figures.
   // The base lookup itself safely rejects positions outside coverage.
   for(const m of root){
-    const exact=exactChild(p,m);
+    const exact=exactChild(p,m,state);
     if(exact)resolved.set(key(m.lo,m.hi),exact);
   }
   if(resolved.size===root.length){
@@ -110,33 +118,52 @@ function* analysisSteps(state,options={},single=false,onProgress=null,stream=fal
       scoreWhite:allLines[0].scoreWhite,fact:rootOutcome(allLines,sign,direct,true),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:0,nodes:0,
       tbHits:raw.filter(m=>m.tb).length,timeMs:performance.now()-start};
   }
+  let seed=null,priorNodes=0,priorHits=0,priorTime=0;
+  const resume=options.resumeAnalysis;
+  if(resume?.depth>0&&resume.evaluator===common.evaluator&&resume.allLines?.length===root.length&&resume.rootCount===root.length){
+    const bySan=new Map(resume.allLines.map((l,i)=>[l.san,i]));
+    if(root.every(m=>bySan.has(moveToString(m.move)))){
+      seed=resume;finalDepth=resume.depth;priorNodes=resume.nodes||0;priorHits=resume.tbHits||0;priorTime=resume.timeMs||0;
+      root.sort((a,b)=>bySan.get(moveToString(a.move))-bySan.get(moveToString(b.move)));
+      completedRounds.push(...(resume.completedRounds||[]).slice(-3));
+    }
+  }
   const s=getSearcher(opts,p.reversiblePly);
   s.progressHook=onProgress?(n)=>report(nodes+n,finalDepth):null;
   // Single-PV uses the engine's native PVS/aspiration search. For move
   // grading and MultiPV, compare all candidates at a completed common depth.
-  if(!stream&&single&&lines===1&&!resolved.size&&!direct&&performance.now()<deadline){
-    const r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>report(r.nodes,r.depth)});
-    nodes=r.nodes||0;tbHits=r.tbHits||0;
-    s.progressHook=null;
-    const m=root.find(x=>x.lo===r.moveLo&&x.hi===r.moveHi);
-    if(r.depth&&m){
+  if(single&&lines===1&&!resolved.size&&!direct&&performance.now()<deadline){
+    const resultFor=r=>{
+      const m=root.find(x=>x.lo===r.moveLo&&x.hi===r.moveHi);if(!r.depth||!m)return null;
       const line={move:m.move,san:moveToString(m.move),scoreWhite:sign*r.score||0,fact:scoreFact(sign*r.score||0),pv:pvText(state,r.pv)};
-      return {...common,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:[line],depth:r.depth,nodes,tbHits,timeMs:performance.now()-start};
-    }
+      return {...common,over:false,scoreWhite:line.scoreWhite,fact:line.fact,lines:[line],allLines:[line],depth:r.depth,nodes:r.nodes||0,tbHits:r.tbHits||0,timeMs:performance.now()-start};
+    };
+    let r;
+    // Use upstream's existing root-only policy ordering, not its opening-book
+    // auto-play path. Scope it to this search, and always restore it.
+    const previousPolicy=s.policy,hint=options.botBookHint;
+    if(hint)s.policy={probe:()=>hint};
+    try{r=s.search(p,{depth:top,timeMs:Math.max(1,deadline-performance.now()),onInfo:r=>{
+      report(r.nodes,r.depth);finalDepth=r.depth;
+      const snapshot=resultFor(r);if(snapshot)singlePartial?.(snapshot);
+    }});}finally{s.progressHook=null;s.policy=previousPolicy;}
+    nodes=Math.max(r.nodes||0,s.nodes||0);tbHits=Math.max(r.tbHits||0,s.tbHits||0);
+    const result=resultFor({...r,nodes,tbHits});if(result)return result;
   }
   const snapshot=(final=false)=>{
-    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m,evaluator),pv:[m]})).sort((a,b)=>b.score-a.score);
+    if(seed&&!best)return {...seed,turn:state.turn,hashMb:opts.hashMb,lines:seed.allLines.slice(0,lines),nodes:priorNodes+nodes,tbHits:priorHits+tbHits,timeMs:priorTime+performance.now()-start};
+    const ranking=best||root.map(m=>({...m,score:scoreFallback(p,m,evaluator,state),pv:[m]})).sort((a,b)=>b.score-a.score);
     const allLines=rankRecommendations(ranking.map(r=>({move:r.move,san:moveToString(r.move),scoreWhite:sign*r.score||0,fact:r.fact?whiteFact(r.fact,sign):resolved.has(key(r.lo,r.hi))?whiteFact(resolved.get(key(r.lo,r.hi)).fact,sign):scoreFact(sign*r.score||0),pv:pvText(state,r.pv)})),sign,direct);
     if(final)for(const l of allLines.slice(0,lines)){
       const packed=encode(state,l.move);
       if(resolved.has(key(packed.lo,packed.hi)))Object.assign(l,exactContinuation(state,l.move));
     }
-    return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,completedRounds:completedRounds.slice(),fact:rootOutcome(allLines,sign,direct),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:finalDepth,nodes,tbHits,timeMs:performance.now()-start};
+    return {...common,over:false,scoreWhite:allLines[0]?.scoreWhite??0,completedRounds:completedRounds.slice(),fact:rootOutcome(allLines,sign,direct),directFact:direct,lines:allLines.slice(0,lines),allLines,depth:finalDepth,nodes:priorNodes+nodes,tbHits:priorHits+tbHits,timeMs:priorTime+performance.now()-start};
   };
   // Only complete full-window rounds are published. Yield between roots
   // so the worker can receive a newer position and abandon the old one.
   try{
-    for(let d=1;d<=top;d++){
+    for(let d=(seed?seed.depth+1:1);d<=top;d++){
       const round=[];
       for(const m of root){
         const known=resolved.get(key(m.lo,m.hi));
@@ -167,9 +194,9 @@ function fullAnalysis(state,opts,single,onProgress){
 }
 // One iterative search: no restarting at depth 1 for each preview. The
 // time budget stays the user setting; yield to worker messages periodically.
-export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false){
- const it=analysisSteps(state,opts,false,onProgress,true);
+export async function analyzeProgressively(state,opts={},onProgress=null,onPartial=null,cancelled=()=>false,single=false){
  let lastYield=performance.now(),lastPartial=-Infinity,first=true;
+ const it=analysisSteps(state,opts,single,onProgress,true,r=>{const now=performance.now();if(!cancelled()&&(first||now-lastPartial>=80)){first=false;lastPartial=now;onPartial?.(r);}});
  const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
  try{
    while(!cancelled()){
@@ -183,6 +210,32 @@ export async function analyzeProgressively(state,opts={},onProgress=null,onParti
 }
 export function analyze(state,opts={},_extra=null,onProgress=null){
   const result=fullAnalysis(state,opts,true,onProgress);onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});return result;
+}
+export function analyzeBot(state,options={},onProgress=null,book=null,random=Math.random){
+ const opts=normalizeAnalysisOptions(options),start=performance.now(),p=toPosition(state),sign=state.turn==='w'?1:-1,root=legalPairs(state);
+ if(root.length&&rd.popcount(p.allPieces())<=4&&!getGameStatus(state).over){
+  const direct=admissibleTablebase(state,verifiedTablebase.probeScore(p));
+  const known=[];
+  for(const m of root){const x=exactChild(p,m,state);if(x)known.push({...m,...x});}
+  const list=rankRecommendations(known.map(m=>({move:m.move,san:moveToString(m.move),scoreWhite:sign*m.score||0,fact:whiteFact(m.fact,sign),pv:moveToString(m.move)})),sign,direct?whiteFact(exactFact(direct.wdl,'tablebase',direct.dtm),sign):null);
+  // WDL-preserving draw; DTM-optimal decisive move if root distance is known.
+  // If root WDL is inadmissible, an independently certified win is still safe.
+  const picked=direct?list.find(l=>l.fact.wdl===direct.wdl*sign&&(!direct.wdl||l.fact.plies===direct.dtm)):list.find(l=>l.fact.wdl===sign);
+  if(picked){
+   const fact=direct?whiteFact(exactFact(direct.wdl,'tablebase',direct.dtm),sign):{...picked.fact,shortest:false};
+   const result={turn:state.turn,engine:'Russian Draughts JS 0.4.2',evaluator:opts.evalModel==='rdg'?'rdg-hce-experimental':'strategic',hashMb:opts.hashMb,rootCount:root.length,source:'tablebase',botTablebase:true,exact:known.length===root.length,over:false,scoreWhite:picked.scoreWhite,fact,directFact:direct?fact:null,lines:[picked],allLines:list,depth:0,nodes:0,tbHits:known.filter(x=>x.tb).length,timeMs:performance.now()-start};
+   onProgress?.({nodes:0,depth:0,percent:100});return result;
+  }
+ }
+ // Strength first: native single-PV iterative PVS receives the entire configured
+ // budget, regardless of how many book moves are known. No separate pre-search,
+ // no cutoff at depth 8, no auto-playing or statistical reranking.
+ const rows=book&&options.openingBook!==false&&bookEligible(state)&&root.length>1&&!getGameStatus(state).over?book.lookup(state):[];
+ const candidate=bookOrderHint(state,rows,random),hint=candidate?{lo:candidate.lo|0,hi:candidate.hi|0}:null;
+ const result=analyze(state,{...opts,lines:1,botBookHint:hint},null,onProgress);
+ const played=rows.find(x=>x.san===result.lines?.[0]?.san);
+ return {...result,bookHint:candidate?.san||null,botBook:!!played&&result.depth>0&&result.nodes>0,
+   ...(played&&result.depth>0&&result.nodes>0?{bookStats:{games:played.games,wins:played.wins,draws:played.draws,losses:played.losses}}:{})};
 }
 export function gradeFromAnalysis(before,after,result){
   if(before.turn===after.turn||(!result.depth&&!result.exact)||!result.allLines?.length||result.allLines.length!==result.rootCount)return null;
@@ -205,7 +258,11 @@ export function gradeMove(before,after,opts={},onProgress=null){
 // For whole-game review, one completed common-depth root round supplies both
 // engine lines and the actual played-move grade, including moves outside MultiPV.
 export function reviewPosition(before,after,opts={},onProgress=null,playedMove=null,tacticalContext=null){
- const all=fullAnalysis(before,opts,false,onProgress);
+ const raw=opts.reuseAnalysis||fullAnalysis(before,opts,false,onProgress);
+ // Proof/tactical annotation is specific to the actual recorded route, not
+ // part of the reusable numerical position record.
+ const all=typeof structuredClone==='function'?structuredClone(raw):JSON.parse(JSON.stringify(raw));
+ all.lines=all.allLines?.slice(0,normalizeAnalysisOptions(opts).lines)||all.lines;
  let grade=after?gradeFromAnalysis(before,after,all):null;
  if(grade){
    const actual=all.allLines.find(l=>l.san===grade.playedSan),initialBest=all.allLines[0];
@@ -229,7 +286,7 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
      }
    }
    all.lines=all.allLines.slice(0,limit);
-   all.scoreWhite=best.scoreWhite;all.fact=rootOutcome(all.allLines,sign,all.directFact,all.exact);
+   all.scoreWhite=best.scoreWhite;all.fact=rootOutcome(all.allLines,sign,all.directFact,all.allLines.length===all.rootCount);
    grade=gradeFromAnalysis(before,after,all);
    grade.playedPV=actualSan===actual.san?actual.pv:[actualSan,...actual.pv.split(' ').slice(1)].join(' ');
    grade.playedPVEnd=actual.pvEnd;grade.playedSan=actualSan;grade.playedMove=actualMove;
@@ -242,12 +299,13 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
    const budget=makeReviewBudget(mode);
    grade.playedTactic=captureCertificate(before,actualMove,budget,tacticalContext);
    grade.bestTactic=actualSan===best.san?grade.playedTactic:captureCertificate(before,best.move,budget,tacticalContext);
+   grade.combo43=detectCombinations(before,all,actualSan,tacticalContext?.comboBefore||{},mode);
    const combo=isCombination(grade);
    const classified=classifyMove({best:sign*grade.bestWhite,actual:sign*grade.playedWhite,second:all.allLines[1]?sign*all.allLines[1].scoreWhite:null,count:all.allLines.length,exact:all.exact===true,allKnown,combination:!!combo,bestFact:whiteFact(grade.bestFact,sign),actualFact:whiteFact(grade.playedFact,sign),secondFact:all.allLines[1]?whiteFact(factForLine(all.allLines[1]),sign):null});
    let reference=null;
    if(all.evaluator==='rdg-hce-experimental'&&['mistake','blunder','miss'].includes(classified.type)&&!classified.decisive&&
       !(grade.bestFact?.verified&&grade.playedFact?.verified)){
-     const target=Math.max(1,Math.min(12,all.depth-2)),budget=Math.min(mode==='quick'?250:mode==='detail'?800:1400,Math.max(100,(opts.timeMs||1000)*.25));
+     const target=Math.max(1,Math.min(12,all.depth-2)),budget=Math.min(mode==='quick'?250:mode==='detail'?800:1400,Math.max(100,(opts.gradingTimeMs||opts.timeMs||1000)*.25));
      const stop=performance.now()+budget,position=toPosition(before),ref=new rd.Searcher(4,defaultEvaluator,{tablebase:verifiedTablebase,profile:'fixed'});
      const check=m=>{const e=encode(before,m);ref.clear(true);return ref.searchRootMove(position,e.lo,e.hi,target,Math.max(1,stop-performance.now()));};
      const a=check(best.move),b=performance.now()<stop?check(actualMove):null;
@@ -261,5 +319,5 @@ export function reviewPosition(before,after,opts={},onProgress=null,playedMove=n
  // persisting every heuristic principal variation.
  result.evidence=allLines.filter(l=>l.fact?.verified).map(l=>({san:l.san,move:l.move,scoreWhite:l.scoreWhite,fact:l.fact,...(l.pvEnd==='terminal'||l.pvEnd==='draw-limit'?{pv:l.pv,pvEnd:l.pvEnd}:{})}));
  onProgress?.({nodes:result.nodes,depth:result.depth,percent:100});
- return {result,grade,reviewRevision:22};
+ return {result,grade,raw,reviewRevision:22};
 }

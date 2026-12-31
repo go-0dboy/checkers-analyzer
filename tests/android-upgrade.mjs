@@ -61,18 +61,18 @@ try{
    const {idb,idbGet,idbCount}=await import('/js/idb.js');const d=await idb();
    return {version:d.version,game:await idbGet('libraryGames',901),size:await idbCount('libraryGames'),opening:await idbGet('openings',42),gdb:await idbGet('kv','gamesdb'),review:await idbGet('kv','saved-review'),master:await idbGet('masterGames','user-master'),prefs:JSON.parse(localStorage.getItem('ru-checkers-analyzer:prefs'))};
   });
-  assert.equal(migrated.version,5);assert.equal(migrated.game.white,'Existing user');assert.equal(migrated.size,1);
+  assert.equal(migrated.version,6);assert.equal(migrated.game.white,'Existing user');assert.equal(migrated.size,1);
   assert.equal(migrated.opening.name,'Saved opening');assert.equal(migrated.gdb.value.name,'Saved DB');
   assert.equal(migrated.review.value.rows[0].score,123);assert.equal(migrated.prefs.aiTime,1500);
   assert.equal(migrated.prefs.theme,'forest');assert.equal(migrated.prefs.flipped,true);
   if(oldVersion===5)assert.equal(migrated.master.white,'Saved master');
   await page.locator('#settings-toggle').click();
-  await page.waitForFunction(n=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===n,oldVersion===5?2:1);
+  await page.waitForFunction(n=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===n,JSON.parse(await readFile(resolve(root,'data/rdg-library/manifest.json'),'utf8')).games);
   await page.locator('#settings-modal [data-close]').click();
   await page.locator('[data-tab="analysis-panel"]').click();await page.locator('#board .square[data-sq="16"]').click();await page.locator('#board .square[data-sq="25"]').click();await page.locator('.ai-line').first().waitFor({timeout:30000});
   assert(seen.some(p=>p.includes('rd-tb-4.pack')));assert(!seen.some(p=>p.includes('/data/library-')));
   assert.deepEqual(errors,[]);
-  console.log('PASS existing R'+(oldVersion-1)+' data: version',oldVersion,'→ 5, startup, preserved preferences/library/openings/user DB/review/master, analysis');
+  console.log('PASS existing R'+(oldVersion-1)+' data: version',oldVersion,'→ 6, startup, preserved preferences/library/openings/user DB/review/master, analysis');
   await ctx.close();
  }
 }finally{await browser.close();}

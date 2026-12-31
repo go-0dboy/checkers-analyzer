@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Русские шашки — анализатор партий</title>
-  <meta name="description" content="Анализатор партий в русские шашки: дерево ходов с вариациями и комментариями, PDN 3.0, расстановка позиций, экспорт в SVG, темы и скины доски.">
+  <meta name="description" content="Анализатор партий в русские шашки: дерево ходов с вариациями и комментариями, PDN 3.0, расстановка позиций, экспорт в PNG и SVG, темы и скины доски.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#171009">
   <!-- Open Graph: превью при шаринге ссылки на репозиторий/страницу -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="Русские шашки — анализатор партий">
-  <meta property="og:description" content="Дерево ходов, PDN 3.0, расстановка позиций, экспорт SVG, темы и скины. Чистый JS, без зависимостей.">
+  <meta property="og:description" content="Дерево ходов, PDN 3.0, расстановка позиций, экспорт PNG/SVG, темы и скины. Чистый JS, без зависимостей.">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -30,84 +30,10 @@
 
   <div class="ambient" aria-hidden="true"></div>
 
-  <header class="topbar">
-    <div class="topbar-actions">
-      <button id="settings-toggle" class="icon-btn" title="Настройки" aria-label="Настройки">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82 1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-        </svg>
-      </button>
-    </div>
 
-    <button id="menu-toggle" class="icon-btn hamburger" aria-label="Открыть меню" aria-expanded="false">
-      <span></span><span></span><span></span>
-    </button>
-
-    <span class="brand-text"><strong id="mode-title">Анализ партии</strong></span>
-
-    <nav id="main-menu" class="menu" aria-label="Главное меню">
-      <button class="menu-btn" data-action="analyze"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h18M5 15l5-6 4 3 5-8M15 4h4v4"/></svg>Анализировать партию</button>
-      <button class="menu-btn" data-action="setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/></svg>Расстановка позиции</button>
-
-      <div class="menu-group">
-        <button class="menu-btn" data-toggle="load-menu" aria-haspopup="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h7l2-2h9v13H3zM12 9v7m-3-3 3 3 3-3"/></svg>Загрузить PDN <span class="caret">▾</span>
-        </button>
-        <div class="submenu" id="load-menu" role="menu">
-          <button role="menuitem" data-action="load-file">Из файла…</button>
-          <button role="menuitem" data-action="load-clip">Из буфера обмена…</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <button class="menu-btn" data-toggle="save-menu" aria-haspopup="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h13l3 3v15H4zM8 3v6h8V3M8 21v-8h8v8"/></svg>Сохранить PDN <span class="caret">▾</span>
-        </button>
-        <div class="submenu" id="save-menu" role="menu">
-          <button role="menuitem" data-action="save-file">В файл…</button>
-          <button role="menuitem" data-action="save-clip">В буфер обмена</button>
-        </div>
-      </div>
-      
-      <button class="menu-btn" id="menu-db" hidden>База партий</button>
-    
-    </nav>
-
-  </header>
 
   <main class="app">
-    <aside class="side-panel" id="side-left"></aside>
     <section class="board-zone" aria-label="Игровая доска">
-
-      <!-- Плашка игрока: индикатор хода, счёт фигур, бейджи результата/взятия -->
-      <div class="player-bar" id="player-top">
-        <span class="player-disc disc-black" aria-hidden="true"></span>
-        <span class="player-name">Чёрные</span>
-        <span class="player-meta" id="meta-top"></span>
-        <span class="player-result" id="result-top" hidden></span>
-        <span class="player-capture" id="capture-top" hidden>взятие</span>
-        <span class="captured-tray" id="captured-top" aria-label="Съеденные шашки чёрных"></span>
-      </div>
-
-      <div class="board-shell">
-        <div class="board-frame" id="board-frame">
-          <div class="coords coords-top"    data-coords="files-top"    aria-hidden="true"></div>
-          <div class="coords coords-left"   data-coords="ranks-left"   aria-hidden="true"></div>
-          <div id="board" class="board" role="grid" aria-label="Доска 8 на 8"></div>
-          <div class="coords coords-right"  data-coords="ranks-right"  aria-hidden="true"></div>
-          <div class="coords coords-bottom" data-coords="files-bottom" aria-hidden="true"></div>
-        </div>
-      </div>
-
-      <div class="player-bar" id="player-bottom">
-        <span class="player-disc disc-white" aria-hidden="true"></span>
-        <span class="player-name">Белые</span>
-        <span class="player-meta" id="meta-bottom"></span>
-        <span class="player-result" id="result-bottom" hidden></span>
-        <span class="player-capture" id="capture-bottom" hidden>взятие</span>
-        <span class="captured-tray" id="captured-bottom" aria-label="Съеденные шашки белых"></span>
-      </div>
 
       <!-- Панель навигации и действий над партией -->
       <div class="controls" id="controls" role="toolbar" aria-label="Управление партией">
@@ -139,19 +65,13 @@
         </button>
       </div>
 
-      <!-- Панель расстановки позиции (видна только в режиме setup) -->
-      <section class="setup-panel" id="setup-panel" hidden>
-        <div class="setup-bar">
-          <div class="setup-tools">
+          <div class="setup-tools" id="setup-tools" role="toolbar" aria-label="Расстановка фигур" hidden>
             <button class="tool active" data-tool="w" title="Белая шашка"><span class="piece white mini"></span></button>
             <button class="tool" data-tool="W" title="Белая дамка"><span class="piece white king mini"></span></button>
             <button class="tool" data-tool="b" title="Чёрная шашка"><span class="piece black mini"></span></button>
             <button class="tool" data-tool="B" title="Чёрная дамка"><span class="piece black king mini"></span></button>
-            <button class="tool" data-tool="erase" title="Ластик">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 12 4l8 8-8 8zM9 17l-5-5M20 20H9"/></svg>
-            </button>
-            <span class="tool-sep" aria-hidden="true"></span>
-            <button class="tool icon-tool" id="btn-setup-clear" title="Очистить доску">
+            <span class="setup-camera-gap" aria-hidden="true"></span>
+            <button class="tool icon-tool" id="btn-setup-clear" title="Очистить доску" aria-label="Очистить доску">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg>
             </button>
             <button class="tool icon-tool" id="btn-setup-initial" title="Начальная расстановка">
@@ -165,7 +85,7 @@
               </svg>
             </button>
             
-            <button class="tool icon-tool" id="btn-setup-svg" title="Сохранить позицию в SVG" aria-label="Сохранить позицию в SVG">
+            <button class="tool icon-tool" id="btn-setup-svg" title="Экспорт изображения" aria-label="Экспорт изображения">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3.5" y="4" width="17" height="12.5" rx="2.5"/>
                 <circle cx="8.3" cy="8.6" r="1.5" fill="currentColor" stroke="none"/>
@@ -174,6 +94,44 @@
               </svg>
             </button>
           </div>
+
+      <!-- Плашка игрока: индикатор хода, счёт фигур, бейджи результата/взятия -->
+      <div class="player-bar" id="player-top">
+        <span class="player-disc disc-black" aria-hidden="true"></span>
+        <span class="player-name">Чёрные</span>
+        <span class="player-meta" id="meta-top"></span>
+        <span class="player-result" id="result-top" hidden></span>
+        <span class="player-capture" id="capture-top" hidden>взятие</span>
+        <span class="captured-tray" id="captured-top" aria-label="Съеденные шашки чёрных"></span>
+      </div>
+
+      <div class="board-shell">
+        <div class="board-frame" id="board-frame">
+          <div class="coords coords-top"    data-coords="files-top"    aria-hidden="true"></div>
+          <div class="coords coords-left"   data-coords="ranks-left"   aria-hidden="true"></div>
+          <div id="board" class="board" role="grid" aria-label="Доска 8 на 8"></div>
+          <div class="coords coords-right"  data-coords="ranks-right"  aria-hidden="true"></div>
+          <div class="coords coords-bottom" data-coords="files-bottom" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <div class="player-bar" id="player-bottom">
+        <span class="player-disc disc-white" aria-hidden="true"></span>
+        <span class="player-name">Белые</span>
+        <span class="player-meta" id="meta-bottom"></span>
+        <span class="player-result" id="result-bottom" hidden></span>
+        <span class="player-capture" id="capture-bottom" hidden>взятие</span>
+        <span class="captured-tray" id="captured-bottom" aria-label="Съеденные шашки белых"></span>
+      </div>
+
+      <div class="set-speed-head" id="bot-controls" hidden>
+        <div class="bot-status-wrap"><span id="bot-status" class="set-hint" role="status"></span><progress class="set-range" id="bot-progress" max="100" value="0" aria-label="Расчёт хода бота"></progress></div>
+        <button class="nt-btn" id="bot-pause" title="Пауза" aria-label="Пауза"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5v14M15 5v14"/></svg></button>
+      </div>
+
+      <!-- Панель расстановки позиции (видна только в режиме setup) -->
+      <section class="setup-panel" id="setup-panel" hidden>
+        <div class="setup-bar">
           <div class="setup-row">
             <span class="setup-label">Ход:</span>
             <div class="turn-choice">
@@ -228,6 +186,7 @@
               <option value="2-0">2-0 — белые (очки)</option>
               <option value="0-2">0-2 — чёрные (очки)</option>
               <option value="1-1">1-1 — ничья (очки)</option>
+              <option value="0-0">0-0 — без победителя (очки)</option>
             </select>
           </label>
           <div class="sm-preview-wrap">
@@ -320,9 +279,28 @@
           </button>
         </div>
         <div class="gdb-list" id="gdb-list"></div>
-        <input type="file" id="gdb-db-file" accept=".json" hidden>
+        <input type="file" id="gdb-db-file" accept=".rdp" hidden>
       </section>
       
+      <section class="panel gamesdb-panel archive-panel" id="archive-panel" hidden>
+        <div class="notation-toolbar gdb-toolbar archive-toolbar">
+          <input id="archive-search" class="gdb-search" type="search" placeholder="Фамилия или турнир" aria-label="Поиск в архиве" autocomplete="off">
+          <button type="button" id="archive-reset" class="nt-btn" title="Сбросить фильтры" aria-label="Сбросить фильтры" hidden>✕</button>
+          <button type="button" class="nt-btn" id="archive-filter" title="Фильтры" aria-label="Фильтры" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg></button>
+          <button type="button" class="nt-btn" id="archive-sort" title="Сортировка: год, новые сверху" aria-label="Сортировка: год, новые сверху" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4v13M7 17l-3-3M7 17l3-3M17 20V7M17 7l-3 3M17 7l3 3"/></svg></button>
+        </div>
+        <div id="archive-sort-box" class="archive-extra gdb-base-row" hidden>
+          <select id="archive-sort-order" class="gdb-base-select" aria-label="Порядок сортировки"><option value="year-desc">Год ↓ (новые первыми)</option><option value="year-asc">Год ↑ (старые первыми)</option><option value="name-asc">Фамилия А–Я</option><option value="name-desc">Фамилия Я–А</option></select>
+        </div>
+        <div id="archive-filter-box" class="archive-extra" hidden>
+          <div class="gdb-base-row"><input id="archive-player" class="gdb-search" placeholder="Игрок" aria-label="Игрок" autocomplete="off"><input id="archive-opponent" class="gdb-search" placeholder="Соперник" aria-label="Соперник" autocomplete="off"></div>
+          <div class="gdb-base-row"><input id="archive-event" class="gdb-search" placeholder="Турнир" aria-label="Турнир" autocomplete="off"><select id="archive-result" class="gdb-base-select" aria-label="Результат"><option value="all">Все результаты</option><option value="white">Победы белых</option><option value="black">Победы чёрных</option><option value="draw">Ничьи</option><option value="win" disabled>Победы игрока</option><option value="loss" disabled>Поражения игрока</option></select></div>
+          <div class="gdb-base-row"><input id="archive-from" class="gdb-search" type="text" inputmode="numeric" maxlength="4" placeholder="Год от" aria-label="Год от"><input id="archive-to" class="gdb-search" type="text" inputmode="numeric" maxlength="4" placeholder="Год до" aria-label="Год до"></div>
+        </div>
+        <div id="archive-suggestions" class="archive-suggestions" hidden></div>
+        <div class="gdb-list archive-list" id="archive-list" aria-label="Партии архива" tabindex="0"><div class="lib-empty">Откройте архив</div></div>
+      </section>
+
       <section class="panel analysis-panel" id="analysis-panel">
         <header class="panel-head"><h2>Анализ</h2><span class="panel-hint">локальный движок</span></header>
         <div class="analysis-body" id="analysis-body"></div>
@@ -344,11 +322,76 @@
     </aside>
   </main>
 
+  <nav id="bottom-nav" class="bottom-nav" aria-label="Навигация приложения">
+    <button id="menu-toggle" class="bottom-item bottom-menu" aria-label="Открыть меню" aria-expanded="false" aria-controls="main-menu">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <span class="bottom-label">Меню</span>
+    </button>
+    <div id="bottom-tabs" class="bottom-tabs" role="tablist" aria-label="Вкладки"></div>
+    <button id="settings-toggle" class="bottom-item bottom-settings" title="Настройки" aria-label="Настройки">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82 1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      <span class="bottom-label">Настройки</span></button>
+    <div id="main-menu" class="menu" role="navigation" aria-label="Главное меню">
+      <div class="menu-mode" id="mode-title">Анализ партии</div>
+      <button class="menu-btn" data-action="analyze"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h18M5 15l5-6 4 3 5-8M15 4h4v4"/></svg>Анализировать партию</button>
+      <button class="menu-btn" data-action="setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/></svg>Расстановка позиции</button>
+      <div class="menu-group">
+        <button class="menu-btn" data-toggle="play-menu" aria-haspopup="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="13" rx="3"/><path d="M12 3v3M8 11h.01M16 11h.01M9 15h6M2 11v4M22 11v4"/></svg>Играть с ботом <span class="caret">▾</span>
+        </button>
+        <div class="submenu" id="play-menu" role="menu">
+          <button role="menuitem" data-action="play-wb">Человек – Бот</button>
+          <button role="menuitem" data-action="play-bw">Бот – Человек</button>
+          <button role="menuitem" data-action="play-bb">Бот – Бот</button>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <button class="menu-btn" data-toggle="load-menu" aria-haspopup="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h7l2-2h9v13H3zM12 9v7m-3-3 3 3 3-3"/></svg>Загрузить PDN <span class="caret">▾</span>
+        </button>
+        <div class="submenu" id="load-menu" role="menu">
+          <button role="menuitem" data-action="load-file">Из файла…</button>
+          <button role="menuitem" data-action="load-clip">Из буфера обмена…</button>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <button class="menu-btn" data-toggle="save-menu" aria-haspopup="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h13l3 3v15H4zM8 3v6h8V3M8 21v-8h8v8"/></svg>Сохранить PDN <span class="caret">▾</span>
+        </button>
+        <div class="submenu" id="save-menu" role="menu">
+          <button role="menuitem" data-action="save-file">В файл…</button>
+          <button role="menuitem" data-action="save-clip">В буфер обмена</button>
+        </div>
+      </div>
+      
+    
+    </div>
+  </nav>
+
   <div class="modal-backdrop" id="replace-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="replace-title">
       <header class="modal-head"><h3 id="replace-title">Загрузить партию?</h3><button class="modal-close" data-cancel aria-label="Закрыть">✕</button></header>
-      <div class="settings-body">Сохраните текущую партию перед заменой.</div>
+      <div class="settings-body" id="replace-message">Сохраните текущую партию перед заменой.</div>
       <footer class="modal-foot"><button class="btn-secondary" data-cancel>Отмена</button><button class="btn-primary" id="replace-accept">Загрузить</button></footer>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="choice-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="choice-title">
+      <header class="modal-head"><h3 id="choice-title"></h3><button class="modal-close" data-choice-cancel aria-label="Закрыть">✕</button></header>
+      <div class="settings-body" id="choice-list"></div>
+      <footer class="modal-foot"><button class="btn-secondary" data-choice-cancel>Отмена</button></footer>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="gdb-dialog" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="gdb-dialog-title">
+      <header class="modal-head"><h3 id="gdb-dialog-title"></h3><button class="modal-close" data-gdb-choice="cancel" aria-label="Закрыть">✕</button></header>
+      <div class="settings-body"><div id="gdb-dialog-message"></div><input class="gdb-search" id="gdb-dialog-input" type="text" aria-label="Название базы" autocomplete="off" hidden></div>
+      <footer class="modal-foot" id="gdb-dialog-actions"></footer>
     </div>
   </div>
   <!-- Модалка загрузки PDN -->
@@ -358,9 +401,11 @@
         <h3 id="pdn-modal-title">PDN</h3>
         <button class="modal-close" data-close aria-label="Закрыть">✕</button>
       </header>
+      <div id="pdn-error" class="settings-body" role="alert" hidden></div>
       <textarea id="pdn-text" spellcheck="false" placeholder="[Event &quot;…&quot;]&#10;1. c3-d4 f6-g5 …"></textarea>
       <footer class="modal-foot">
         <button class="btn-secondary" data-close>Отмена</button>
+        <button class="btn-secondary" id="pdn-recover" hidden>Восстановить</button>
         <button class="btn-primary" id="pdn-apply">Применить</button>
       </footer>
     </div>
@@ -395,6 +440,7 @@
             <option value="2-0">2-0 — белые (очки)</option>
             <option value="0-2">0-2 — чёрные (очки)</option>
             <option value="1-1">1-1 — ничья (очки)</option>
+              <option value="0-0">0-0 — без победителя (очки)</option>
           </select>
         </label>
       </div>
@@ -422,21 +468,6 @@
     </div>
   </div>
 
-  <div class="modal-backdrop" id="db-modal" hidden>
-    <div class="modal db-modal" role="dialog" aria-modal="true">
-      <header class="modal-head"><h3>База партий <span class="panel-hint" id="db-count"></span></h3><button class="modal-close" data-close>✕</button></header>
-      <div class="db-tools">
-        <button class="btn-secondary compact" id="db-add-file">PDN (файл)</button>
-        <button class="btn-secondary compact" id="db-add-text">Добавить из текста</button>
-        <button class="btn-primary compact" id="db-export">Экспорт games.json</button>
-        <button class="btn-secondary compact" id="db-reset">Сбросить черновик</button>
-      </div>
-      <textarea id="db-paste" spellcheck="false" placeholder="Вставьте PDN сыгранной партии (без комментариев и ветвлений)…"></textarea>
-      <div class="db-list" id="db-list"></div>
-      <input type="file" id="db-file-input" accept=".pdn,.txt" hidden>
-    </div>
-  </div>
-
   <div class="modal-backdrop" id="settings-modal" hidden>
     <div class="modal settings-modal" role="dialog" aria-modal="true">
       <header class="modal-head"><h3>Настройки</h3><button class="modal-close" data-close>✕</button></header>
@@ -451,21 +482,22 @@
         </section>
         <section class="set-section" id="library-import-settings">
           <h4>Библиотека партий</h4>
-          <label class="set-row"><span class="set-speed-label">Кодировка PDN</span><select class="gdb-base-select" id="master-encoding"><option value="auto">Авто</option><option value="utf-8">UTF-8</option><option value="windows-1251">Windows-1251</option><option value="utf-16le">UTF-16 LE</option></select></label>
+          <label class="set-row"><span class="set-speed-label">Кодировка PDN</span><select class="gdb-base-select" id="master-encoding"><option value="auto">Авто</option><option value="utf-8">UTF-8</option><option value="windows-1251">Windows-1251</option><option value="utf-16le">UTF-16 LE</option><option value="utf-16be">UTF-16 BE</option></select></label>
           <input type="file" id="master-file" accept=".pdn,.txt" hidden>
           <div class="set-speed">
             <progress class="set-range" id="master-progress" value="0" max="1" aria-label="Прогресс импорта"></progress>
             <div class="set-speed-head">
               <span class="set-speed-label">Всего партий</span><output class="set-speed-val" id="master-count">…</output>
-              <div class="set-grid"><button class="nt-btn" id="master-import" title="Загрузить PDN" aria-label="Загрузить PDN"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button class="nt-btn danger" id="master-stop" title="Остановить импорт" aria-label="Остановить импорт" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+              <div class="set-grid"><button class="nt-btn" id="master-import" title="Загрузить PDN" aria-label="Загрузить PDN"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button class="nt-btn" id="master-save" title="Сохранить библиотеку RDG" aria-label="Сохранить библиотеку RDG"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 3h13l3 3v15H4zM8 3v6h8V3M8 21v-8h8v8"/></svg></button><button class="nt-btn danger" id="master-stop" title="Остановить импорт" aria-label="Остановить импорт" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
             </div>
           </div>
           <div id="master-status" class="set-hint" role="status" hidden></div>
+          <button type="button" id="master-errors-download" class="set-opt" hidden>Журнал ошибок импорта</button>
         </section>
         <section class="set-section">
           <h4>Поведение</h4>
           <label class="set-check"><input type="checkbox" data-pref="showCoordinates"> Отображать координаты</label>
-          <label class="set-check"><input type="checkbox" data-pref="gdbAutosave"> Автосохранение базы партий в файл</label>
+          <label class="set-check" id="gdb-autosave-setting"><input type="checkbox" data-pref="gdbAutosave"> Автосохранение базы партий в файл</label>
           <div class="set-row"><label class="set-check"><input type="checkbox" data-auto="move"> Автоход (единственный ход — сразу)</label></div>
           <div class="set-row"><label class="set-check"><input type="checkbox" data-auto="capture"> Автобой (серия взятий до выбора)</label></div>
           <div class="set-speed">
@@ -480,13 +512,14 @@
         </section>
         
 <section class="set-section">
-  <h4>Движок · Russian Draughts JS 0.4.1</h4>
-  <div class="set-hint">Стратегическая оценка, полнооконный MultiPV, таблица транспозиций. Фактическая глубина зависит от лимита времени.</div>
+  <h4>Движок</h4>
   <label class="set-check"><input type="checkbox" data-pref="analysisOn"> Включить анализ позиции</label>
-  <label class="set-check"><input type="checkbox" data-pref="aiRdgEval"> Экспериментальная оценка RDG</label>
+  <label class="set-check"><input type="checkbox" data-pref="aiClassicEval"> Классическая оценка</label>
+  <label class="set-check"><input type="checkbox" data-pref="aiOpeningBook"> Учитывать книгу при расчёте хода бота</label>
   <label class="set-check"><input type="checkbox" data-pref="aiGrade"> Оценивать предыдущий ход (отдельный расчёт до 0,7 с)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiKnowledge"> Показывать статистику дебютов и партий (не менять оценку)</label>
   <label class="set-check"><input type="checkbox" data-pref="aiArrow"> Стрелки ходов на доске</label>
+  <button type="button" id="clear-review-cache" class="set-opt">Очистить кеш разбора</button>
   <div class="set-speed"><div class="set-speed-head"><label class="set-speed-label" for="ai-arrow-count">Максимум лучших ходов на доске</label><output class="set-speed-val" id="ai-arrow-count-val">3</output></div><input type="range" class="set-range" id="ai-arrow-count" min="1" max="5" step="1" value="3"></div>
   <div class="set-speed">
     <div class="set-speed-head"><label class="set-speed-label" for="ai-depth">Максимальная глубина (полуходов)</label><output class="set-speed-val" id="ai-depth-val" for="ai-depth">12</output></div>

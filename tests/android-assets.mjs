@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import assert from 'node:assert/strict';
 const root = resolve(process.argv[2] || 'android/build/stage/web');
+const libraryManifest=JSON.parse(await readFile(resolve(root,'data/rdg-library/manifest.json'),'utf8'));
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.gz':'application/gzip'};
 const browser = await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});
@@ -24,6 +25,10 @@ try {
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(m.type()==='error')console.log('console',m.text());});
  await page.addInitScript(()=>{
+  // Direct replacement now prompts before discarding existing moves. This
+  // fixture accepts only direct file/paste/setup replacements, not library/base dialogs.
+  setInterval(()=>{const m=document.getElementById('replace-modal'),t=document.getElementById('replace-title')?.textContent||'';if(m&&!m.hidden&&(/из (файла|буфера обмена|текста PDN)/.test(t)||t==='Применить новую позицию?'))document.getElementById('replace-accept')?.click();},30);
+
    localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:"teal",board:"ocean",analysisOn:true,analysisDepth:4,aiTime:350,aiKnowledge:false,orientFix:2,aiWeights:{adv:9999},tbDoneK:4,aiTablebase:false}));
    window.reviewRequests=0;window.liveRequests=0;window.cancelRequests=0;const original=Worker.prototype.postMessage;
    Worker.prototype.postMessage=function(m,...args){if(m?.type==='review')window.reviewRequests++;if(m?.type==='analyze')window.liveRequests++;if(m?.type==='cancel')window.cancelRequests++;return original.call(this,m,...args);};
@@ -42,7 +47,7 @@ try {
  assert.equal(await page.evaluate(()=>window.nativeError),null);assert(await page.evaluate(()=>document.documentElement.classList.contains('android-app')));
  assert(!requested.some(p=>p.includes('rd-tb-4.pack')||p.includes('/data/library-')));
  await page.locator('#settings-toggle').click();
- await page.waitForFunction(()=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===11368);
+ await page.waitForFunction(n=>Number(document.querySelector('#master-count').textContent.replace(/\s/g,''))===n,libraryManifest.games);
  assert(!requested.some(p=>p.includes('/data/library-')));
  if(process.env.R8_SETTINGS_SCREENSHOT){await page.locator('#library-import-settings').scrollIntoViewIfNeeded();await page.screenshot({path:process.env.R8_SETTINGS_SCREENSHOT});}
  await page.locator('#settings-modal [data-close]').click();
@@ -79,15 +84,15 @@ try {
  await page.locator('#settings-toggle').click();await page.locator('[data-set-board="ocean"]').click();await page.locator('[data-pref="showCoordinates"]').uncheck();await page.locator('#settings-modal [data-close]').click();
  await page.waitForFunction(()=>document.querySelector('#ai-arrow [data-arrow="recommended"]'));
  assert.equal(await page.locator('#ai-arrow [data-arrow="recommended"]').first().getAttribute('stroke'),cherry);
- const oldFEN=await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';'));
- const oldGap=await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom);
+ const oldFEN=await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className.replace(/\sdrop-in\b/g,'')||'').join(';'));
+ const oldGap=await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('#controls').getBoundingClientRect().bottom);
  await page.locator('#menu-toggle').click();await page.locator('[data-action="setup"]').click();
  assert.equal(await page.locator('#mode-title').textContent(),'Расстановка позиции');
- assert(await page.evaluate(()=>{const a=document.querySelector('#btn-setup-apply').getBoundingClientRect(),c=document.querySelector('#btn-setup-cancel').getBoundingClientRect(),turn=document.querySelector('.turn-choice').getBoundingClientRect(),tab=document.querySelector('#side-right .col-tabs').getBoundingClientRect(),p=document.querySelector('#setup-meta-panel').getBoundingClientRect();return a.left<c.left&&Math.abs(a.top-c.top)<1&&a.top>=turn.bottom&&p.top-tab.bottom<6&&a.right<=innerWidth&&c.right<=innerWidth;}));
- assert(Math.abs(await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom)-oldGap)<1);
+ assert(await page.evaluate(()=>{const a=document.querySelector('#btn-setup-apply').getBoundingClientRect(),c=document.querySelector('#btn-setup-cancel').getBoundingClientRect(),turn=document.querySelector('.turn-choice').getBoundingClientRect(),tab=document.querySelector('#bottom-nav').getBoundingClientRect(),p=document.querySelector('#setup-meta-panel').getBoundingClientRect();return a.left<c.left&&Math.abs(a.top-c.top)<1&&a.top>=turn.bottom&&p.bottom<=tab.top&&a.right<=innerWidth&&c.right<=innerWidth;}));
+ assert(Math.abs(await page.evaluate(()=>document.querySelector('#board').getBoundingClientRect().top-document.querySelector('#setup-tools').getBoundingClientRect().bottom)-oldGap)<1);
  if(process.env.R10_SETUP_SCREENSHOT){await page.waitForTimeout(300);await page.screenshot({path:process.env.R10_SETUP_SCREENSHOT});}
  await page.locator('#menu-toggle').click();await page.locator('[data-action="analyze"]').click();assert.equal(await page.locator('#mode-title').textContent(),'Анализ партии');
- assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className||'').join(';')),oldFEN);
+ assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#board .square')].map(s=>s.querySelector('.piece')?.className.replace(/\sdrop-in\b/g,'')||'').join(';')),oldFEN);
  await page.locator('#settings-toggle').click();await page.locator('[data-pref="showCoordinates"]').check();await page.locator('#settings-modal [data-close]').click();
  console.log('PASS board palettes, centered sharp arrows, setup geometry, same position after returning and stable settings');
  const palettes=[];
@@ -116,7 +121,7 @@ try {
  console.log('PASS thin gold/grey arrows, width by evaluation loss, exact tips on all seven boards');
 
 
- assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=[...document.querySelectorAll('#menu-toggle span')].map(e=>e.getBoundingClientRect());return Math.abs((s[0].top+s[2].bottom)/2-(b.top+b.bottom)/2)<1;}));
+ assert(await page.evaluate(()=>{const b=document.querySelector('#menu-toggle').getBoundingClientRect(),s=document.querySelector('#menu-toggle svg').getBoundingClientRect();return Math.abs(s.left+s.width/2-b.left-b.width/2)<1;}));
  console.log('PASS 1–5 arrows, exact cell centers, equal board margins and centered menu');
  // Fold and explicitly insert the live PV, never play it on summary tap.
  await page.waitForFunction(()=>document.querySelector('.ai-line details')&&!document.querySelector('[data-refine]'));

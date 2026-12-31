@@ -1,0 +1,51 @@
+import {chromium} from 'playwright-core';import {readFile} from 'node:fs/promises';import {resolve,extname} from 'node:path';import assert from 'node:assert/strict';import {decodePersonal,encodePersonal} from '../js/rdg/personal.js';
+const root=resolve(process.argv[2]||'android/build/stage/web'),host='https://appassets.androidplatform.net',mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png'};
+const browser=await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--no-proxy-server']});const c=await browser.newContext({viewport:{width:390,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+try{
+ await c.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==host)return r.abort();try{const p=resolve(root,'.'+u.pathname);assert(p.startsWith(root+'/'));await r.fulfill({status:200,body:await readFile(p),contentType:mime[extname(p)]||'application/octet-stream'});}catch{await r.fulfill({status:404,body:'Not found'});}});
+ await c.addInitScript(()=>{localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({analysisOn:false,orientFix:3,autoCapture:false,panels:{notation:true,analysis:true,review:true,library:true,gamesdb:true}}));Blob.prototype.arrayBuffer=undefined;Blob.prototype.stream=undefined;
+  window.nativeReady=0;window.chunks=[];window.copied='';window.unexpectedDialog=0;window.confirm=window.prompt=()=>{window.unexpectedDialog++;throw Error('Unexpected native dialog');};
+  window.CheckersAndroid={ready(){window.nativeReady++},startupError(e){window.nativeError=e},copy(s){window.copied=s;return true},paste(){return window.copied},begin(name){window.chunks=[];window.savedName=name;return true},append(s){window.chunks.push(s);return true},finish(){queueMicrotask(()=>window.__checkersSaveFinished('saved'));return true},abort(){}};
+ });
+ const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto(host+'/index.html');await p.waitForFunction(()=>window.nativeReady===1);
+ await p.evaluate(async()=>{const {idbPut}=await import('/js/idb.js');await idbPut('kv',{key:'gamesdb',value:{name:'OLD JSON',bases:[{id:1,name:'Legacy',games:[]}]}});});
+ const menu=async(action,sub)=>{if(await p.locator('#menu-toggle').getAttribute('aria-expanded')!=='true')await p.locator('#menu-toggle').click();if(sub)await p.locator('[data-toggle="'+sub+'"]').click();await p.locator('[data-action="'+action+'"]').click();};
+ const fixture='[Event "?"]\n[Site "?"]\n[Date "?"]\n[Round "?"]\n[White "?"]\n[Black "?"]\n[Result "*"]\n[Annotator "Автор"]\n\n1. a3-b4 {комментарий} (1. c3-d4 {ветка}) b6-a5 *';
+ await p.evaluate(s=>window.copied=s,fixture);await menu('load-clip','load-menu');await p.waitForFunction(()=>document.querySelectorAll('#movelist .move').length===3);
+ await p.locator('[data-tab="gamesdb-panel"]').click();await p.locator('#gdb-base option').waitFor({state:'attached'});assert.equal(await p.locator('#gdb-db-name').textContent(),'Моя база данных');
+ const choice=async(s)=>{await p.locator('#gdb-dialog').waitFor();await p.locator('#gdb-dialog [data-gdb-choice="'+s+'"]').last().click();await p.locator('#gdb-dialog').waitFor({state:'hidden'});};
+ const named=async(button,name)=>{await p.locator(button).click();await p.locator('#gdb-dialog-input').fill(name);await choice('yes');};
+ await named('#gdb-base-new','Учебная база');await p.waitForFunction(()=>document.querySelector('#gdb-base').selectedOptions[0].textContent.includes('Учебная база'));
+ await named('#gdb-base-rename','Турнирные партии');await p.waitForFunction(()=>document.querySelector('#gdb-base').selectedOptions[0].textContent.includes('Турнирные партии'));
+ await p.locator('#gdb-add').click();assert.equal(await p.locator('#save-f-date').inputValue(),'?');
+ const values={event:'Кубок "Зима"',site:'Тихвин \\ клуб',white:'  Андрей А.  ',black:'Антон Б.',date:'2026.12.??',round:'3/4',result:'0-0'};
+ for(const [k,v] of Object.entries(values)){if(k==='result')await p.locator('#save-f-result').selectOption(v);else await p.locator('#save-f-'+k).fill(v);}
+ await p.locator('#save-apply').click();await p.locator('#save-modal').waitFor({state:'hidden'});await p.locator('.gdb-card').waitFor();
+ const bytesFrom=async()=>Uint8Array.from(await p.evaluate(async()=>{const {idbGet}=await import('/js/idb.js');return [...(await idbGet('kv','gamesdb-rdp-v1')).value];}));
+ const rec=decodePersonal(await bytesFrom()).bases[1].games[0];for(const [k,v] of Object.entries(values))assert.equal(rec.headers[k[0].toUpperCase()+k.slice(1)],v);assert.equal(rec.headers.Annotator,'Автор');assert.equal(rec.tree.length,2);assert.deepEqual(rec.tree[0].commentsAfter,['комментарий']);
+ await p.locator('#gdb-save-db').click();await p.waitForFunction(()=>window.chunks.length>0&&document.querySelector('#toast').textContent.includes('База сохранена'));
+ const file=Buffer.concat((await p.evaluate(()=>window.chunks)).map(x=>Buffer.from(x,'base64')));assert.match(await p.evaluate(()=>window.savedName),/\.rdp$/);assert.deepEqual(file,Buffer.from(await bytesFrom()));
+ await named('#gdb-new-db','Новая');await p.waitForFunction(()=>document.querySelector('#gdb-db-name').textContent==='Новая');
+ const upload=async(buf,name='restore.rdp')=>{const fc=p.waitForEvent('filechooser');await p.locator('#gdb-open-db').click();await (await fc).setFiles({name,mimeType:'application/octet-stream',buffer:buf});};
+ await upload(file);await p.waitForFunction(()=>document.querySelectorAll('#gdb-base option').length===2);await p.locator('#gdb-base').selectOption('2');await p.locator('.gdb-card').waitFor();assert.deepEqual(Buffer.from(await bytesFrom()),file);
+ await upload(Buffer.from('{}'),'bad.rdp');await p.waitForFunction(()=>document.querySelector('#toast').textContent.includes('Требуется файл'));assert.deepEqual(Buffer.from(await bytesFrom()),file);
+ await p.locator('.gdb-card').click();await p.locator('#replace-modal').waitFor();await p.locator('#replace-accept').click();await p.locator('.gdb-card.sel').waitFor();
+ await p.locator('#gdb-add').click();await p.locator('#save-f-white').fill('НЕ СОХРАНЯТЬ');await p.locator('#save-apply').click();await choice('cancel');assert.deepEqual(Buffer.from(await bytesFrom()),file);assert.equal(await p.locator('.gdb-card').count(),1);
+ await p.locator('#gdb-del').click();await choice('cancel');assert.equal(await p.locator('.gdb-card').count(),1);
+ await p.locator('#gdb-add').click();await p.locator('#save-apply').click();await choice('new');await p.waitForFunction(()=>document.querySelectorAll('.gdb-card').length===2);
+ await p.locator('.gdb-card').last().click();await p.locator('#replace-accept').click();await p.locator('.gdb-card.sel').waitFor();await p.locator('#gdb-del').click();await choice('yes');await p.waitForFunction(()=>document.querySelectorAll('.gdb-card').length===1);
+ await p.reload();await p.waitForFunction(()=>window.nativeReady===1);await p.locator('[data-tab="gamesdb-panel"]').click();await p.locator('#gdb-base').selectOption('2');assert.equal(await p.locator('.gdb-card').count(),1);
+ await p.locator('#gdb-base-del').click();await choice('cancel');assert.equal(await p.locator('.gdb-card').count(),1);await p.locator('#gdb-base-del').click();await choice('yes');await p.waitForFunction(()=>document.querySelectorAll('#gdb-base option').length===1);
+ // R47: open the search bar while the first visible personal game is clipped.
+ const many=decodePersonal(file);many.bases[1].games=Array.from({length:40},(_,i)=>({...rec,id:i+1,headers:{...rec.headers,White:'Игрок '+i}}));
+ await upload(Buffer.from(encodePersonal(many)),'many.rdp');await p.waitForFunction(()=>document.querySelectorAll('#gdb-base option').length===2);
+ await p.locator('#gdb-base').selectOption('2');await p.waitForFunction(()=>document.querySelectorAll('#gdb-list .gdb-card').length===40);
+ const firstId=await p.evaluate(()=>{const l=document.querySelector('#gdb-list');l.scrollTop=304;const top=l.getBoundingClientRect().top+l.clientTop;return [...l.querySelectorAll('.gdb-card')].find(e=>e.getBoundingClientRect().bottom>top+.5).dataset.id;});
+ await p.locator('#gdb-search-btn').click();
+ const aligned=await p.evaluate(id=>{const l=document.querySelector('#gdb-list'),card=l.querySelector('[data-id="'+id+'"]'),top=l.getBoundingClientRect().top+l.clientTop+parseFloat(getComputedStyle(l).paddingTop);return Math.abs(card.getBoundingClientRect().top-top)<1;},firstId);assert(aligned);
+ await p.locator('#gdb-search').fill('Игрок 1');await p.waitForFunction(()=>document.querySelector('#gdb-list').scrollTop===0);assert(await p.locator('#gdb-list .gdb-card').count()>0);
+ await p.locator('#gdb-sort').click();assert.equal(await p.locator('#gdb-list').evaluate(e=>e.scrollTop),0);
+ console.log('PASS personal database search aligns first visible card; filtering and sort reset list');
+ assert.equal(await p.evaluate(()=>window.unexpectedDialog),0);assert.equal(await p.evaluate(async()=>{const {idbGet}=await import('/js/idb.js');return (await idbGet('kv','gamesdb')).value.name;}),'OLD JSON');assert.deepEqual(errors,[]);
+ console.log('PASS RDP creation, all seven tags, branch/comment, binary export/import, corrupted file leaves original, cancel/new/delete, persistence, old JSON untouched, no native dialogs');
+}finally{await browser.close();}

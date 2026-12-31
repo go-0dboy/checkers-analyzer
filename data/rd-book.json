@@ -1,0 +1,19 @@
+{
+  "format": "rd-opening-book-v1",
+  "rulesRevision": 2,
+  "maxPly": 32,
+  "sourceRevision": "7e95cc5372d2c1930b51b36342923a9b33f26a62",
+  "sourceFile": "books/book-extended-candidate.json",
+  "sourceSHA256": "1b9da1265530aa7eb7dd4a1f1130ce696a40e7f513d2b00fe1e8bb3009027da8",
+  "sourceGames": 92069,
+  "sourcePositions": 58228,
+  "sourceMoves": 73171,
+  "positions": 58207,
+  "moves": 73141,
+  "excludedAmbiguousKeys": 21,
+  "excludedIllegalMoves": 3,
+  "bytes": 2452371,
+  "sha256": "13f501ceb7a729c35e82e9164a5d174a77cfcb37a73ab800df487ee176e68091",
+  "gzipBytes": 622911,
+  "gzipSHA256": "63ad030bb4a8fb5a6ca0f8a17a65e19cb835dc94f986ad42b25c19e6f617cf65"
+}

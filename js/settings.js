@@ -8,21 +8,27 @@ import { savePrefs, loadPrefs } from './storage.js';
 import { analysisPrefs, HASH_SIZES } from './analysis-options.js';
 import { THEME_IDS, BOARD_IDS, updateThemeMenu, updateBoardMenu } from './themes.js';
 
-const DEFAULT_PANELS = { players: false, notation: true, library: true, openings: true, gamesdb: true, setupTags: true, setupFen: true, analysis: true, review: true };
+const DEFAULT_PANELS = { players: false, notation: true, library: true, openings: true, gamesdb: true, archive: true, setupTags: true, setupFen: true, analysis: true, review: true };
 export function getPanelPrefs() { const p = loadPrefs(); return Object.assign({}, DEFAULT_PANELS, p.panels || {}); }
 
-const DEFAULT_SIDES = {notation: 'right', library: 'left', openings: 'left', gamesdb: 'right', setupTags: 'right', analysis: 'right', review: 'right' };
+const DEFAULT_SIDES = {notation: 'right', library: 'left', openings: 'left', gamesdb: 'right', archive: 'right', setupTags: 'right', analysis: 'right', review: 'right' };
 export function getSidePrefs() { return {...DEFAULT_SIDES}; }
 
 const DEFAULT_ORDER = {
-  analyze: {library: 1, openings: 2, gamesdb: 3, notation: 0, analysis: 4, review: 5 },
+  analyze: {notation: 0, library: 1, archive: 2, openings: 3, gamesdb: 4, analysis: 5, review: 6 },
   setup:   { setupTags: 0 }, 
 };
 export function getOrderPrefs() {
   const p = loadPrefs(); const o = p.order || {};
-  return { analyze: Object.assign({}, DEFAULT_ORDER.analyze, o.analyze || {}), setup: Object.assign({}, DEFAULT_ORDER.setup, o.setup || {}) };
+  const ranks=Object.assign({},DEFAULT_ORDER.analyze,o.analyze||{});
+  const tabs=Object.keys(DEFAULT_ORDER.analyze).filter(k=>k!=='archive').sort((a,b)=>ranks[a]-ranks[b]);
+  // R41 introduces the requested default position even for R40 saved orders.
+  // Subsequent explicit reordering stays fully user-controlled.
+  if(p.archiveOrderFix===true&&Number.isFinite(o.analyze?.archive))tabs.splice(0,tabs.length,...Object.keys(DEFAULT_ORDER.analyze).sort((a,b)=>ranks[a]-ranks[b]));
+  else tabs.splice(tabs.indexOf('library')+1,0,'archive');
+  return {analyze:Object.fromEntries(tabs.map((k,i)=>[k,i])),setup:Object.assign({}, DEFAULT_ORDER.setup, o.setup||{})};
 }
-const MODE_OF = {notation: 'analyze', openings: 'analyze', library: 'analyze', gamesdb: 'analyze', setupTags: 'setup', analysis: 'analyze', review: 'analyze' };
+const MODE_OF = {notation: 'analyze', openings: 'analyze', library: 'analyze', gamesdb: 'analyze', archive: 'analyze', setupTags: 'setup', analysis: 'analyze', review: 'analyze' };
 
 const DELAY_MIN = 100, DELAY_MAX = 1500, DELAY_STEP = 100, DELAY_DEF = 400;
 const clampDelay = (v) => { const n = Number(v); if (!Number.isFinite(n)) return DELAY_DEF; return Math.min(DELAY_MAX, Math.max(DELAY_MIN, Math.round(n / DELAY_STEP) * DELAY_STEP)); };
@@ -32,7 +38,7 @@ const THEME_NAMES = { dark: 'Орех', light: 'Пергамент', forest: 'И
 const BOARD_NAMES = { classic: 'Классика', marble: 'Мрамор', green: 'Сукно', cherry: 'Вишня', ocean: 'Океан', graphite: 'Графит', sand: 'Песок' };
 const PANEL_LABELS = {
   players: 'Панель игроков', notation: 'Панель нотации',
-  openings: 'Панель дебютов', library: 'Панель библиотеки', gamesdb: 'База партий',
+  openings: 'Панель дебютов', library: 'Панель библиотеки', gamesdb: 'База партий', archive: 'Архив',
   setupTags: 'Панель тегов', setupFen: 'Панель FEN',
   analysis: 'Панель анализа', review: 'Панель разбора',
 };
@@ -41,6 +47,7 @@ function applyTheme(id) { if (!THEME_IDS.includes(id)) return; document.document
 function applyBoard(id) { if (!BOARD_IDS.includes(id)) return; document.documentElement.dataset.board = id; savePrefs({ board: id }); updateBoardMenu(); document.dispatchEvent(new CustomEvent('app:board-style')); }
 
 export function initSettings() {
+  if(globalThis.CheckersAndroid)document.getElementById('gdb-autosave-setting')?.setAttribute('hidden','');
   const gear = document.getElementById('settings-toggle');
   const modal = document.getElementById('settings-modal');
   if (!gear || !modal) return;
@@ -109,7 +116,7 @@ export function initSettings() {
   });
   
 
-  const PREF_DEFAULTS = { showCoordinates:true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiGrade:true };
+  const PREF_DEFAULTS = { showCoordinates:true, gdbAutosave: false, analysisOn: true, aiArrow: true, aiKnowledge: true, aiOpeningBook:true, aiGrade:true, aiClassicEval:false };
   modal.querySelectorAll('input[data-pref]').forEach((cb) => cb.addEventListener('change', () => {
     savePrefs({ [cb.dataset.pref]: cb.checked });
     document.dispatchEvent(new CustomEvent('app:settings'));
@@ -128,11 +135,11 @@ export function initSettings() {
 
   function orderedTabs(){
     const order=getOrderPrefs().analyze;
-    return ['notation','library','openings','gamesdb','analysis','review'].sort((a,b)=>order[a]-order[b]);
+    return ['notation','library','openings','gamesdb','analysis','review','archive'].sort((a,b)=>order[a]-order[b]);
   }
   function buildRow(key,list=[]) {
     const i=list.indexOf(key);
-    const controls=i<0?'':`<span class="set-order" data-order-for="${key}"><button type="button" data-order="up" title="Выше" ${i===0?'disabled':''}>↑</button><button type="button" data-order="down" title="Ниже" ${i===list.length-1?'disabled':''}>↓</button></span>`;
+    const controls=i<0?'':`<span class="set-order" data-order-for="${key}"><button type="button" data-order="up" title="Левее" ${i===0?'disabled':''}>↑</button><button type="button" data-order="down" title="Правее" ${i===list.length-1?'disabled':''}>↓</button></span>`;
     return `<div class="set-row"><label class="set-check"><input type="checkbox" data-panel="${key}" ${getPanelPrefs()[key]?'checked':''}> ${PANEL_LABELS[key]}</label>${controls}</div>`;
   }
   function renderPanelRows(){
@@ -151,7 +158,7 @@ export function initSettings() {
     if(j<0||j>=list.length)return;
     [list[i],list[j]]=[list[j],list[i]];
     const order=getOrderPrefs();order.analyze=Object.fromEntries(list.map((k,n)=>[k,n]));
-    savePrefs({order});renderPanelRows();document.dispatchEvent(new CustomEvent('app:settings'));
+    savePrefs({order,archiveOrderFix:true});renderPanelRows();document.dispatchEvent(new CustomEvent('app:settings'));
   });
 
   function syncBoxes() {

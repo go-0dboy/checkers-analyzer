@@ -1,5 +1,1 @@
-{
-  "library": ["games.json"],
-  "libraryCount": 11368,
-  "openings": ["openings.json"]
-}
+{"openings":["openings.json"]}

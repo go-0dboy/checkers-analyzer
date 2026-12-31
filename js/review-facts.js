@@ -1,10 +1,12 @@
 /** Structured outcome metadata and bounded, deterministic review certificates.
  * Scores are White-relative. A heuristic zero is never a proved draw.
  * Distances count half-moves from the position BEFORE the candidate move.
- * All proofs use the engine's current reversible-clock model, not a complete
- * implementation of tournament repetition and special endgame draw rules.
+ * Proofs use the existing clock/repetition model and the R35 five-move
+ * adjudication rules. Other tournament rules remain outside this model.
  */
+import {episodeBefore} from './combination.js';
 import {getLegalMoves,makeMove,moveToString,stateToFEN,toPosition,colorOf,isKingPiece} from './rules.js';
+import {specialDraw,admissibleTablebase,adjudicationKey} from './adjudication.js';
 import {verifiedTablebase} from './verified-tablebase.js';
 const winnerName=wdl=>wdl>0?'белых':'чёрных';
 export function scoreFact(scoreWhite){
@@ -19,9 +21,15 @@ export function factForLine(line){return line?.fact||scoreFact(line?.scoreWhite)
 // Proven wins take precedence over speculative scores. A root proved drawn
 // must recommend a confirmed draw if available; otherwise estimates remain
 // visible. The numeric score itself is never rewritten.
+export function scoreWithFact(f,score){
+ if(!f?.verified||f.wdl===null)return score;
+ if(f.wdl===0)return 0;
+ if(Math.sign(score)===f.wdl&&Math.abs(score)>90000)return score;
+ return f.wdl*(99000-(f.plies??0));
+}
 export function rankRecommendations(lines,sign,root=null){
- const guaranteed=l=>{const f=factForLine(l);return f.verified&&f.wdl*sign===1?2:root?.verified&&root.wdl===0&&f.verified&&f.wdl===0?1:0;};
- return [...lines].sort((a,b)=>{
+ const guaranteed=l=>{const f=factForLine(l);return !f.verified?0:f.wdl*sign===1?3:f.wdl*sign===-1?-1:root?.verified&&root.wdl===0?2:0;};
+ return lines.map(l=>({...l,scoreWhite:scoreWithFact(l.fact,l.scoreWhite)})).sort((a,b)=>{
    const rank=guaranteed(b)-guaranteed(a);if(rank)return rank;
    const x=factForLine(a),y=factForLine(b);
    if(x.verified&&y.verified&&x.wdl===y.wdl&&x.wdl&&x.plies!==null&&y.plies!==null)
@@ -57,22 +65,34 @@ export function rootOutcome(lines,sign,direct=null,complete=false){
 export function mergeAnalysisEvidence(preferred,other,sign){
  if(!preferred||!other)return preferred||other;
  const evidence=new Map();
- for(const l of [...(other.allLines||other.lines||[]),...(other.evidence||[])])if(l.fact?.verified)evidence.set(l.san,l);
+ for(const l of [...(other.allLines||other.lines||[]),...(other.evidence||[]),...(preferred.evidence||[])])if(l.fact?.verified)evidence.set(l.san,l);
  const raw=preferred.allLines||preferred.lines||[];
  const merged=raw.map(l=>{
-   const old=evidence.get(l.san),f=betterFact(l.fact,old?.fact);
+   const old=evidence.get(l.san),f=betterFact(l.fact,old?.fact);evidence.delete(l.san);
    return {...l,fact:f,...(f===old?.fact&&old?.pvEnd==='terminal'?{pv:old.pv,pvEnd:old.pvEnd}:{})};
  });
- const direct=betterFact(preferred.directFact,other.directFact),ranked=rankRecommendations(merged,sign,direct);
- const root=direct?.verified?direct:betterFact(betterFact(preferred.fact,other.fact),rootOutcome(ranked,sign,direct,preferred.exact));
- return {...preferred,directFact:direct,fact:root,scoreWhite:ranked[0]?.scoreWhite??preferred.scoreWhite,
-   lines:ranked.slice(0,preferred.lines?.length||1),...(preferred.allLines?{allLines:ranked}:{})};
+ const present=new Set(merged.map(l=>l.san));
+ for(const l of [...(preferred.evidence||[]),...evidence.values()])if(l.fact?.verified&&l.move&&!present.has(l.san)){merged.push(l);present.add(l.san);}
+ const direct=betterFact(preferred.directFact,other.directFact);
+ const rootHint=direct||betterFact(preferred.fact,other.fact);
+ const ranked=rankRecommendations(merged,sign,rootHint);
+ const complete=Number.isInteger(preferred.rootCount)&&ranked.length===preferred.rootCount;
+ const root=direct?.verified?direct:betterFact(betterFact(preferred.fact,other.fact),rootOutcome(ranked,sign,direct,complete||preferred.exact));
+ return {...preferred,directFact:direct,fact:root,scoreWhite:scoreWithFact(root,ranked[0]?.scoreWhite??preferred.scoreWhite),
+   lines:ranked.slice(0,preferred.lines?.length||1),evidence:ranked.filter(l=>l.fact?.verified),...(preferred.allLines?{allLines:ranked}:{})};
 }
 // The classification belongs to an episode and a decision, not a suffix
 // of alternating captures. Older certificates lack the required context.
 export function tacticalInfo(g,kind='played'){
  const c=kind==='best'?g?.bestTactic:g?.playedTactic;
  const f=kind==='best'?g?.bestFact:g?.playedFact;
+ const newer=g?.combo43?.[kind];
+ if(newer?.ok&&(!newer.san||newer.san===(kind==='best'?g.bestSan:g.playedSan))){
+   const sign=g.turn==='b'?-1:1;
+   if(f?.verified&&f.wdl*sign===-1)return {kind:'failed',label:'Неудачная тактическая попытка',detail:'Исход проигран',highlight:false,pv:newer.pv};
+   const unrealized=kind==='played'&&(c?.recordedComplete===false||Number.isFinite(c?.recordedGain)&&c.recordedGain<newer.minGain||Number.isFinite(c?.recordedKingGain)&&c.recordedKingGain<newer.minKingGain);
+   return {kind:'combination',label:unrealized?'Комбинационная возможность':'Комбинация',detail:'Жертва и ответный удар; проверены все допустимые ответы',highlight:true,pv:newer.pv,unrealized};
+ }
  if(c?.schema!==18)return {kind:'none',label:'',detail:'',highlight:false};
  const sign=g.turn==='b'?-1:1;
  const provenWin=f?.verified&&f.wdl*sign===1&&f.plies!==null&&
@@ -81,7 +101,7 @@ export function tacticalInfo(g,kind='played'){
  const initiated=c.sacrifice&&!c.continuation&&c.choices>1&&c.phaseLost>0;
  const material=c.phaseGain>0&&c.phaseKingGainMin>=0;
  const crown=c.phaseGain>=0&&c.phaseKingGainMin>0&&c.promotion;
- const promising=initiated&&(material||crown||(provenWin||provenSave)&&c.phaseGain<0);
+ const promising=!g.combo43&&initiated&&(material||crown||(provenWin||provenSave)&&c.phaseGain<0);
  const outcomeWorse=kind==='played'&&f?.verified&&g.bestFact?.verified&&f.wdl*sign<g.bestFact.wdl*sign;
  if(promising&&(c.terminalLossPossible||outcomeWorse))return {kind:'failed',label:'Неудачная тактическая попытка',detail:c.terminalLossPossible?'В цепочке возможен проигрыш из-за отсутствия ходов':'Жертва не сохраняет подтверждённый исход',highlight:false,pv:c.pv};
  const actualExchange=kind==='played'&&c.recordedExchange&&c.recordedGain===0&&c.recordedKingGain===0&&(c.continuation||c.phaseGain<=0)&&!provenWin&&!provenSave;
@@ -149,7 +169,7 @@ export function tacticalContextFor(nodes,i){
    count(nodes[start].state,initiator)>count(recordedEnd,initiator)&&
    balance(recordedEnd,initiator)===balance(nodes[start].state,initiator)&&
    kings(recordedEnd,'w')===kings(nodes[start].state,'w')&&kings(recordedEnd,'b')===kings(nodes[start].state,'b');
- return {startState:nodes[start].state,startPly:nodes[start].state.plies||0,
+ return {comboBefore:episodeBefore(nodes,i),startState:nodes[start].state,startPly:nodes[start].state.plies||0,
    prefix:nodes.slice(start+1,i+1).map(n=>moveToString(n.move)),continuation:start<i,
    bridge:start<i&&!move.isCapture,recordedExchange,playedSan:moveToString(move),recordedEnd,recordedComplete};
 }
@@ -157,7 +177,7 @@ export function tacticalContextFor(nodes,i){
 export function formatOutcome(fact,score,compact=false){
  const f=fact||scoreFact(score);
  if(f.verified){
-   if(f.wdl===0)return compact?'½':'Ничья'+(f.source==='tablebase'?' по базе':f.source==='clock'?' по счётчику':' (проверено)');
+   if(f.wdl===0)return compact?'½':'Ничья'+(f.source==='tablebase'?' по базе':f.source==='clock'||f.source==='small-endgame'?' по счётчику':f.source==='main-diagonal'?' по правилу большой дороги':' (проверено)');
    const dist=f.plies===null?'':(f.shortest?' за ':' не более ')+f.plies+' полух.';
    const shortDist=f.plies===null?'':(f.shortest?'':'≤')+f.plies+'п';
    return compact?(f.wdl>0?'Б+':'Ч+')+shortDist:'Выигрыш '+winnerName(f.wdl)+dist+(f.source==='tablebase'?' · база':f.source==='proof'?' · проверено':'');
@@ -247,11 +267,11 @@ export function proveWithin(state,winner,h,ctx,memo=new Map()){
  if(!spend(ctx))return null;
  const legal=getLegalMoves(state);
  if(!legal.length)return state.turn!==winner;
- if((state.reversiblePly||0)>=30)return false;
- const tb=verifiedTablebase.probeScore(toPosition(state));
+ if(specialDraw(state)||(state.reversiblePly||0)>=30||state.reversiblePly>=8&&toPosition(state).isRepetition(3))return false;
+ const tb=admissibleTablebase(state,verifiedTablebase.probeScore(toPosition(state)));
  if(tb)return (state.turn===winner?tb.wdl:-tb.wdl)===1&&tb.dtm<=h;
  if(h===0)return false;
- const key=stateToFEN(state)+'|'+(state.reversiblePly||0)+'|'+h;
+ const key=stateToFEN(state)+'|'+(state.reversiblePly||0)+'|'+(state.repetitionKeys||[]).map(k=>k.join('.')).join(',')+'|'+adjudicationKey(state)+'|'+h;
  if(memo.has(key))return memo.get(key);
  const maximizing=state.turn===winner;
  let unknown=false;
@@ -270,7 +290,7 @@ function proofWitness(state,winner,h,ctx,memo){
    if(!spend(ctx))return null;
    const legal=getLegalMoves(s);
    if(!legal.length)return s.turn!==winner?pv:null;
-   if(!remaining||(s.reversiblePly||0)>=30)return null;
+   if(!remaining||specialDraw(s)||(s.reversiblePly||0)>=30||s.reversiblePly>=8&&toPosition(s).isRepetition(3))return null;
    let chosen=null;
    if(s.turn===winner){
      for(let d=0;d<remaining&&!chosen;d++){

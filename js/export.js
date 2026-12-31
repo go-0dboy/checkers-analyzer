@@ -15,7 +15,8 @@
 
 import { formatDate } from './pdn.js';
 import { showToast } from './toast.js';
-import { saveFileWithPicker } from './storage.js';
+import { downloadBlob, saveFileWithPicker } from './storage.js';
+import { chooseDialog } from './dialogs.js';
 
 /** Скачивание SVG-текста как файла с корректным MIME image/svg+xml. */
 async function downloadSVG(filename, svgText) {
@@ -29,10 +30,10 @@ async function downloadSVG(filename, svgText) {
  * Читает порядок клеток, свет/тьму полей, фигуры и подписи координат из
  * готовой разметки — экспорт совпадает с экраном и учитывает переворот.
  */
-export async function saveSetupSVG() {
+export function buildSetupSVG() {
   const boardEl = document.getElementById('board');
-  const squares = boardEl ? [...boardEl.children] : [];
-  if (squares.length !== 64) { showToast('Доска не готова для экспорта', 'error'); return; }
+  const squares = boardEl ? [...boardEl.querySelectorAll(':scope > .square')] : [];
+  if (squares.length !== 64) throw new Error('Доска не готова для экспорта');
 
   const fileLabels = [...document.querySelectorAll('.coords-top span')].map((s) => s.textContent);
   const rankLabels = [...document.querySelectorAll('.coords-left span')].map((s) => s.textContent);
@@ -103,6 +104,37 @@ ${ranks.join('\n')}
 ${pieces.join('\n')}
 </svg>`;
 
-  let res; try { res = await downloadSVG(`shashki-position-${formatDate().replace(/\./g, '-')}.svg`, svg); } catch (err) { showToast(err.message, 'error'); return; }
-  if (res) showToast('Позиция сохранена в SVG');
+  return svg;
+}
+// PNG is the broadly supported Android gallery/document format. Render the
+// same standalone SVG into a high-resolution canvas without network access.
+export async function svgToPNG(svg){
+  const url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
+  try{
+    const img=new Image();
+    await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(new Error('Не удалось подготовить изображение'));img.src=url;});
+    const canvas=document.createElement('canvas');
+    canvas.width=img.naturalWidth*2;canvas.height=img.naturalHeight*2;
+    const ctx=canvas.getContext('2d');
+    if(!ctx)throw new Error('Не удалось создать изображение');
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Не удалось сформировать PNG')),'image/png'));
+  }finally{URL.revokeObjectURL(url);}
+}
+let exporting=false;
+export async function saveSetupImage(){
+  if(exporting)return;
+  exporting=true;
+  const button=document.getElementById('btn-setup-svg');
+  if(button)button.disabled=true;
+  try{
+    // Snapshot before the format dialog; a cancelled export changes nothing.
+    const svg=buildSetupSVG();
+    const format=await chooseDialog('Экспорт позиции',[{value:'png',label:'PNG · изображение',selected:true},{value:'svg',label:'SVG · векторный рисунок'}]);
+    if(!format)return;
+    const name='shashki-position-'+formatDate().replace(/\./g,'-')+'.'+format;
+    const result=format==='png'?await downloadBlob(name,await svgToPNG(svg)):await downloadSVG(name,svg);
+    if(result)showToast('Позиция сохранена в '+format.toUpperCase());
+  }catch(err){showToast(err.message||'Не удалось сохранить изображение','error');}
+  finally{exporting=false;if(button)button.disabled=false;}
 }
