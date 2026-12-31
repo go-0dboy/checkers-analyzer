@@ -23,7 +23,8 @@ import {
 } from './storage.js';
 import { THEME_IDS, BOARD_IDS, bindThemePickers, updateThemeMenu, updateBoardMenu, closeThemeMenu, closeBoardMenu } from './themes.js';
 import { showToast } from './toast.js';
-import { saveSetupSVG } from './export.js';
+import { saveSetupImage } from './export.js';
+import { confirmDialog, bindChoiceFields } from './dialogs.js';
 import { initLibraryUI, getLibraryStats } from './library.js';
 import { initSettings, getPanelPrefs, getOrderPrefs, getAutoPrefs } from './settings.js';
 import { initOpeningsUI, getOpeningBook, whenOpeningBookReady } from './openings.js';
@@ -44,6 +45,7 @@ import { normalizedMove } from './master-index.js';
 import {rdgRequest} from './rdg-library-service.js';
 
 const $ = (sel) => document.querySelector(sel);
+bindChoiceFields();
 const boardUI = new BoardUI({
   boardEl: $('#board'),
   frameEl: $('#board-frame'),
@@ -158,6 +160,7 @@ function renderAnalyze(lastMove = history.lastMove) {
 }
 function syncNav() {
   const inSetup = mode === 'setup';
+  $('#btn-new').disabled = inSetup || (history.isEmpty && stateToFEN(history.currentState) === stateToFEN(initialState()));
   $('#btn-start').disabled = inSetup || !history.canBack;
   $('#btn-prev').disabled = inSetup || !history.canBack;
   $('#btn-next').disabled = inSetup || !history.canForward;
@@ -339,7 +342,7 @@ function configureBar(barEl, color, state, rootState, ctx) {
 
 /* ── ввод на доске ── */
 boardUI.on('squareclick', ({ sq }) => { if (mode === 'setup') { paintSetup(sq); return; } handleSquareClick(sq); });
-boardUI.on('dragdrop', ({ from, to }) => { if (mode === 'setup') return; handleDragDrop(from, to); });
+boardUI.on('dragdrop', ({ from, to }) => { if (mode === 'setup') { moveSetupPiece(from,to); return; } handleDragDrop(from, to); });
 function handleSquareClick(sq) {
   if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
@@ -488,6 +491,7 @@ function enterSetup() {
   previousAnalyzeTab=$('#side-right').dataset.activeTab;
   clearTimeout(aiTimer);aiSeq++;stopSearch();lastAi.result=null;lastAi.grade=null;drawAiArrow();
   mode = 'setup';
+  eraserTap=null;
   setupBoard = history.currentState.board.slice();
   setupTurn = history.currentState.turn;
   // ВАЖНО: переключатель «Ход» должен отражать реальную очередь хода,
@@ -513,6 +517,7 @@ function updateSetupFen() {
   if (bar) { bar.classList.add('bump'); clearTimeout(bar._bumpT); bar._bumpT = setTimeout(() => bar.classList.remove('bump'), 220); }
 }
 function paintSetup(sq) {
+  eraserTap=null;
   if (!isDarkSquare(sq)) return;
   let tool = activeTool;
   if (tool === 'w' && rankOf(sq) === SIZE - 1) tool = 'W';
@@ -522,22 +527,34 @@ function paintSetup(sq) {
   setupBoard[sq] = tool === 'erase' || setupBoard[sq] === tool ? null : tool;
   syncSetup();
 }
+function moveSetupPiece(from,to) {
+  eraserTap=null;
+  if (!isDarkSquare(to) || !setupBoard[from] || setupBoard[to]) return;
+  let piece=setupBoard[from];
+  if(piece==='w'&&rankOf(to)===SIZE-1)piece='W';
+  else if(piece==='b'&&rankOf(to)===0)piece='B';
+  setupBoard[from]=null;setupBoard[to]=piece;syncSetup();
+}
+let eraserTap=null;
 document.querySelectorAll('.tool[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const now=performance.now();
+    if(btn.dataset.tool==='erase' && eraserTap!==null && now-eraserTap<=350 && mode==='setup'){
+      eraserTap=null;setupBoard=new Array(64).fill(null);syncSetup();showToast('Доска очищена');
+    }else eraserTap=btn.dataset.tool==='erase'?now:null;
     activeTool = btn.dataset.tool;
     document.querySelectorAll('.tool[data-tool]').forEach((b) => b.classList.toggle('active', b === btn));
   });
 });
 document.querySelectorAll('[data-turn-choice]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    setupTurn = btn.dataset.turnChoice;
+    eraserTap=null;setupTurn = btn.dataset.turnChoice;
     document.querySelectorAll('[data-turn-choice]').forEach((b) => b.classList.toggle('active', b === btn));
     syncSetup();
   });
 });
-$('#btn-setup-clear').addEventListener('click', () => { setupBoard = new Array(64).fill(null); syncSetup(); });
-$('#btn-setup-initial').addEventListener('click', () => { setupBoard = initialState().board.slice(); syncSetup(); });
-$('#btn-setup-svg').addEventListener('click', saveSetupSVG);
+$('#btn-setup-initial').addEventListener('click', () => { eraserTap=null;setupBoard = initialState().board.slice(); syncSetup(); });
+$('#btn-setup-svg').addEventListener('click', saveSetupImage);
 
 /* ── загрузка FEN из буфера (режим расстановки) ── */
 $('#btn-setup-fen-load')?.addEventListener('click', loadFenFromClipboard);
@@ -560,6 +577,7 @@ function applyFenText(text) {
 
 /** Сначала буфер обмена; если пусто / нет доступа / не FEN — окно вставки. */
 async function loadFenFromClipboard() {
+  eraserTap=null;
   let text = null;
   try { text = await readTextFromClipboard(); } catch { text = null; }
   text = (text || '').trim();
@@ -677,6 +695,8 @@ function pdnError(message=''){const el=$('#pdn-error');el.textContent=message;el
 function openPasteModal(prefill = '', mode = 'pdn',error='') {
   pasteMode = mode;
   $('#pdn-modal-title').textContent = mode === 'fen' ? 'Загрузка FEN' : 'Загрузка PDN';
+  pdnText.placeholder = mode === 'fen' ? 'W:W22,K30:B11,K4' : '[Event "…"]\n1. c3-d4 f6-g5 …';
+  pdnText.setAttribute('aria-label',mode === 'fen'?'Позиция FEN':'Запись партии PDN');
   pdnText.readOnly = false; pdnText.value = prefill;$('#pdn-recover').hidden=true;pdnError(error);
   $('#pdn-apply').textContent = mode === 'fen' ? 'Применить' : 'Загрузить';
   modal.classList.remove('closing'); modal.hidden = false;
@@ -692,7 +712,7 @@ modal.addEventListener('click', (e) => { if (e.target === modal || e.target.clos
 $('#pdn-apply').addEventListener('click', async () => {
   if (pasteMode === 'fen') {
     if (applyFenText(pdnText.value)) closeModal();
-    else showToast('Некорректный FEN — проверьте строку', 'error', 3600);
+    else pdnError('Некорректный FEN — проверьте строку');
     return;
   }
   try { if(await loadDirect(pdnText.value,'текста PDN'))closeModal(); } catch (err) { $('#pdn-recover').hidden=false;pdnError(err.message);showToast(err.message, 'error', 4200); }
@@ -800,12 +820,13 @@ function updateAnnButtons() {
     b.disabled = dis;
   });
 }
-$('#btn-delete-move').addEventListener('click', () => {
+$('#btn-delete-move').addEventListener('click', async () => {
   if (history.current === history.root||mode==='play') return;
-  const extra = history.subtreeSize(history.current) - 1;
+  const node=history.current;
+  const extra = history.subtreeSize(node) - 1;
   if (extra > 0) {
     const msg = `Удалить ход вместе с продолжением ветки (ещё ${extra} ${plural(extra, ['ход', 'хода', 'ходов'])})?`;
-    if (!confirm(msg)) return;
+    if (!await confirmDialog({title:'Удалить ход?',message:msg,accept:'Удалить'}) || history.current!==node || mode==='play') return;
   }
   if (history.deleteCurrent()) showToast(extra > 0 ? 'Ход и продолжение ветки удалены' : 'Ход удалён');
 });
@@ -831,17 +852,9 @@ function loadPDNText(text,{restore=false,parsed=null,recovered=false}={}) {
     showToast(parsed.result ? `Партия загружена · результат ${parsed.result}` : 'Партия загружена');
   }
 }
-let replacementPending=null;
 function confirmReplacement(source,title=null){
  if(history.isEmpty)return Promise.resolve(true);
- if(replacementPending)return Promise.resolve(false);
- const modal=$('#replace-modal');$('#replace-title').textContent=title||'Открыть партию из '+source+'?';modal.hidden=false;
- return new Promise(resolve=>{
-   const finish=yes=>{modal.hidden=true;replacementPending=null;modal.removeEventListener('click',click);document.removeEventListener('keydown',key);resolve(yes);};
-   const click=e=>{if(e.target.closest('#replace-accept'))finish(true);else if(e.target===modal||e.target.closest('[data-cancel]'))finish(false);};
-   const key=e=>{if(e.key==='Escape')finish(false);};
-   replacementPending=finish;modal.addEventListener('click',click);document.addEventListener('keydown',key);modal.querySelector('[data-cancel]').focus();
- });
+ return confirmDialog({title:title||'Открыть партию из '+source+'?',message:'Сохраните текущую партию перед заменой.',accept:title?'Применить':'Загрузить'});
 }
 async function loadSelectedGame(pdn,ply,source,parsedGame=null){
  const root=history.root;
@@ -860,7 +873,7 @@ async function loadDirect(text,source,recover=false){
    if(!recover){let multi=false;try{const games=splitPDNGames(text);multi=games.length>1&&parsePDN(games[0],{strict:true}).tree.length>0;}catch{}if(multi)throw Error('В файле несколько партий. Для их загрузки откройте импорт PDN в настройках библиотеки.');}
    throw e;
  }
- if(recover&&(!parsed.tree.length||!confirm('Восстановить неполную запись? Пропущено ходов: '+parsed.skipped.length+'; предупреждений: '+parsed.warnings.length+'. Она будет помечена как восстановленная и не войдёт в статистику.')))return false;
+ if(recover&&(!parsed.tree.length||!await confirmDialog({title:'Восстановить неполную запись?',message:'Пропущено ходов: '+parsed.skipped.length+'; предупреждений: '+parsed.warnings.length+'. Она будет помечена как восстановленная и не войдёт в статистику.',accept:'Восстановить'})))return false;
  if(!await confirmReplacement(source)||history.root!==root)return false;
  loadPDNText(text,{parsed,recovered:recover});openPanel('notation-panel');return true;
 }
@@ -991,8 +1004,15 @@ function flipBoard() {
 }
 
 $('#btn-flip').addEventListener('click', flipBoard);
-$('#btn-new').addEventListener('click', () => { if(mode==='play')pausePlay(); if (!history.isEmpty && !confirm('Начать новую партию? Текущие ходы будут сброшены.')) return; runAction('new-game'); });
+$('#btn-new').addEventListener('click', async () => {
+  if($('#btn-new').disabled)return;
+  if(mode==='play')pausePlay();
+  const root=history.root;
+  if (!history.isEmpty && !await confirmDialog({title:'Начать новую партию?',message:'Текущие ходы будут сброшены. Сохраните партию перед заменой.',accept:'Начать'})) return;
+  if(history.root===root)runAction('new-game');
+});
 window.addEventListener('keydown', (e) => {
+  if(document.querySelector('.modal-backdrop:not([hidden])') && !(!modal.hidden || !saveModal.hidden || !commentModal.hidden))return;
   if (!modal.hidden || !saveModal.hidden || !commentModal.hidden) { if (e.key === 'Escape') { closeModal(); closeSaveModal(); closeCommentModal(); } return; }
   if (e.target.closest('textarea, input')) return;
   switch (e.key) {
@@ -1067,7 +1087,7 @@ function ensureAi(){
  return aiWorker;
 }
 $('#clear-review-cache')?.addEventListener('click',async()=>{
- if(!confirm('Удалить сохранённые вычисленные отчёты разбора? Партии, нотация, комментарии и базы останутся.'))return;
+ if(!await confirmDialog({title:'Очистить кеш разбора?',message:'Вычисленные отчёты будут удалены. Партии, нотация, комментарии и базы останутся.',accept:'Очистить'}))return;
  reviewUI?.stop();reviewUI?.resetForEvaluator();
  const stack=[history.root];while(stack.length){const n=stack.pop();n.reviewGrade=null;stack.push(...n.children);}history.render();
  try{await clearReviewCache();showToast('Кеш разбора очищен');}catch(e){showToast(e.message,'error');}

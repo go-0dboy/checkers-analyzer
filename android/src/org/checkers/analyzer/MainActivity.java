@@ -33,7 +33,6 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Toast;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -410,7 +409,7 @@ public final class MainActivity extends Activity {
                     i.addCategory(Intent.CATEGORY_OPENABLE);
                     i.setType(mime); i.putExtra(Intent.EXTRA_TITLE, filename);
                     startActivityForResult(i, SAVE);
-                } catch (Exception e) { complete(null); }
+                } catch (Exception e) { complete(null, true); }
             });
             return true;
         }
@@ -421,11 +420,12 @@ public final class MainActivity extends Activity {
             if (temp != null) temp.delete();
             temp = null;
         }
-        void complete(Uri target) {
+        void complete(Uri target) { complete(target,false); }
+        void complete(Uri target, boolean pickerError) {
             final File source;
             synchronized (this) { source = temp; }
             new Thread(() -> {
-                String result = target == null ? "cancel" : "saved";
+                String result = pickerError ? "error" : target == null ? "cancel" : "saved";
                 if (target != null) {
                     try (InputStream input = new FileInputStream(source);
                          OutputStream output = getContentResolver().openOutputStream(target, "w")) {

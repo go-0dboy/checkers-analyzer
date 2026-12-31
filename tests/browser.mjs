@@ -139,7 +139,7 @@ try{
  assert.match(await page.locator('#replace-title').textContent(),/базы/);
  await page.locator('#replace-modal .modal-foot [data-cancel]').click();assert.equal(await page.locator('.gdb-card.sel').count(),0);
  // New empty game, even though a card exists: no replacement prompt.
- await page.locator('#btn-new').click();const priorDialogs=nativeDialogs;
+ await page.locator('#btn-new').click();await page.locator('#replace-accept').click();const priorDialogs=nativeDialogs;
  await page.locator('.gdb-card').first().click();await page.locator('.gdb-card.sel').waitFor();
  assert.equal(await page.locator('#replace-modal').isVisible(),false);assert.equal(nativeDialogs,priorDialogs);
  assert.match(await page.locator('#movelist').innerText(),/a3-b4/);

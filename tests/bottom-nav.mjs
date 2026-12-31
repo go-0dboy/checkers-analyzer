@@ -65,7 +65,7 @@ localStorage.setItem('ru-checkers-analyzer:prefs',JSON.stringify({theme:'teal',b
     const type=async sq=>cell(sq).locator('.piece').evaluateAll(es=>es.map(el=>[el.classList.contains('white')?'w':'b',el.classList.contains('king')]).map(([c,k])=>k?c.toUpperCase():c)[0]||null);
     const fen=()=>p.locator('#setup-fen-text').textContent();
     const original=await fen();
-    await click(p.locator('#btn-setup-clear'));const empty=await fen();
+    await p.locator('[data-tool=erase]').dblclick();const empty=await fen();
     const squares=await p.evaluate(async()=>{const r=await import('/js/rules.js');const dark=Array.from({length:64},(_,i)=>i).filter(r.isDarkSquare);return {middle:dark.find(i=>r.rankOf(i)===3),whiteEnd:dark.find(i=>r.rankOf(i)===7),blackEnd:dark.find(i=>r.rankOf(i)===0),light:Array.from({length:64},(_,i)=>i).find(i=>!r.isDarkSquare(i))};});
     for(const tool of ['w','b','W','B']){
       await choose(tool);await click(cell(squares.middle));assert.equal(await type(squares.middle),tool);assert.notEqual(await fen(),empty);

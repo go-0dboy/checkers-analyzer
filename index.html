@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Русские шашки — анализатор партий</title>
-  <meta name="description" content="Анализатор партий в русские шашки: дерево ходов с вариациями и комментариями, PDN 3.0, расстановка позиций, экспорт в SVG, темы и скины доски.">
+  <meta name="description" content="Анализатор партий в русские шашки: дерево ходов с вариациями и комментариями, PDN 3.0, расстановка позиций, экспорт в PNG и SVG, темы и скины доски.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#171009">
   <!-- Open Graph: превью при шаринге ссылки на репозиторий/страницу -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="Русские шашки — анализатор партий">
-  <meta property="og:description" content="Дерево ходов, PDN 3.0, расстановка позиций, экспорт SVG, темы и скины. Чистый JS, без зависимостей.">
+  <meta property="og:description" content="Дерево ходов, PDN 3.0, расстановка позиций, экспорт PNG/SVG, темы и скины. Чистый JS, без зависимостей.">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -70,12 +70,9 @@
             <button class="tool" data-tool="W" title="Белая дамка"><span class="piece white king mini"></span></button>
             <button class="tool" data-tool="b" title="Чёрная шашка"><span class="piece black mini"></span></button>
             <button class="tool" data-tool="B" title="Чёрная дамка"><span class="piece black king mini"></span></button>
-            <button class="tool" data-tool="erase" title="Ластик">
+            <span class="setup-camera-gap" aria-hidden="true"></span>
+            <button class="tool" data-tool="erase" title="Ластик · двойное нажатие — очистить доску" aria-label="Ластик; двойное нажатие очищает доску">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 12 4l8 8-8 8zM9 17l-5-5M20 20H9"/></svg>
-            </button>
-            <span class="tool-sep" aria-hidden="true"></span>
-            <button class="tool icon-tool" id="btn-setup-clear" title="Очистить доску">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg>
             </button>
             <button class="tool icon-tool" id="btn-setup-initial" title="Начальная расстановка">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1.7" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1.7" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1.7" fill="currentColor" stroke="none"/></svg>
@@ -88,7 +85,7 @@
               </svg>
             </button>
             
-            <button class="tool icon-tool" id="btn-setup-svg" title="Сохранить позицию в SVG" aria-label="Сохранить позицию в SVG">
+            <button class="tool icon-tool" id="btn-setup-svg" title="Экспорт изображения" aria-label="Экспорт изображения">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3.5" y="4" width="17" height="12.5" rx="2.5"/>
                 <circle cx="8.3" cy="8.6" r="1.5" fill="currentColor" stroke="none"/>
@@ -340,6 +337,7 @@
     <div id="main-menu" class="menu" role="navigation" aria-label="Главное меню">
       <div class="menu-mode" id="mode-title">Анализ партии</div>
       <button class="menu-btn" data-action="analyze"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h18M5 15l5-6 4 3 5-8M15 4h4v4"/></svg>Анализировать партию</button>
+      <button class="menu-btn" data-action="setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/></svg>Расстановка позиции</button>
       <div class="menu-group">
         <button class="menu-btn" data-toggle="play-menu" aria-haspopup="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="13" rx="3"/><path d="M12 3v3M8 11h.01M16 11h.01M9 15h6M2 11v4M22 11v4"/></svg>Играть с ботом <span class="caret">▾</span>
@@ -350,7 +348,6 @@
           <button role="menuitem" data-action="play-bb">Бот – Бот</button>
         </div>
       </div>
-      <button class="menu-btn" data-action="setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/></svg>Расстановка позиции</button>
 
       <div class="menu-group">
         <button class="menu-btn" data-toggle="load-menu" aria-haspopup="true">
@@ -379,8 +376,15 @@
   <div class="modal-backdrop" id="replace-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="replace-title">
       <header class="modal-head"><h3 id="replace-title">Загрузить партию?</h3><button class="modal-close" data-cancel aria-label="Закрыть">✕</button></header>
-      <div class="settings-body">Сохраните текущую партию перед заменой.</div>
+      <div class="settings-body" id="replace-message">Сохраните текущую партию перед заменой.</div>
       <footer class="modal-foot"><button class="btn-secondary" data-cancel>Отмена</button><button class="btn-primary" id="replace-accept">Загрузить</button></footer>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="choice-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="choice-title">
+      <header class="modal-head"><h3 id="choice-title"></h3><button class="modal-close" data-choice-cancel aria-label="Закрыть">✕</button></header>
+      <div class="settings-body" id="choice-list"></div>
+      <footer class="modal-foot"><button class="btn-secondary" data-choice-cancel>Отмена</button></footer>
     </div>
   </div>
   <div class="modal-backdrop" id="gdb-dialog" hidden>

@@ -91,7 +91,7 @@ setFlipped(flipped) {
 }
 toggleFlip() { this.setFlipped(!this.flipped); }
 
-  /** Режим расстановки: клетки кликабельны как холст, фигуры не тащим. */
+  /** В расстановке можно рисовать фигуры и перемещать существующие. */
   setSetupMode(on) { this.setupMode = on; this.boardEl.classList.toggle('setup-mode', on); }
   setInteractive(on) { this.interactive = on; }
   cancelGesture() { this._cancelGesture(); }
@@ -123,10 +123,6 @@ toggleFlip() { this.setFlipped(!this.flipped); }
         if (!pieceEl) { pieceEl = document.createElement('div'); el.appendChild(pieceEl); }
         const cls = 'piece ' + (colorOf(piece) === WHITE ? 'white' : 'black') + (isKingPiece(piece) ? ' king' : '');
         if (pieceEl.className !== cls && !pieceEl.classList.contains('drag-ghost')) pieceEl.className = cls;
-        if (lastMove && sq === lastMove.to && !pieceEl.classList.contains('drop-in')) {
-          pieceEl.classList.add('drop-in');
-          setTimeout(() => pieceEl.classList.remove('drop-in'), 260);
-        }
       } else if (pieceEl) {
         pieceEl.remove();
       }
@@ -146,6 +142,7 @@ toggleFlip() { this.setFlipped(!this.flipped); }
     window.addEventListener('pointermove', (e) => this._onPointerMove(e), { passive: false });
     window.addEventListener('pointerup', (e) => this._onPointerUp(e));
     window.addEventListener('pointercancel', (e) => { if(this._pending?.pointerId===e.pointerId)this._cancelGesture(); });
+    this.boardEl.addEventListener('lostpointercapture',e=>{if(this._pending?.pointerId===e.pointerId)this._cancelGesture();});
     this.boardEl.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
@@ -156,42 +153,44 @@ toggleFlip() { this.setFlipped(!this.flipped); }
     if (!squareEl) return;
     const sq = Number(squareEl.dataset.sq);
     const pieceEl = squareEl.querySelector('.piece');
-    const canDrag = !this.setupMode && this.interactive && Boolean(pieceEl) && squareEl.classList.contains('movable');
+    const canDrag = this.interactive && Boolean(pieceEl) && (this.setupMode || squareEl.classList.contains('movable'));
     this._pending = { pointerId:e.pointerId, sq, pieceEl, canDrag, x0: e.clientX, y0: e.clientY, dragging: false, ghost: null };
-    if (canDrag) e.preventDefault();
+    if (canDrag) {e.preventDefault();try{this.boardEl.setPointerCapture(e.pointerId);}catch{}}
   }
 
   _onPointerMove(e) {
     const p = this._pending;
     if (!p || p.pointerId!==e.pointerId || !p.canDrag) return;
     if (!p.dragging) {
-      if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 6) return;
+      if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 3) return;
       p.dragging = true;
       document.body.classList.add('is-dragging');
+      const r=p.pieceEl.getBoundingClientRect();
       p.ghost = p.pieceEl.cloneNode(true);
+      p.ghost.style.width=r.width+'px';
+      p.left=r.left;p.top=r.top;
       p.ghost.classList.add('drag-ghost');
       document.body.appendChild(p.ghost);
       p.pieceEl.closest('.square')?.classList.add('drag-source');
     }
     e.preventDefault();
-    p.ghost.style.left = e.clientX + 'px';
-    p.ghost.style.top = e.clientY + 'px';
+    p.ghost.style.left = (p.left+e.clientX-p.x0) + 'px';
+    p.ghost.style.top = (p.top+e.clientY-p.y0) + 'px';
   }
 
   _onPointerUp(e) {
     const p = this._pending;
     if (!p || p.pointerId!==e.pointerId) return;
     this._pending = null;
-    if (p.dragging) {
+    if (p.dragging || (p.canDrag && Math.hypot(e.clientX-p.x0,e.clientY-p.y0)>=3)) {
       this._teardownDrag(p);
       const under = document.elementFromPoint(e.clientX, e.clientY);
-      const squareEl = under?.closest('.square');
+      const squareEl = under?.closest('#board .square');
       const to = squareEl ? Number(squareEl.dataset.sq) : null;
       if (to !== null && to !== p.sq) this._emit('dragdrop', { from: p.sq, to });
-      else this._emit('squareclick', { sq: p.sq });
       return;
     }
-    this._emit('squareclick', { sq: p.sq });
+    if(Math.hypot(e.clientX-p.x0,e.clientY-p.y0)<6)this._emit('squareclick', { sq: p.sq });
   }
 
   _teardownDrag(p) {
