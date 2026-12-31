@@ -14,6 +14,7 @@ import {
   sepForGameType, setCaptureSep, stateToFEN, SIZE, rankOf, fenToState
 } from './rules.js';
 import { BoardUI } from './board.js';
+import { diagonalFlick, resolveSwipeTarget } from './gesture.js';
 import { GameHistory } from './history.js';
 import { parsePDN, generatePDN, formatDate, detectResult } from './pdn.js';
 import {splitPDNGames} from './pdn-stream.js';
@@ -158,7 +159,7 @@ function renderAnalyze(lastMove = history.lastMove) {
   const state = history.currentState;
   const status = currentStatus();
   const legal = status.over || mode==='play'&&!botGame.canHuman() ? [] : getLegalMoves(state);
-  boardUI.render(state, { lastMove, selected, hints: activeHints, movable: new Set(legal.map((m) => m.from)) });
+  boardUI.render(state, { lastMove, selected, hints: activeHints, movable: new Set(legal.map((m) => m.from)), quietMen:new Set(legal.filter(m=>!m.isCapture&&['w','b'].includes(state.board[m.from])).map(m=>m.from)) });
 }
 function syncNav() {
   const inSetup = mode === 'setup';
@@ -347,23 +348,12 @@ boardUI.on('squareclick', ({ sq }) => { if (mode === 'setup') { paintSetup(sq); 
 boardUI.on('dragdrop', gesture => {
   const {from,to}=gesture;
   if(mode==='setup'){
-    const target=to!==null&&to!==from&&isDarkSquare(to)?to:shortSwipeTarget(gesture);
+    const target=to!==null&&to!==from&&isDarkSquare(to)?to:diagonalFlick(gesture,{max:.95,ratio:.65,min:.30});
     if(target!==null)moveSetupPiece(from,target);
     return;
   }
   handleDragDrop(from,to,gesture);
 });
-// A short, fast diagonal flick may end inside the source square on a phone.
-// Interpret only an adjacent diagonal; never invent a long king move or a capture.
-function shortSwipeTarget({from,dx,dy,cell,flipped,fast}){
-  if(!fast||!cell)return null;
-  const ax=Math.abs(dx)/cell,ay=Math.abs(dy)/cell;
-  if(Math.min(ax,ay)<.30||Math.max(ax,ay)>.95||Math.min(ax,ay)/Math.max(ax,ay)<.65)return null;
-  const f=(flipped?-1:1)*Math.sign(dx),r=(flipped?1:-1)*Math.sign(dy);
-  const file=(from&7)+f,rank=(from>>3)+r;
-  return file>=0&&file<8&&rank>=0&&rank<8?rank*8+file:null;
-}
-
 function handleSquareClick(sq) {
   if(mode==='play'&&!botGame.canHuman())return;
   stopAutoStart();
@@ -395,16 +385,17 @@ function handleDragDrop(from, to, gesture) {
   stopAutoStart();
   if(currentStatus().over)return;
   if (pending) {
-    if (from === pending.current) { const step = pending.nextSteps.find((s) => s.to === to); if (step) { stopAutoCapture();performJumpStep(step);maybeAutoCapture();return; } }
+    if (from === pending.current) { if(gesture)to=resolveSwipeTarget(gesture,pending.nextSteps.map(s=>s.to));const step = pending.nextSteps.find((s) => s.to === to); if (step) { stopAutoCapture();performJumpStep(step);maybeAutoCapture();return; } }
     renderPending(); return;
   }
   const state = history.currentState;
   const available=getMovesForPiece(state,from);
-  let moves=available.filter(m=>m.to===to);
-  if(!moves.length&&gesture&&(to===from||to!==null&&!isDarkSquare(to))&&!available[0]?.isCapture){
-    const target=shortSwipeTarget(gesture);
-    if(target!==null){moves=available.filter(m=>m.to===target&&!m.isCapture);if(moves.length===1)to=target;}
+  if(gesture){
+    const targets=available.flatMap(m=>m.isCapture?[m.to,m.path[1]]:[m.to]);
+    const quietMan=!available[0]?.isCapture&&['w','b'].includes(state.board[from]);
+    to=resolveSwipeTarget(gesture,targets,{quietMan});
   }
+  const moves=available.filter(m=>m.to===to);
   if(moves.length===1){commitMove(moves[0]);return;}
   if(available[0]?.isCapture&&(moves.length>1||available.some(m=>m.path[1]===to))){
     startCaptureSequence(from);

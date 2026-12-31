@@ -189,7 +189,7 @@ toggleFlip() { this.setFlipped(!this.flipped); }
     const sq=Number(squareEl.dataset.sq),pieceEl=squareEl.querySelector('.piece');
     const canDrag=this.interactive&&!!pieceEl&&(this.setupMode||squareEl.classList.contains('movable'));
     const r=squareEl.getBoundingClientRect();
-    this._pending={id,kind,sq,pieceEl,canDrag,x0:x,y0:y,cx:r.x+r.width/2,cy:r.y+r.height/2,cell:r.width,started:performance.now(),dragging:false};
+    this._pending={id,kind,sq,pieceEl,canDrag,x0:x,y0:y,cx:r.x+r.width/2,cy:r.y+r.height/2,cell:r.width,quietMan:!this.setupMode&&!!this.lastView.quietMen?.has(sq),started:performance.now(),firstMotion:null,last:null,dragging:false};
     return true;
   }
 
@@ -198,13 +198,19 @@ toggleFlip() { this.setFlipped(!this.flipped); }
     const dx=x-p.x0,dy=y-p.y0;
     if(!p.dragging){
       if(Math.hypot(dx,dy)<3)return;
-      p.dragging=true;
+      p.dragging=true;p.firstMotion=performance.now();
       // Move the original piece at its original size, without an elevated
       // overlay or clone. No shadow, zoom or transition is added.
       p.pieceEl.classList.add('drag-piece');
       document.body.classList.add('is-dragging');
     }
-    p.pieceEl.style.transform=`translate3d(${dx}px,${dy}px,0)`;
+    p.last={dx,dy,at:performance.now()};
+    // On a quiet man move a fast overshoot must not make the piece fly
+    // beyond its adjacent landing. Keep the visual translation within one
+    // square; retain the unmodified finger coordinates for resolving intent.
+    const clamp=v=>p.quietMan?Math.max(-p.cell,Math.min(p.cell,v)):v;
+    p.pieceEl.style.transform=`translate3d(${clamp(dx)}px,${clamp(dy)}px,0)`;
+
   }
 
   _sqAt(x,y){
@@ -222,8 +228,9 @@ toggleFlip() { this.setFlipped(!this.flipped); }
     const dx=x-p.x0,dy=y-p.y0,distance=Math.hypot(dx,dy);
     this._teardownDrag(p);
     if(p.dragging||(p.canDrag&&distance>=3)){
-      const to=this._sqAt(p.cx+dx,p.cy+dy);
-      this._emit('dragdrop',{from:p.sq,to,dx,dy,cell:p.cell,flipped:this.flipped,fast:p.kind==='touch'&&performance.now()-p.started<=450});
+      const now=performance.now(),to=this._sqAt(p.cx+dx,p.cy+dy);
+      const last=p.last?{dx:p.last.dx,dy:p.last.dy,to:this._sqAt(p.cx+p.last.dx,p.cy+p.last.dy),age:now-p.last.at}:null;
+      this._emit('dragdrop',{from:p.sq,to,dx,dy,cell:p.cell,flipped:this.flipped,last,fast:p.kind==='touch'&&now-(p.firstMotion??p.started)<=500});
     }else if(distance<6)this._emit('squareclick',{sq:p.sq});
   }
 

@@ -29,16 +29,37 @@ try{
     assert.equal(await p.locator('.drag-ghost').count(),0);
    }
    await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[b]});
+   if(fraction>1&&await p.locator('.drag-piece').count()){
+     assert(await p.locator('.drag-piece').evaluate(e=>{const m=new DOMMatrix(getComputedStyle(e).transform),cell=e.parentElement.getBoundingClientRect().width;return Math.abs(m.m41)<=cell+.2&&Math.abs(m.m42)<=cell+.2;}));
+   }
    await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
    await session.detach();
   };
   assert(await p.locator('#btn-new').isDisabled());
   await swipe('c3','d4',.40);await p.waitForFunction(()=>document.querySelector('#movelist .move')!==null);
   assert(await sq('d4').locator('.piece.white').count());assert.equal(await sq('c3').locator('.piece').count(),0);
+  // R48 physical video: black d6-c5 is legal even when the fast thumb
+  // overshoots its landing and the release is inside b4 rather than c5.
+  await swipe('d6','c5',1.8);
+  await p.waitForFunction(()=>document.querySelector('#board [aria-label="c5"] .piece.black'));
+  assert.equal(await sq('d6').locator('.piece').count(),0);
+  assert.match(await p.locator('#movelist').innerText(),/d6-c5/);
   assert(await p.locator('#btn-new').isEnabled());
   await p.locator('#btn-new').tap();await p.locator('#replace-modal').waitFor();assert.match(await p.locator('#replace-title').textContent(),/новую партию/);await p.locator('#replace-modal .modal-foot [data-cancel]').tap();assert(await p.locator('#movelist .move').count());
   await p.locator('#btn-new').tap();await p.locator('#replace-accept').tap();await p.waitForFunction(()=>document.querySelector('#btn-new').disabled);
   if(width===390){
+    // Replay a touchstart + correct touchmove but a touchend that repeats the
+    // starting coordinates, as can happen on a fast WebView release.
+    await p.evaluate(()=>{
+      const origin=document.querySelector('#board [aria-label="c3"] .piece'),r=origin.getBoundingClientRect(),d=document.querySelector('#board [aria-label="d4"]').getBoundingClientRect();
+      const a={x:r.x+r.width/2,y:r.y+r.height/2},b={x:d.x+d.width/2,y:d.y+d.height/2};
+      const touch=pt=>new Touch({identifier:901,target:origin,clientX:pt.x,clientY:pt.y});
+      const send=(type,pt,ended=false)=>{const t=touch(pt);origin.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,changedTouches:[t],touches:ended?[]:[t],targetTouches:ended?[]:[t]}));};
+      send('touchstart',a);send('touchmove',b);send('touchend',a,true);
+    });
+    assert(await sq('d4').locator('.piece.white').count());
+    await p.locator('#btn-new').tap();await p.locator('#replace-accept').tap();
+    console.log('PASS stale release coordinate lands on recent legal square');
     // Flipped board maps screen-space direction into the same legal move.
     await p.locator('#btn-flip').tap();
     await swipe('c3','d4',.40,7);
@@ -91,6 +112,6 @@ try{
   await p.locator('#btn-setup-cancel').tap();
   await p.locator('#settings-toggle').tap();assert(await p.locator('h4').filter({hasText:/^Движок$/}).count());assert.equal(await p.locator('h4').filter({hasText:/Russian Draughts/}).count(),0);await p.locator('[data-choice-for=master-encoding]').tap();await p.locator('#choice-modal').waitFor();await p.locator('[data-choice-value=windows-1251]').tap();assert.equal(await p.locator('#master-encoding').inputValue(),'windows-1251');assert(await p.locator('#settings-modal').isVisible());
   await p.locator('#clear-review-cache').tap();await p.locator('#replace-modal').waitFor();await p.keyboard.press('Escape');assert(await p.locator('#settings-modal').isVisible());assert(!(await p.locator('#replace-modal').isVisible()));
-  assert.deepEqual(errors,[]);await c.close();console.log('PASS R47 short touch flick, cell double tap, camera gap, FEN, PNG, SVG, dialogs, engine settings',width);
+  assert.deepEqual(errors,[]);await c.close();console.log('PASS R48 overshot and short touch flick, cell double tap, camera gap, FEN, PNG, SVG, dialogs, engine settings',width);
  }
 }finally{await browser.close();}
