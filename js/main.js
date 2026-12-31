@@ -152,14 +152,19 @@ function sync() {
   $('#board').classList.toggle('game-over', status.over);
   reviewUI?.navigate();
   scheduleAnalysis();
-  if(mode==='play')botGame.update();
+  if(mode==='play'){botGame.update();maybeAutoStart();}
   checkpoint();
 }
 function renderAnalyze(lastMove = history.lastMove) {
   const state = history.currentState;
   const status = currentStatus();
   const legal = status.over || mode==='play'&&!botGame.canHuman() ? [] : getLegalMoves(state);
-  boardUI.render(state, { lastMove, selected, hints: activeHints, movable: new Set(legal.map((m) => m.from)), quietMen:new Set(legal.filter(m=>!m.isCapture&&['w','b'].includes(state.board[m.from])).map(m=>m.from)) });
+  const quietTargets=new Map();
+  for(const m of legal)if(!m.isCapture&&['w','b'].includes(state.board[m.from])){
+    if(!quietTargets.has(m.from))quietTargets.set(m.from,[]);
+    quietTargets.get(m.from).push(m.to);
+  }
+  boardUI.render(state, { lastMove, selected, hints: activeHints, movable: new Set(legal.map((m) => m.from)), quietMen:new Set(quietTargets.keys()),quietTargets });
 }
 function syncNav() {
   const inSetup = mode === 'setup';
@@ -449,16 +454,19 @@ const pickMove = (moves) => moves[0];
 const autoDelay = () => getAutoPrefs().delay;
 let autoTimer = null;
 function stopAutoCapture() { if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; } }
+function autoInputAllowed(){
+  return !document.hidden&&!settingsOpen&&(mode==='analyze'||mode==='play'&&botGame.canHuman())&&!currentStatus().over;
+}
 function maybeAutoCapture() {
   stopAutoCapture();
-  if (!getAutoPrefs().capture || !pending) return;
-  if (pending.nextSteps.length !== 1) return;
-  autoTimer = setTimeout(() => {
-    autoTimer = null;
-    if (!pending) return;
-    performJumpStep(pending.nextSteps[0]);
-    maybeAutoCapture();
-  }, autoDelay());
+  if(!autoInputAllowed()||!getAutoPrefs().capture||!pending||pending.nextSteps.length!==1)return;
+  const route=pending,step=route.nextSteps[0],node=history.current;
+  autoTimer=setTimeout(()=>{
+    autoTimer=null;
+    if(history.current!==node||pending!==route||!autoInputAllowed()||!getAutoPrefs().capture||route.nextSteps.length!==1||route.nextSteps[0]!==step)return;
+    if(boardUI.gesturing){maybeAutoCapture();return;}
+    performJumpStep(step);maybeAutoCapture();
+  },autoDelay());
 }
 function flashCapture(idx) {
   const el = document.querySelector(`#board .square[data-sq="${idx}"]`);
@@ -468,20 +476,32 @@ function flashCapture(idx) {
 }
 let autoStartTimer = null;
 function stopAutoStart() { if (autoStartTimer) { clearTimeout(autoStartTimer); autoStartTimer = null; } }
+function canAutoStart(){
+  // Start only for a live human turn (never a bot turn, browsing, or pause).
+  return autoInputAllowed()&&(mode!=='play'||botGame.atEnd&&!botGame.paused);
+}
+function forcedCaptureStart(moves){
+  if(!moves.length||!moves[0].isCapture)return null;
+  const from=moves[0].from,to=moves[0].path[1];
+  return moves.every(m=>m.isCapture&&m.from===from&&m.path[1]===to)?{from,to}:null;
+}
 function maybeAutoStart() {
   stopAutoStart();
-  if (!getAutoPrefs().capture || mode !== 'analyze') return;
-  const state = history.currentState;
-  if (getGameStatus(state).over) return;
-  const moves = getLegalMoves(state);
-  if (!moves.length || !moves[0].isCapture || moves.length !== 1) return;
-  const from = moves[0].from;
-  autoStartTimer = setTimeout(() => {
-    autoStartTimer = null;
-    if (pending || mode !== 'analyze') return;
-    startCaptureSequence(from);
-    maybeAutoCapture();
-  }, autoDelay());
+  if(!getAutoPrefs().capture||pending||!canAutoStart())return;
+  const node=history.current,first=forcedCaptureStart(getLegalMoves(node.state));
+  if(!first)return;
+  autoStartTimer=setTimeout(()=>{
+    autoStartTimer=null;
+    if(history.current!==node||pending||!getAutoPrefs().capture||!canAutoStart())return;
+    if(boardUI.gesturing){maybeAutoStart();return;}
+    const now=forcedCaptureStart(getLegalMoves(node.state));
+    if(!now||now.from!==first.from||now.to!==first.to)return;
+    startCaptureSequence(first.from);
+    // Start the first forced jump after the configured delay, then
+    // execute forced steps only, stopping at the first actual choice.
+    const step=pending?.nextSteps.length===1?pending.nextSteps[0]:null;
+    if(step){performJumpStep(step);maybeAutoCapture();}
+  },autoDelay());
 }
 function commitMove(move,fromBot=false) {
  if(currentStatus().over)return;
@@ -492,7 +512,7 @@ function commitMove(move,fromBot=false) {
  selected=null;activeHints=null;
  playCommitting=mode==='play';
  try{history.addMove(move);}finally{playCommitting=false;}
- maybeAutoStart();
+ if(mode==='analyze')maybeAutoStart();
 }
 function renderPending() {
   const display = cloneState(pending.midState);
@@ -1106,8 +1126,8 @@ $('#clear-review-cache')?.addEventListener('click',async()=>{
  const stack=[history.root];while(stack.length){const n=stack.pop();n.reviewGrade=null;stack.push(...n.children);}history.render();
  try{await clearReviewCache();showToast('Кеш разбора очищен');}catch(e){showToast(e.message,'error');}
 });
-document.addEventListener('app:settings-open',()=>{if(mode==='play')pausePlay();settingsOpen=true;aiSeq++;stopSearch();});
-document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();});
+document.addEventListener('app:settings-open',()=>{if(mode==='play')pausePlay();settingsOpen=true;boardUI.cancelGesture();stopAutoStart();stopAutoCapture();aiSeq++;stopSearch();});
+document.addEventListener('app:settings-close',()=>{settingsOpen=false;scheduleAnalysis();if(pending)maybeAutoCapture();else if(mode==='play')maybeAutoStart();});
 function decorateGrade(g,before,move){
  if(!g)return g;
  const played=move?moveToString(move):g.playedSan;

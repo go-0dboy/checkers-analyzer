@@ -16,11 +16,11 @@ OUT="$(cd "$OUT" && pwd)"
 rm -rf "$OUT/stage" "$OUT/classes" "$OUT/dex"
 mkdir -p "$OUT/stage/web" "$OUT/classes" "$OUT/dex"
 MANIFEST=android/AndroidManifest.xml
-NAME=Checkers-Analyzer-0.4.2-Android-R48.apk
+NAME=Checkers-Analyzer-0.4.2-Android-R49.apk
 if [[ "${APK_TEST_PACKAGE:-0}" == 1 ]]; then
   MANIFEST="$OUT/test-manifest.xml"
-  sed -e 's/package="org.checkers.analyzer.js"/package="org.checkers.analyzer.js.r22test"/' -e 's/Шашечный анализатор JS"/Шашечный анализатор JS R48"/' -e 's/versionName="0.4.2-android.48"/versionName="0.4.2-android.48-test"/' android/AndroidManifest.xml > "$MANIFEST"
-  NAME=Checkers-Analyzer-0.4.2-Android-R48-test.apk
+  sed -e 's/package="org.checkers.analyzer.js"/package="org.checkers.analyzer.js.r22test"/' -e 's/Шашечный анализатор JS"/Шашечный анализатор JS R49"/' -e 's/versionName="0.4.2-android.49"/versionName="0.4.2-android.49-test"/' android/AndroidManifest.xml > "$MANIFEST"
+  NAME=Checkers-Analyzer-0.4.2-Android-R49-test.apk
 fi
 python3 android/prepare_assets.py "$OUT/stage/web"
 "$BT/aapt2" compile --dir android/res -o "$OUT/resources.zip"

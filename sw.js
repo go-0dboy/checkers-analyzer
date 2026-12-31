@@ -3,7 +3,7 @@
  * Обновления кода применяются при обычной перезагрузке; bump CACHE чистит старое.
  * Только ресурсы версии нового движка.
  */
-const CACHE = 'checkers-v49-branch-r48';
+const CACHE = 'checkers-v50-branch-r49';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-maskable.svg',

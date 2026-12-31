@@ -30,3 +30,11 @@ test('R48 king/capture never uses adjacent directional guess, exact or near land
  assert.equal(target(g('c3','f6',3,-3),['e5','g7'],false),null);
  assert.equal(target(g('c3','d4',1,-1),['e5','g7'],false),null);
 });
+test('R49 simple-man directional swipe commits while the finger is still moving',async()=>{
+ const {earlyQuietSwipe}=await import('../js/gesture.js');
+ assert.equal(earlyQuietSwipe(g('c3','c3',.42,-.42),[sq('d4'),sq('b4')]),sq('d4'));
+ assert.equal(earlyQuietSwipe(g('d6','d6',-.42,.42),[sq('c5'),sq('e5')]),sq('c5'));
+ assert.equal(earlyQuietSwipe(g('d6','d6',.42,-.42,{flipped:true}),[sq('c5'),sq('e5')]),sq('c5'));
+ for(const gest of [g('c3','c3',.12,-.12),g('c3','d3',.9,-.08),g('c3','c3',.42,-.42,{fast:false}),g('c3','b2',-.42,.42)])assert.equal(earlyQuietSwipe(gest,[sq('d4'),sq('b4')]),null);
+ assert.equal(earlyQuietSwipe(g('c3','d4',.7,-.7),[]),null);
+});

@@ -12,6 +12,7 @@
  */
 
 import { WHITE, colorOf, isKingPiece, isDarkSquare, squareName } from './rules.js';
+import { earlyQuietSwipe } from './gesture.js';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS_DESC = ['8', '7', '6', '5', '4', '3', '2', '1'];
@@ -94,7 +95,8 @@ toggleFlip() { this.setFlipped(!this.flipped); }
   /** В расстановке можно рисовать фигуры и перемещать существующие. */
   setSetupMode(on) { this.setupMode = on; this.boardEl.classList.toggle('setup-mode', on); }
   setInteractive(on) { this.interactive = on; }
-  cancelGesture() { this._cancelGesture(); }
+  cancelGesture() { this._cancelGesture(); if(this._settleAnimation){this._settleAnimation.cancel();this._settleAnimation=null;} }
+  get gesturing(){return !!this._pending;}
 
   /**
    * Полная перерисовка по состоянию и «виду» (подсветки).
@@ -184,12 +186,13 @@ toggleFlip() { this.setFlipped(!this.flipped); }
 
   _begin(x,y,id,kind,target) {
     if(this._pending)return false;
+    if(this._settleAnimation){this._settleAnimation.cancel();this._settleAnimation=null;}
     const squareEl=target?.closest?.('.square');
     if(!squareEl||!this.boardEl.contains(squareEl))return false;
     const sq=Number(squareEl.dataset.sq),pieceEl=squareEl.querySelector('.piece');
     const canDrag=this.interactive&&!!pieceEl&&(this.setupMode||squareEl.classList.contains('movable'));
     const r=squareEl.getBoundingClientRect();
-    this._pending={id,kind,sq,pieceEl,canDrag,x0:x,y0:y,cx:r.x+r.width/2,cy:r.y+r.height/2,cell:r.width,quietMan:!this.setupMode&&!!this.lastView.quietMen?.has(sq),started:performance.now(),firstMotion:null,last:null,dragging:false};
+    this._pending={id,kind,sq,pieceEl,canDrag,x0:x,y0:y,cx:r.x+r.width/2,cy:r.y+r.height/2,cell:r.width,quietMan:!this.setupMode&&!!this.lastView.quietMen?.has(sq),quietTargets:!this.setupMode?this.lastView.quietTargets?.get(sq):null,started:performance.now(),firstMotion:null,last:null,dragging:false};
     return true;
   }
 
@@ -204,13 +207,40 @@ toggleFlip() { this.setFlipped(!this.flipped); }
       p.pieceEl.classList.add('drag-piece');
       document.body.classList.add('is-dragging');
     }
-    p.last={dx,dy,at:performance.now()};
+    const now=performance.now();p.last={dx,dy,at:now};
+    if(p.kind==='touch'&&p.quietMan){
+      const to=earlyQuietSwipe({from:p.sq,dx,dy,cell:p.cell,flipped:this.flipped,fast:now-p.firstMotion<=230},p.quietTargets);
+      if(to!==null){
+        // A swipe is complete as soon as its legal direction is clear.
+        // Ignore any remaining events from the same finger; no touchend
+        // coordinates or trailing Android cancellation can undo this move.
+        this._pending=null;this._teardownDrag(p);
+        this._emit('dragdrop',{from:p.sq,to,dx,dy,cell:p.cell,flipped:this.flipped,fast:true,early:true});
+        this._settleQuiet(p,to,dx,dy);
+        return;
+      }
+    }
     // On a quiet man move a fast overshoot must not make the piece fly
     // beyond its adjacent landing. Keep the visual translation within one
     // square; retain the unmodified finger coordinates for resolving intent.
     const clamp=v=>p.quietMan?Math.max(-p.cell,Math.min(p.cell,v)):v;
     p.pieceEl.style.transform=`translate3d(${clamp(dx)}px,${clamp(dy)}px,0)`;
 
+  }
+
+  _settleQuiet(p,to,dx,dy){
+    const destination=this.squares.find(el=>Number(el.dataset.sq)===to);
+    const piece=destination?.querySelector('.piece');
+    const source=this.squares.find(el=>Number(el.dataset.sq)===p.sq);
+    if(!piece||source?.querySelector('.piece')||!piece.animate)return;
+    const box=destination.getBoundingClientRect(),clamp=v=>Math.max(-p.cell,Math.min(p.cell,v));
+    const x=p.cx+clamp(dx)-(box.x+box.width/2),y=p.cy+clamp(dy)-(box.y+box.height/2);
+    if(Math.hypot(x,y)<2)return;
+    try{
+      const animation=piece.animate([{transform:`translate3d(${x}px,${y}px,0)`},{transform:'none'}],{duration:80,easing:'ease-out'});
+      this._settleAnimation=animation;
+      animation.onfinish=()=>{if(this._settleAnimation===animation)this._settleAnimation=null;};
+    }catch{}
   }
 
   _sqAt(x,y){

@@ -39,3 +39,12 @@ export function resolveSwipeTarget(g,targets,{quietMan=false}={}){
  if(ranked[0].d<=.60&&(!ranked[1]||ranked[1].d-ranked[0].d>=.22))return ranked[0].to;
  return null;
 }
+
+// A fast swipe of a simple man is a directional gesture, not a precise drop.
+// Decide during movement, once a clear diagonal crosses half a cell. The
+// caller supplies only legal adjacent quiet destinations (never captures).
+export function earlyQuietSwipe(g,targets){
+ if(!g?.fast||!(g.cell>0)||Math.hypot(g.dx,g.dy)<g.cell*.52)return null;
+ const target=diagonalFlick(g,{max:3.5,ratio:.44,min:.22});
+ return targets?.includes(target)?target:null;
+}
